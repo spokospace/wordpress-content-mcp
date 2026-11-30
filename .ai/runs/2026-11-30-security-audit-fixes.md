@@ -91,7 +91,7 @@ the move with a planted marker, `find-media` for an Author, `tools/list` annotat
 - [x] 2.1 Run kses on every write unless the site opts out (#16) — 909d15a
 - [x] 2.2 Serialize writes per post with a lock and a fresh read (#17) — b933721
 - [x] 2.3 Use a per-call move marker (#18) — 0e8ef50
-- [ ] 2.4 Mark replace-block and unwrap-block destructive (#20)
+- [x] 2.4 Mark replace-block and unwrap-block destructive (#20) — f4b26f5
 
 ### Phase 3: Hardening
 
