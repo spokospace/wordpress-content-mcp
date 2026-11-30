@@ -41,6 +41,9 @@ $GLOBALS['saved'] = array();
 function get_post( $id ) { return $GLOBALS['posts'][ $id ] ?? null; }
 function wp_update_post( $arr ) { $GLOBALS['posts'][ $arr['ID'] ]->post_content = $arr['post_content']; $GLOBALS['saved'][] = $arr['ID']; return $arr['ID']; }
 function wp_get_post_revisions() { return array( 999 => true ); }
+// save() switches kses on for agent writes; tests/write-path.php covers that.
+function kses_init_filters() {}
+function kses_init() {}
 // Attachment URLs as the media library returns them: the -scaled original under the uploads base URL.
 function wp_get_attachment_url( $id ) { return 24399 === $id ? false : "https://cms.example.com/images/2021/06/att-$id-scaled.jpg"; }
 // Stored as http on purpose: the rewrite to the public address must not depend on the scheme.
