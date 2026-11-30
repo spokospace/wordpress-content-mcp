@@ -50,7 +50,12 @@ function wp_get_attachment_url( $id ) { return "https://cms.example.com/uploads/
 function wp_attachment_is_image() { return false; }
 function wp_get_post_revisions() { return array( 999 => true ); }
 // read_post on a parent post: $GLOBALS['unreadable'] lists the posts the current user cannot read.
-function current_user_can( $cap, ...$args ) { return ! ( 'read_post' === $cap && in_array( $args[0] ?? 0, $GLOBALS['unreadable'], true ) ); }
+function current_user_can( $cap, ...$args ) {
+	if ( 'unfiltered_html' === $cap ) {
+		return $GLOBALS['kses']['unfiltered_html'];
+	}
+	return ! ( 'read_post' === $cap && in_array( $args[0] ?? 0, $GLOBALS['unreadable'], true ) );
+}
 $GLOBALS['unreadable'] = array();
 class WP_Error { public $code; public $message; function __construct( $c = '', $m = '' ) { $this->code = $c; $this->message = $m; } function get_error_code() { return $this->code; } }
 class WP_Post { public $ID; public $post_type = 'post'; public $post_content; public $post_title = ''; public $post_parent = 0; public $post_mime_type = ''; }
@@ -113,6 +118,15 @@ class Fake_WPDB {
 			}
 			$this->rows[ $m[1] ] = $m[2];
 			return 1;
+		}
+		// MySQL semantics: rows whose value does not change are not counted as affected.
+		if ( preg_match( "/^UPDATE wp_options SET option_value = '([^']*)' WHERE option_name = '([^']*)' AND option_value = '([^']*)'$/", $sql, $m ) ) {
+			if ( ! isset( $this->rows[ $m[2] ] ) || $this->rows[ $m[2] ] !== $m[3] ) {
+				return 0;
+			}
+			$changed             = $m[1] !== $m[3];
+			$this->rows[ $m[2] ] = $m[1];
+			return $changed ? 1 : 0;
 		}
 		if ( preg_match( "/^DELETE FROM wp_options WHERE option_name = '([^']*)' AND option_value = '([^']*)'$/", $sql, $m ) ) {
 			if ( isset( $this->rows[ $m[1] ] ) && $this->rows[ $m[1] ] === $m[2] ) {
@@ -223,6 +237,9 @@ as_user( false );
 $hash = make_post( 1, array( para( 'One' ) ) );
 Spoko_Content_MCP::replace_block( array( 'post_id' => 1, 'path' => '0', 'markup' => $script, 'expected_hash' => $hash ) );
 check( 'opt-in filter: user without unfiltered_html still filtered', false === strpos( $GLOBALS['posts'][1]->post_content, '<script' ) );
+$hash = make_post( 1, array( para( 'One' ) ) );
+$r    = Spoko_Content_MCP::replace_block( array( 'post_id' => 1, 'path' => '0', 'markup' => $script, 'expected_hash' => $hash, 'dry_run' => true ) );
+check( 'opt-in filter: dry run without unfiltered_html reports the filtering', true === $r['content_filtered_on_save'] );
 unset( $GLOBALS['filters']['spoko_content_mcp_allow_unfiltered_html'] );
 as_user( true );
 
@@ -249,6 +266,7 @@ $hash               = make_post( 2, array( para( 'One' ), para( 'Two' ) ) );
 $r                  = Spoko_Content_MCP::replace_block( array( 'post_id' => 2, 'path' => '0', 'markup' => para( 'New' ), 'expected_hash' => $hash ) );
 check( 'write takes and releases the lock', true === $r['saved'] && 0 === strpos( $db->log[0], "INSERT IGNORE INTO wp_options (option_name, option_value, autoload) VALUES ('$lock'," ) && 0 === strpos( end( $db->log ), "DELETE FROM wp_options WHERE option_name = '$lock'" ) && array() === $db->rows );
 check( 'post re-read inside the lock (only its own cache entry dropped)', array( 'posts:2' ) === $GLOBALS['cleaned'] );
+check( 'lease renewed by compare-and-renew right before saving', 1 === count( preg_grep( "/^UPDATE wp_options SET option_value = '\\d+:[0-9a-f]+' WHERE option_name = '$lock' AND option_value = /", $db->log ) ) );
 
 // Released after a refused write, a failed save, and an exception.
 $hash = make_post( 2, array( para( 'One' ) ) );
@@ -291,6 +309,24 @@ $r = Spoko_Content_MCP::replace_block( array( 'post_id' => 2, 'path' => '0', 'ma
 unset( $GLOBALS['filters']['spoko_content_mcp_allow_unfiltered_html'] );
 check( 'lost lock -> lock_lost, nothing saved, new owner kept', is_wp_error( $r ) && 'lock_lost' === $r->code && texts( 2 ) === array( 'One' ) && $taken_over === $db->rows[ $lock ] );
 unset( $db->rows[ $lock ] );
+
+// Renewed in a later second: the UPDATE changes the row (1 affected row) and release deletes the renewed token.
+$held = new ReflectionProperty( 'Spoko_Content_MCP', 'lock' );
+if ( PHP_VERSION_ID < 80100 ) {
+	$held->setAccessible( true );
+}
+$GLOBALS['filters']['spoko_content_mcp_allow_unfiltered_html'] = function ( $allow ) use ( $db, $lock, $held ) {
+	// As if this write had taken its lock 5 s ago: the row and the request's own token both carry the older time.
+	list( $post_id, $token ) = $held->getValue();
+	$older                   = ( time() - 5 ) . substr( $token, strpos( $token, ':' ) );
+	$db->rows[ $lock ]       = $older;
+	$held->setValue( null, array( $post_id, $older ) );
+	return $allow;
+};
+$r = Spoko_Content_MCP::replace_block( array( 'post_id' => 2, 'path' => '0', 'markup' => para( 'Renewed' ), 'expected_hash' => $hash ) );
+unset( $GLOBALS['filters']['spoko_content_mcp_allow_unfiltered_html'] );
+check( 'older lease renewed, write saved, renewed lock released', ! is_wp_error( $r ) && true === $r['saved'] && array() === $db->rows );
+$hash = make_post( 2, array( para( 'One' ) ) );
 
 // A lock left behind by a request that died is taken over.
 $db->rows[ $lock ] = ( time() - 3600 ) . ':dead-request';

@@ -66,6 +66,9 @@ $GLOBALS['wpdb'] = new class() {
 		if ( 0 === strpos( $query, 'INSERT' ) ) {
 			$this->token = $this->args[1];
 		}
+		if ( 0 === strpos( $query, 'UPDATE' ) ) {
+			$this->token = $this->args[0];
+		}
 		return 1;
 	}
 	public function get_var() { return $this->token; }
@@ -227,6 +230,16 @@ $GLOBALS['posts'][2] = $post2;
 $r = Spoko_Content_MCP::link_images( array( 'post_id' => 2, 'expected_hash' => md5( $post2->post_content ), 'dry_run' => true ) );
 check( 'javascript:, data: and disguised schemes skipped', array( '0', '2', '4', '6', '8', '10', '12', '14', '16', '18', '20', '22' ) === array_column( $r['skipped'], 'path' ) && array( 'full file unknown' ) === array_unique( array_column( $r['skipped'], 'reason' ) ) );
 check( 'relative src still linked', array( array( 'path' => '24', 'href' => '/images/2021/06/rel.jpg' ) ) === $r['linked'] );
+
+// 7. a media base with another scheme is refused too (checked after the rewrite)
+$GLOBALS['filters']['spoko_content_mcp_media_base'] = function () { return 'ftp://media.example.com'; };
+$full = new ReflectionMethod( 'Spoko_Content_MCP', 'full_image_url' );
+if ( PHP_VERSION_ID < 80100 ) {
+	$full->setAccessible( true );
+}
+check( 'ftp media base -> not linked', '' === $full->invoke( null, 0, 'https://cms.example.com/images/2021/06/b-300x200.jpg' ) );
+$GLOBALS['filters']['spoko_content_mcp_media_base'] = function () { return 'https://example.com/images'; };
+check( 'https media base -> linked on it', 'https://example.com/images/2021/06/b.jpg' === $full->invoke( null, 0, 'https://cms.example.com/images/2021/06/b-300x200.jpg' ) );
 
 echo $ok ? "\nALL PASS\n" : "\nFAILURES\n";
 exit( $ok ? 0 : 1 );

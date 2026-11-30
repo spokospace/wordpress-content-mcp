@@ -927,10 +927,13 @@ final class Spoko_Content_MCP {
 		// Ask esc_url_raw(), which writes the link, whether it is an http(s) or relative URL: it decodes entities and
 		// drops the characters browsers skip, so no disguised scheme (" javascript:", "java&#x09;script:") gets
 		// through and ends up as an empty <a href="">.
-		if ( '' === esc_url_raw( $full, array( 'http', 'https' ) ) ) {
+		// Checked after the rewrite to the public media address, so a misconfigured media base cannot slip in another
+		// scheme either.
+		$url = self::public_media_url( $full );
+		if ( '' === esc_url_raw( $url, array( 'http', 'https' ) ) ) {
 			return '';
 		}
-		return self::public_media_url( $full );
+		return $url;
 	}
 
 	/**
@@ -1069,8 +1072,10 @@ final class Spoko_Content_MCP {
 			}
 			return $write( $post );
 		} finally {
-			if ( null !== $token ) {
-				self::release_lock( $post_id, $token );
+			if ( null !== self::$lock ) {
+				// The token check_lock() renewed, when it did.
+				list( $locked_post, $current_token ) = self::$lock;
+				self::release_lock( $locked_post, $current_token );
 			}
 			self::$lock = null;
 		}
@@ -1114,8 +1119,10 @@ final class Spoko_Content_MCP {
 	}
 
 	/**
-	 * Refuses a save when this write no longer holds its lock: it ran longer than LOCK_TTL and another write
-	 * took the lock over as stale (or the web servers' clocks differ by more than LOCK_TTL).
+	 * Right before saving: confirms this write still holds its lock and renews it for a full LOCK_TTL, in one
+	 * UPDATE that matches only this request's own token, so the save starts with a fresh lease. A write that ran
+	 * longer than LOCK_TTL and lost the lock to another write (or whose web server's clock is more than LOCK_TTL
+	 * off) gets lock_lost instead of overwriting that write.
 	 *
 	 * @return WP_Error|null
 	 */
@@ -1125,12 +1132,20 @@ final class Spoko_Content_MCP {
 		}
 		global $wpdb;
 		list( $post_id, $token ) = self::$lock;
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- reads the lock row itself, never cached.
-		$held = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", self::LOCK_PREFIX . $post_id ) );
-		if ( $held === $token ) {
-			return null;
+		$name    = self::LOCK_PREFIX . $post_id;
+		$renewed = time() . ':' . substr( $token, strpos( $token, ':' ) + 1 );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- compare-and-renew of this request's own lock row.
+		$updated = $wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND option_value = %s", $renewed, $name, $token ) );
+		if ( 1 !== $updated ) {
+			// MySQL reports 0 rows when the value did not change (renewed in the same second): read the row back.
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- reads the lock row itself, never cached.
+			$held = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $name ) );
+			if ( $held !== $renewed ) {
+				return new WP_Error( 'lock_lost', 'This write took too long and another write took over the post. Read the post again and retry.' );
+			}
 		}
-		return new WP_Error( 'lock_lost', 'This write took too long and another write took over the post. Read the post again and retry.' );
+		self::$lock = array( $post_id, $renewed );
+		return null;
 	}
 
 	/**
@@ -1208,6 +1223,10 @@ final class Spoko_Content_MCP {
 	 * @param WP_Post $post Post being edited.
 	 */
 	private static function allow_unfiltered_html( $post ): bool {
+		// Without the capability WordPress filters the save anyway; filtering here too keeps dry runs truthful.
+		if ( ! current_user_can( 'unfiltered_html' ) ) {
+			return false;
+		}
 		$allow = defined( 'SPOKO_CONTENT_MCP_ALLOW_UNFILTERED_HTML' ) && SPOKO_CONTENT_MCP_ALLOW_UNFILTERED_HTML;
 		return (bool) apply_filters( 'spoko_content_mcp_allow_unfiltered_html', $allow, $post );
 	}
