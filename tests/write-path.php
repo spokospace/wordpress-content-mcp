@@ -326,10 +326,16 @@ function attachment( $id, $title ) {
 	$a->post_mime_type = 'image/jpeg';
 	return $a;
 }
-$GLOBALS['attachments'] = array( attachment( 21, 'public' ), attachment( 22, 'of someone else draft' ) );
-$GLOBALS['unreadable']  = array( 22 );
+// 21 readable; 22 belongs to a post the user cannot read (30); 23 was uploaded by someone else into the user's own
+// draft (31): unreadable itself, readable through its post, as the REST API decides.
+$in_own_draft              = attachment( 23, 'uploaded by someone else into my draft' );
+$in_own_draft->post_parent = 31;
+$of_other_draft            = attachment( 22, 'of someone else draft' );
+$of_other_draft->post_parent = 30;
+$GLOBALS['attachments'] = array( attachment( 21, 'public' ), $of_other_draft, $in_own_draft );
+$GLOBALS['unreadable']  = array( 22, 23, 30 );
 $r                      = Spoko_Content_MCP::find_media( array( 'search' => 'x' ) );
-check( 'find-media skips attachments the user cannot read', array( 21 ) === array_column( $r['media'], 'id' ) );
+check( 'find-media skips files of posts the user cannot read', array( 21, 23 ) === array_column( $r['media'], 'id' ) );
 $GLOBALS['unreadable'] = array();
 
 $abilities = private_call( 'abilities' );

@@ -195,12 +195,16 @@ $post2->ID           = 2;
 $post2->post_content = implode( "\n\n", array(
 	img( 0, array(), '<figure class="wp-block-image"><img src="javascript:alert(1)//x-1x1.png" alt=""/></figure>' ),
 	img( 0, array(), '<figure class="wp-block-image"><img src="data:image/png;base64,AAAA-1x1.png" alt=""/></figure>' ),
+	img( 0, array(), '<figure class="wp-block-image"><img src=" javascript:alert(1)//x-1x1.png" alt=""/></figure>' ),
+	img( 0, array(), '<figure class="wp-block-image"><img src="&#x09;javascript:alert(1)//x-1x1.png" alt=""/></figure>' ),
+	img( 0, array(), '<figure class="wp-block-image"><img src="java&#x09;script:alert(1)//x-1x1.png" alt=""/></figure>' ),
+	img( 0, array(), '<figure class="wp-block-image"><img src="java&amp;#x09;script:alert(1)//x-1x1.png" alt=""/></figure>' ),
 	img( 0, array(), '<figure class="wp-block-image"><img src="/images/2021/06/rel-300x200.jpg" alt=""/></figure>' ),
 ) );
 $GLOBALS['posts'][2] = $post2;
 $r = Spoko_Content_MCP::link_images( array( 'post_id' => 2, 'expected_hash' => md5( $post2->post_content ), 'dry_run' => true ) );
-check( 'javascript: and data: srcs skipped', array( array( 'path' => '0', 'reason' => 'full file unknown' ), array( 'path' => '2', 'reason' => 'full file unknown' ) ) === $r['skipped'] );
-check( 'relative src still linked', array( array( 'path' => '4', 'href' => '/images/2021/06/rel.jpg' ) ) === $r['linked'] );
+check( 'javascript:, data: and disguised schemes skipped', array( '0', '2', '4', '6', '8', '10' ) === array_column( $r['skipped'], 'path' ) && array( 'full file unknown' ) === array_unique( array_column( $r['skipped'], 'reason' ) ) );
+check( 'relative src still linked', array( array( 'path' => '12', 'href' => '/images/2021/06/rel.jpg' ) ) === $r['linked'] );
 
 echo $ok ? "\nALL PASS\n" : "\nFAILURES\n";
 exit( $ok ? 0 : 1 );

@@ -546,8 +546,9 @@ final class Spoko_Content_MCP {
 
 		$results = array();
 		foreach ( get_posts( $args ) as $attachment ) {
-			// As the REST API: an attachment of a draft or private post is readable only by who can read that post.
-			if ( ! current_user_can( 'read_post', $attachment->ID ) ) {
+			// As the REST API: a file is listed when the user can read it or the post it belongs to, so the files of
+			// other users' drafts and private posts stay hidden.
+			if ( ! current_user_can( 'read_post', $attachment->ID ) && ! ( $attachment->post_parent && current_user_can( 'read_post', $attachment->post_parent ) ) ) {
 				continue;
 			}
 			$item = array(
@@ -916,8 +917,11 @@ final class Spoko_Content_MCP {
 				return '';
 			}
 		}
-		// Relative and protocol-relative URLs have no scheme and pass; any other scheme than http(s) does not.
-		if ( preg_match( '#^([a-z][a-z0-9+.-]*):#i', $full, $scheme ) && ! in_array( strtolower( $scheme[1] ), array( 'http', 'https' ), true ) ) {
+		// Read the scheme as a browser does: entities decoded, spaces and control characters (which browsers
+		// skip, also inside "java\tscript:") removed. Relative and protocol-relative URLs have no scheme and pass;
+		// any other scheme than http(s) does not.
+		$probe = preg_replace( '/[\x00-\x20\x7f]+/', '', html_entity_decode( $full, ENT_QUOTES | ENT_HTML5 ) );
+		if ( preg_match( '#^([a-z][a-z0-9+.-]*):#i', $probe, $scheme ) && ! in_array( strtolower( $scheme[1] ), array( 'http', 'https' ), true ) ) {
 			return '';
 		}
 		return self::public_media_url( $full );
