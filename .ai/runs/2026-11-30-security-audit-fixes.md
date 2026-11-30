@@ -84,7 +84,7 @@ the move with a planted marker, `find-media` for an Author, `tools/list` annotat
 
 ### Phase 1: Test groundwork
 
-- [ ] 1.1 Load the block processor in tests/link-images.php (#22)
+- [x] 1.1 Load the block processor in tests/link-images.php (#22) — 039b26a
 
 ### Phase 2: Write path
 
