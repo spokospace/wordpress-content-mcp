@@ -157,12 +157,17 @@ final class Spoko_Content_MCP_Updater {
 		if ( ! preg_match( '/^\d+(\.\d+)*$/', $version ) ) {
 			return null;
 		}
+		$repo_url  = 'https://github.com/' . self::REPO;
+		$downloads = $repo_url . '/releases/download/';
+		$html_url  = (string) ( $data['html_url'] ?? '' );
 		foreach ( (array) ( $data['assets'] ?? array() ) as $asset ) {
-			if ( self::ASSET === ( $asset['name'] ?? '' ) && ! empty( $asset['browser_download_url'] ) ) {
+			$package = (string) ( $asset['browser_download_url'] ?? '' );
+			// WordPress installs the package as this plugin, so only this repository's own release files count.
+			if ( self::ASSET === ( $asset['name'] ?? '' ) && 0 === strpos( $package, $downloads ) ) {
 				return array(
 					'version'   => $version,
-					'package'   => (string) $asset['browser_download_url'],
-					'url'       => (string) ( $data['html_url'] ?? 'https://github.com/' . self::REPO ),
+					'package'   => $package,
+					'url'       => 0 === strpos( $html_url, $repo_url . '/' ) ? $html_url : $repo_url,
 					'notes'     => (string) ( $data['body'] ?? '' ),
 					'published' => (string) ( $data['published_at'] ?? '' ),
 				);
