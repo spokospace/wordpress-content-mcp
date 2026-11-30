@@ -100,5 +100,5 @@ the move with a planted marker, `find-media` for an Author, `tools/list` annotat
 
 ### Phase 4: Release and verification
 
-- [ ] 4.1 Version 2.1.0, changelog and README notes
+- [x] 4.1 Version 2.1.0, changelog and README notes — 9a9fe91
 - [ ] 4.2 Full gate and live WordPress verification
