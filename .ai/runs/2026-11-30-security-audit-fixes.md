@@ -96,7 +96,7 @@ the move with a planted marker, `find-media` for an Author, `tools/list` annotat
 ### Phase 3: Hardening
 
 - [x] 3.1 Tighten find-media, link-images targets and input limits (#21) — 0541e17
-- [ ] 3.2 Accept update packages only from this repository (#19)
+- [x] 3.2 Accept update packages only from this repository (#19) — ab309e6
 
 ### Phase 4: Release and verification
 
