@@ -129,6 +129,9 @@ $foreign = array(
 	'other owner'      => 'https://github.com/someone/wordpress-content-mcp/releases/download/v9.0.0/spoko-content-mcp.zip',
 	'lookalike repo'   => 'https://github.com/spokospace/wordpress-content-mcp-x/releases/download/v9.0.0/spoko-content-mcp.zip',
 	'not a release'    => 'https://github.com/spokospace/wordpress-content-mcp/archive/refs/heads/main.zip',
+	'dot segments'     => 'https://github.com/spokospace/wordpress-content-mcp/releases/download/../../../../evil/x/releases/download/v9.0.0/spoko-content-mcp.zip',
+	'older tag asset'  => 'https://github.com/spokospace/wordpress-content-mcp/releases/download/v1.0.0/spoko-content-mcp.zip',
+	'query string'     => 'https://github.com/spokospace/wordpress-content-mcp/releases/download/v9.0.0/spoko-content-mcp.zip?x=1',
 );
 foreach ( $foreign as $label => $url ) {
 	serve( release_json( 'v9.0.0', array( 'assets' => array( array( 'name' => 'spoko-content-mcp.zip', 'browser_download_url' => $url ) ) ) ) );
@@ -138,6 +141,8 @@ foreach ( $foreign as $label => $url ) {
 // A release page outside this repository falls back to the repository URL.
 serve( release_json( 'v2.1.0', array( 'html_url' => 'javascript:alert(1)' ) ) );
 check( 'foreign html_url replaced by the repository URL', 'https://github.com/spokospace/wordpress-content-mcp' === check_update()->response[ $key ]->url );
+serve( release_json( 'v2.1.0', array( 'html_url' => 'https://github.com/spokospace/wordpress-content-mcp/releases/tag/v1.0.0' ) ) );
+check( 'release page of another tag replaced by the repository URL', 'https://github.com/spokospace/wordpress-content-mcp' === check_update()->response[ $key ]->url );
 serve( release_json( 'v2.1.0' ) );
 check( 'own html_url kept', 'https://github.com/spokospace/wordpress-content-mcp/releases/tag/v2.1.0' === check_update()->response[ $key ]->url );
 
