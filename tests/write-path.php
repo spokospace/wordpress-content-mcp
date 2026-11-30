@@ -296,6 +296,17 @@ $hash = make_post( 3, array( para( 'A' ), $group ) );
 $r    = Spoko_Content_MCP::move_blocks( array( 'post_id' => 3, 'from_path' => '2', 'target_path' => '2.0', 'position' => 'after', 'expected_hash' => $hash ) );
 check( 'target inside the moved block refused', is_wp_error( $r ) && 'bad_target' === $r->code );
 
+// ---------------------------------------------------------------------------------------------------------
+// Tool annotations (#20)
+// ---------------------------------------------------------------------------------------------------------
+
+$destructive = array();
+foreach ( private_call( 'abilities' ) as $name => $args ) {
+	$destructive[ $name ] = $args['meta']['annotations']['destructive'];
+}
+check( 'tools that overwrite or remove content are destructive', array( true, true, true ) === array( $destructive['spoko-content/replace-block'], $destructive['spoko-content/unwrap-block'], $destructive['spoko-content/delete-block'] ) );
+check( 'adding and reordering tools are not', array( false, false, false ) === array( $destructive['spoko-content/insert-blocks'], $destructive['spoko-content/move-blocks'], $destructive['spoko-content/link-images'] ) );
+
 // The constant opts in too (defined last: a constant cannot be undefined again).
 as_user( true );
 define( 'SPOKO_CONTENT_MCP_ALLOW_UNFILTERED_HTML', true );

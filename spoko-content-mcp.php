@@ -226,7 +226,7 @@ final class Spoko_Content_MCP {
 				),
 				'execute_callback'    => array( __CLASS__, 'replace_block' ),
 				'permission_callback' => array( __CLASS__, 'can_edit_input_post' ),
-				'meta'                => array( 'annotations' => self::write( false ) ),
+				'meta'                => array( 'annotations' => self::write( true ) ),
 			),
 			'spoko-content/insert-blocks' => array(
 				'label'               => 'Insert blocks',
@@ -309,7 +309,7 @@ final class Spoko_Content_MCP {
 				),
 				'execute_callback'    => array( __CLASS__, 'unwrap_block' ),
 				'permission_callback' => array( __CLASS__, 'can_edit_input_post' ),
-				'meta'                => array( 'annotations' => self::write( false ) ),
+				'meta'                => array( 'annotations' => self::write( true ) ),
 			),
 			'spoko-content/link-images'   => array(
 				'label'               => 'Link images to the full file',
