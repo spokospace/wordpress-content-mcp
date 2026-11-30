@@ -104,7 +104,8 @@ final class Spoko_Content_MCP {
 	public static function register_abilities(): void {
 		foreach ( self::abilities() as $name => $args ) {
 			$args['category'] = self::CATEGORY;
-			// Expose to MCP only, not to other ability clients.
+			// List the abilities as MCP tools: on this plugin's server (/wp-json/spoko/content) and also on the
+			// MCP Adapter's default server. Every call still goes through the ability's permission_callback.
 			$args['meta']['mcp'] = array( 'public' => true );
 			wp_register_ability( $name, $args );
 		}
@@ -134,6 +135,7 @@ final class Spoko_Content_MCP {
 			'type'        => 'string',
 			'description' => 'Serialized block markup (one or more blocks with their <!-- wp:... --> comments).',
 			'minLength'   => 1,
+			'maxLength'   => 1000000,
 		);
 		$dry_run = array(
 			'type'        => 'boolean',
@@ -279,6 +281,7 @@ final class Spoko_Content_MCP {
 							'type'        => 'integer',
 							'description' => 'How many consecutive sibling blocks to move (blank separators are not counted). Default 1.',
 							'minimum'     => 1,
+							'maximum'     => 100,
 						),
 						'target_path'   => array_merge( $path, array( 'description' => 'Block to move next to (path before the move).' ) ),
 						'position'      => array(
@@ -543,6 +546,10 @@ final class Spoko_Content_MCP {
 
 		$results = array();
 		foreach ( get_posts( $args ) as $attachment ) {
+			// As the REST API: an attachment of a draft or private post is readable only by who can read that post.
+			if ( ! current_user_can( 'read_post', $attachment->ID ) ) {
+				continue;
+			}
 			$item = array(
 				'id'    => $attachment->ID,
 				'title' => get_the_title( $attachment ),
@@ -828,7 +835,7 @@ final class Spoko_Content_MCP {
 
 		return array(
 			'block'       => $block,
-			'href'        => $href,
+			'href'        => esc_url_raw( $href ),
 			'restored_id' => $restored,
 		);
 	}
@@ -897,7 +904,9 @@ final class Spoko_Content_MCP {
 	 * file for big uploads), or, when there is no attachment, the src without its -WxH size suffix.
 	 * A src without a size suffix is the full file itself when it lives in the media library (an
 	 * image inserted by URL, or one whose attachment ID was lost, e.g. when a translation plugin
-	 * switched the post's language). '' when none of this works, e.g. for a file on another host.
+	 * switched the post's language). A src on another host with a size suffix is linked to the
+	 * suffix-free file on that host. '' when none of this works (a src without a size suffix outside
+	 * the media library) and for any scheme other than http(s), e.g. javascript: or data:.
 	 */
 	private static function full_image_url( int $id, string $src ): string {
 		$full = $id ? wp_get_attachment_url( $id ) : false;
@@ -906,6 +915,10 @@ final class Spoko_Content_MCP {
 			if ( ! $count && null === self::media_path( $src ) ) {
 				return '';
 			}
+		}
+		// Relative and protocol-relative URLs have no scheme and pass; any other scheme than http(s) does not.
+		if ( preg_match( '#^([a-z][a-z0-9+.-]*):#i', $full, $scheme ) && ! in_array( strtolower( $scheme[1] ), array( 'http', 'https' ), true ) ) {
+			return '';
 		}
 		return self::public_media_url( $full );
 	}

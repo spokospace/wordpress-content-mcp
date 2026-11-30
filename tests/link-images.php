@@ -9,6 +9,7 @@ function add_action() {}
 function add_filter() {}
 function do_action() {}
 function esc_url( $u ) { return $u; }
+function esc_url_raw( $u ) { return $u; }
 function wp_strip_all_tags( $s ) { return strip_tags( $s ); }
 function is_wp_error( $x ) { return $x instanceof WP_Error; }
 function wp_slash( $s ) { return $s; }
@@ -187,6 +188,19 @@ check( 'with base: foreign host unchanged', 'https://cdn.example.com/a.jpg' === 
 $GLOBALS['filters']['spoko_content_mcp_media_base'] = function () { return ''; };
 check( 'no base: uploads URL unchanged', 'https://cms.example.com/images/2021/06/a.jpg' === $public->invoke( null, 'https://cms.example.com/images/2021/06/a.jpg' ) );
 check( 'no base: old host unchanged', 'https://img.example.com/2021/06/a.jpg' === $public->invoke( null, 'https://img.example.com/2021/06/a.jpg' ) );
+
+// 6. only http(s) targets: a javascript: or data: src is never linked; relative srcs still are
+$post2               = new WP_Post();
+$post2->ID           = 2;
+$post2->post_content = implode( "\n\n", array(
+	img( 0, array(), '<figure class="wp-block-image"><img src="javascript:alert(1)//x-1x1.png" alt=""/></figure>' ),
+	img( 0, array(), '<figure class="wp-block-image"><img src="data:image/png;base64,AAAA-1x1.png" alt=""/></figure>' ),
+	img( 0, array(), '<figure class="wp-block-image"><img src="/images/2021/06/rel-300x200.jpg" alt=""/></figure>' ),
+) );
+$GLOBALS['posts'][2] = $post2;
+$r = Spoko_Content_MCP::link_images( array( 'post_id' => 2, 'expected_hash' => md5( $post2->post_content ), 'dry_run' => true ) );
+check( 'javascript: and data: srcs skipped', array( array( 'path' => '0', 'reason' => 'full file unknown' ), array( 'path' => '2', 'reason' => 'full file unknown' ) ) === $r['skipped'] );
+check( 'relative src still linked', array( array( 'path' => '4', 'href' => '/images/2021/06/rel.jpg' ) ) === $r['linked'] );
 
 echo $ok ? "\nALL PASS\n" : "\nFAILURES\n";
 exit( $ok ? 0 : 1 );

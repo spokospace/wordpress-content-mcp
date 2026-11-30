@@ -307,6 +307,27 @@ foreach ( private_call( 'abilities' ) as $name => $args ) {
 check( 'tools that overwrite or remove content are destructive', array( true, true, true ) === array( $destructive['spoko-content/replace-block'], $destructive['spoko-content/unwrap-block'], $destructive['spoko-content/delete-block'] ) );
 check( 'adding and reordering tools are not', array( false, false, false ) === array( $destructive['spoko-content/insert-blocks'], $destructive['spoko-content/move-blocks'], $destructive['spoko-content/link-images'] ) );
 
+// ---------------------------------------------------------------------------------------------------------
+// find-media visibility and input limits (#21)
+// ---------------------------------------------------------------------------------------------------------
+
+function attachment( $id, $title ) {
+	$a                 = new WP_Post();
+	$a->ID             = $id;
+	$a->post_title     = $title;
+	$a->post_mime_type = 'image/jpeg';
+	return $a;
+}
+$GLOBALS['attachments'] = array( attachment( 21, 'public' ), attachment( 22, 'of someone else draft' ) );
+$GLOBALS['unreadable']  = array( 22 );
+$r                      = Spoko_Content_MCP::find_media( array( 'search' => 'x' ) );
+check( 'find-media skips attachments the user cannot read', array( 21 ) === array_column( $r['media'], 'id' ) );
+$GLOBALS['unreadable'] = array();
+
+$abilities = private_call( 'abilities' );
+check( 'markup limited to 1,000,000 characters', 1000000 === $abilities['spoko-content/replace-block']['input_schema']['properties']['markup']['maxLength'] && 1000000 === $abilities['spoko-content/insert-blocks']['input_schema']['properties']['markup']['maxLength'] );
+check( 'move-blocks count limited to 100', 100 === $abilities['spoko-content/move-blocks']['input_schema']['properties']['count']['maximum'] );
+
 // The constant opts in too (defined last: a constant cannot be undefined again).
 as_user( true );
 define( 'SPOKO_CONTENT_MCP_ALLOW_UNFILTERED_HTML', true );
