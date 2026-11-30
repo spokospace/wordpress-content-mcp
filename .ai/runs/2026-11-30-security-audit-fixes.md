@@ -78,6 +78,24 @@ the move with a planted marker, `find-media` for an Author, `tools/list` annotat
   (BACKWARD_COMPATIBILITY.md: security fixes ship in a minor release with a changelog entry).
 - The updater check must keep accepting the URLs `bin/release.sh` produces, or every GitHub install stops updating.
 
+## Verification (step 4.2)
+
+- Validation gate (`validation.commands`) green with `WP_ROOT` = WordPress 6.9.9 and trunk (7.3-alpha): lint,
+  `tests/updater.php` 25/25, `tests/link-images.php` ALL PASS, `tests/write-path.php` 30/30. Each new test also
+  ran against the code before its fix and failed there.
+- Live lab (WordPress trunk on SQLite, MCP Adapter 0.7.2, plugin 2.1.0), through `WP_Ability::execute()`: 14/14.
+  Editor writes filtered with `content_filtered_on_save: true` and kses back to the user default afterwards;
+  opt-in keeps raw HTML for the Editor but not for a Contributor; lock row via `INSERT IGNORE` works on SQLite,
+  a held lock gives `post_busy` after 10 s, a stale one is taken over; planted move marker ignored;
+  `find-media` hides another author's draft attachment from an Author and lists it for an Editor; schema refuses
+  `markup` over 1,000,000 characters and `count` over 100; a `javascript:` src is skipped.
+- HTTP race through `/wp-json/spoko/content` (application passwords, 4 PHP workers), two parallel
+  `replace-block` calls with the same hash: 0/10 lost edits, 10/10 one saved and the other `stale_hash`
+  (before the fix: 7/10 lost). `tools/list` reports `destructiveHint: true` for replace, unwrap and delete.
+- `bin/release.sh` (build only) accepts 2.1.0; both zips contain only the plugin files.
+- Not checked: PHP 7.4 at runtime (no 7.4 binary or Docker daemon here; a static scan found no PHP 8-only
+  syntax), MySQL/MariaDB (the lab runs SQLite), multisite, Plugin Check.
+
 ## Progress
 
 > Convention: `- [ ]` pending, `- [x]` done. Append ` — <commit sha>` when a step lands. Do not rename step titles.
@@ -101,4 +119,4 @@ the move with a planted marker, `find-media` for an Author, `tools/list` annotat
 ### Phase 4: Release and verification
 
 - [x] 4.1 Version 2.1.0, changelog and README notes — 9a9fe91
-- [ ] 4.2 Full gate and live WordPress verification
+- [x] 4.2 Full gate and live WordPress verification — 096f986
