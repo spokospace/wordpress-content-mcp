@@ -1,0 +1,49 @@
+# AGENTS.md
+
+Spoko Content Editor for MCP is a single-file WordPress plugin (`spoko-content-mcp.php`, class
+`Spoko_Content_MCP`) that registers eleven Abilities API abilities and exposes them as MCP tools
+through the WordPress MCP Adapter at `/wp-json/spoko/content`. AI agents use them to read and edit
+posts block by block: blocks are addressed by dotted paths, every write needs the `content_hash`
+of the latest read, takes `dry_run`, and saves through `wp_update_post()` so WordPress keeps a
+revision. The GitHub build also ships `updater.php` (`Spoko_Content_MCP_Updater`), which updates
+the plugin from GitHub releases; the WordPress.org build ships without it. Requirements: WordPress
+6.9+, PHP 7.4+, the MCP Adapter plugin. There is no Composer, no build step and no CI.
+
+## Task routing
+
+| When the task involves… | Read first | Key rules |
+|---|---|---|
+| A tool's input, permissions or annotations | `spoko-content-mcp.php` `abilities()`, `can_edit_input_post()`; `README.md` "Tools" | Every ability has an `input_schema` (validated by core before `permission_callback`) and a `permission_callback`; post tools check `edit_post` for the given `post_id`. Tool names, input fields and output fields are a public contract (`BACKWARD_COMPATIBILITY.md`). |
+| A write tool (replace, insert, delete, move, unwrap, link-images) | `mutate()`, `save()`, `check_hash()`, `insert_at()`, `remove_at()` | Writes go through `mutate()` (load, hash check, parse, apply, validate) and `save()` (structure check, `dry_run`, `wp_update_post` with `wp_slash`). Keep the parent's `innerContent` placeholders in sync with `innerBlocks`. Never save content that `find_problems()` rejects. |
+| Block tree reads and paths | `parse_blocks()` usage in `get_outline()`, `get_blocks()`; `block_at()`, `path_to_indexes()`, `outline()` | Paths index the raw parsed tree, blank separators included; `outline()` hides separators but keeps their indexes. |
+| `link-images` and media URLs | `link_image_block()`, `find_attachment()`, `full_image_url()`, `media_path()`, `public_media_url()`; `README.md` "link-images" | Escape every URL written into markup with `esc_url()`. Filters `spoko_content_mcp_image_attachment`, `spoko_content_mcp_media_aliases`, `spoko_content_mcp_media_base` and the constant `SPOKO_CONTENT_MCP_MEDIA_BASE` are public. |
+| Self-updates from GitHub | `updater.php`, `tests/updater.php`, `bin/release.sh` | A release is used only with the asset `spoko-content-mcp.zip` and a higher numeric tag. Escape release text before it reaches wp-admin (`esc_html`). |
+| Releases and versioning | `README.md` "Updates and releases", `bin/release.sh`, `readme.txt` | The `Version:` header, `const VERSION` and `readme.txt` `Stable tag` must match (`release.sh` refuses otherwise). User-visible changes get a changelog entry in both `README.md` and `readme.txt`. |
+| Tests | `tests/link-images.php`, `tests/updater.php`, `README.md` "Tests" | Plain PHP scripts with stubbed WordPress functions, no PHPUnit; they print PASS/FAIL lines and exit non-zero on failure. `link-images.php` needs a WordPress checkout (its block parser). |
+| Docs and WordPress.org listing | `README.md`, `readme.txt`, `art/` | `readme.txt` is the WordPress.org page. Keep both in sync for user-facing changes. |
+
+## Conventions observed in the code
+
+- WordPress Coding Standards (tabs, `array()`, Yoda conditions, snake_case), not PSR-12. PHP 7.4
+  syntax only: no union types, `match`, enums, named arguments or `str_contains()`.
+- Errors are returned as `WP_Error` with a stable code and a human sentence, never thrown.
+- Code comments and docs are in English.
+- `phpcs:ignore` comments carry the reason after `--`.
+
+## Validation
+
+Run in order (`.ai/agentic.config.json` → `validation.commands`); any non-zero exit fails the gate:
+
+1. `for f in *.php tests/*.php; do php -l "$f" >/dev/null || exit 1; done`
+2. `php tests/updater.php`
+3. `php tests/link-images.php "${WP_ROOT:?set WP_ROOT to a WordPress checkout}" spoko-content-mcp.php`
+
+For permission, kses or save behavior, also test on a real WordPress with the MCP Adapter active
+(the unit scripts stub `current_user_can()` and `wp_update_post()`).
+
+## Process documents
+
+- `SDLC.md`: ticket flow, labels, QA gate, claims.
+- `CODE_REVIEW.md`: review rules applied by `om-code-review`.
+- `BACKWARD_COMPATIBILITY.md`: protected surfaces and how to change them.
+- `.ai/agentic.config.json`: pipeline configuration; `.ai/trackers/github.md`: tracker operations.
