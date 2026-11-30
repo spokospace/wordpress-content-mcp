@@ -141,8 +141,10 @@ they are. Without a media base, links use the URLs WordPress gives.
   authors without `unfiltered_html`: scripts, event handlers and unknown tags are removed, also for
   Administrators and Editors, and the tool returns `content_filtered_on_save: true` when the
   filter changed the markup (kses also normalizes it: attribute order, `<img/>`, a bare `&`), in
-  a dry run too. Only what the agent sends: the rest of the post, the title and the excerpt are
-  left byte for byte. An agent that re-sends a block containing trusted HTML (a typo fix next to
+  a dry run too. Only what the agent sends is filtered by the plugin: for users with
+  `unfiltered_html` the rest of the post, the title and the excerpt are left byte for byte. For
+  users without it (Authors, Contributors) WordPress itself filters every save of the whole post,
+  as it always does. An agent that re-sends a block containing trusted HTML (a typo fix next to
   an embedded iframe) loses that HTML. A site that needs raw HTML from the agent opts in; this
   only matters for users who have `unfiltered_html`:
 
@@ -157,7 +159,9 @@ they are. Without a media base, links use the URLs WordPress gives.
   then fails with `stale_hash`, or with `post_busy` after 10 seconds. A lock older than 60 seconds
   counts as left behind by a request that died, so after a crash the post may answer `post_busy`
   for up to a minute. A write slower than that, or one whose web server's clock is more than a
-  minute off, finds its lock taken over and returns `lock_lost` instead of saving.
+  minute off, finds its lock taken over and returns `lock_lost` instead of saving: right before
+  the save, one UPDATE confirms the lock and renews it for another minute. Only a save that
+  then stalls for over a minute inside `wp_update_post()` (slow hooks) could still overlap.
 - **Media.** `find-media` lists only files the user may read, as the REST API does.
 - **Limits.** `markup` takes up to 1,000,000 characters, `move-blocks` moves up to 100 blocks.
 - **Updates.** The GitHub build installs updates only from this repository's own releases.
