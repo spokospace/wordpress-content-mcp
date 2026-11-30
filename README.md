@@ -151,8 +151,11 @@ they are. Without a media base, links use the URLs WordPress gives.
   ```
 
 - **One write per post at a time.** A write holds a short lock on its post (a row in the options
-  table) while it reads, checks the hash and saves. A second write waits, then fails with
-  `stale_hash`, or with `post_busy` after 10 seconds.
+  table) while it reads, checks the hash and saves; a dry run takes none. A second write waits,
+  then fails with `stale_hash`, or with `post_busy` after 10 seconds. A lock older than 60 seconds
+  counts as left behind by a request that died, so after a crash the post may answer `post_busy`
+  for up to a minute. A write slower than that, or one whose web server's clock is more than a
+  minute off, finds its lock taken over and returns `lock_lost` instead of saving.
 - **Media.** `find-media` lists only files the user may read, as the REST API does.
 - **Limits.** `markup` takes up to 1,000,000 characters, `move-blocks` moves up to 100 blocks.
 - **Updates.** The GitHub build installs updates only from this repository's own releases.
