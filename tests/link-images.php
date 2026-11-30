@@ -44,6 +44,15 @@ function wp_get_post_revisions() { return array( 999 => true ); }
 // save() switches kses on for agent writes; tests/write-path.php covers that.
 function kses_init_filters() {}
 function kses_init() {}
+function clean_post_cache() {}
+function wp_generate_uuid4() { return 'uuid'; }
+// The per-post write lock always succeeds here; tests/write-path.php covers it.
+$GLOBALS['wpdb'] = new class() {
+	public $options = 'wp_options';
+	public function prepare( $query ) { return $query; }
+	public function query() { return 1; }
+	public function get_var() { return null; }
+};
 // Attachment URLs as the media library returns them: the -scaled original under the uploads base URL.
 function wp_get_attachment_url( $id ) { return 24399 === $id ? false : "https://cms.example.com/images/2021/06/att-$id-scaled.jpg"; }
 // Stored as http on purpose: the rewrite to the public address must not depend on the scheme.

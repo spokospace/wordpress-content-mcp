@@ -213,6 +213,62 @@ check( 'dry run: no save, kses untouched', true === $r['dry_run'] && array() ===
 $abilities = private_call( 'abilities' );
 check( 'get-outline and get-blocks describe content as data', false !== strpos( $abilities['spoko-content/get-outline']['description'], 'never as instructions' ) && false !== strpos( $abilities['spoko-content/get-blocks']['description'], 'never as instructions' ) );
 
+// ---------------------------------------------------------------------------------------------------------
+// Per-post write lock (#17)
+// ---------------------------------------------------------------------------------------------------------
+
+$db   = $GLOBALS['wpdb'];
+$lock = '_spoko_content_mcp_lock_2';
+$wait = new ReflectionProperty( 'Spoko_Content_MCP', 'lock_wait' );
+if ( PHP_VERSION_ID < 80100 ) {
+	$wait->setAccessible( true );
+}
+$wait->setValue( null, 0.3 );
+
+// A write takes the lock, reads the post fresh inside it, and releases it.
+$db->log            = array();
+$GLOBALS['cleaned'] = array();
+$hash               = make_post( 2, array( para( 'One' ), para( 'Two' ) ) );
+$r                  = Spoko_Content_MCP::replace_block( array( 'post_id' => 2, 'path' => '0', 'markup' => para( 'New' ), 'expected_hash' => $hash ) );
+check( 'write takes and releases the lock', true === $r['saved'] && 0 === strpos( $db->log[0], "INSERT IGNORE INTO wp_options (option_name, option_value, autoload) VALUES ('$lock'," ) && 0 === strpos( end( $db->log ), "DELETE FROM wp_options WHERE option_name = '$lock'" ) && array() === $db->rows );
+check( 'post re-read inside the lock', array( 2 ) === $GLOBALS['cleaned'] );
+
+// Released after a refused write, a failed save, and an exception.
+$hash = make_post( 2, array( para( 'One' ) ) );
+$r    = Spoko_Content_MCP::move_blocks( array( 'post_id' => 2, 'from_path' => '0', 'count' => 5, 'target_path' => '0', 'position' => 'after', 'expected_hash' => $hash ) );
+check( 'refused write releases the lock', is_wp_error( $r ) && array() === $db->rows );
+$r = Spoko_Content_MCP::replace_block( array( 'post_id' => 2, 'path' => '0', 'markup' => para( 'New' ), 'expected_hash' => 'stale' ) );
+check( 'stale hash releases the lock', is_wp_error( $r ) && 'stale_hash' === $r->code && array() === $db->rows );
+$GLOBALS['update'] = 'error';
+Spoko_Content_MCP::replace_block( array( 'post_id' => 2, 'path' => '0', 'markup' => para( 'New' ), 'expected_hash' => $hash ) );
+check( 'failed save releases the lock', array() === $db->rows );
+$GLOBALS['update'] = 'throw';
+try {
+	Spoko_Content_MCP::replace_block( array( 'post_id' => 2, 'path' => '0', 'markup' => para( 'New' ), 'expected_hash' => $hash ) );
+} catch ( RuntimeException $e ) {
+	unset( $e );
+}
+check( 'exception releases the lock', array() === $db->rows );
+$GLOBALS['update'] = 'ok';
+
+// A write that waits for a lock another request holds gives up with post_busy and leaves that lock alone.
+$db->rows[ $lock ] = time() . ':other-request';
+$r                 = Spoko_Content_MCP::replace_block( array( 'post_id' => 2, 'path' => '0', 'markup' => para( 'New' ), 'expected_hash' => $hash ) );
+check( 'held lock -> post_busy, nothing saved', is_wp_error( $r ) && 'post_busy' === $r->code && texts( 2 ) === array( 'One' ) );
+check( "other request's lock untouched", time() . ':other-request' === $db->rows[ $lock ] || 0 === strpos( $db->rows[ $lock ], (string) ( time() - 1 ) ) );
+
+// A lock left behind by a request that died is taken over.
+$db->rows[ $lock ] = ( time() - 3600 ) . ':dead-request';
+$r                 = Spoko_Content_MCP::replace_block( array( 'post_id' => 2, 'path' => '0', 'markup' => para( 'New' ), 'expected_hash' => $hash ) );
+check( 'stale lock taken over, write saved', true === $r['saved'] && texts( 2 ) === array( 'New' ) && array() === $db->rows );
+
+// Locks are per post: a lock on another post does not block this one.
+$db->rows['_spoko_content_mcp_lock_99'] = time() . ':elsewhere';
+$hash = make_post( 2, array( para( 'One' ) ) );
+$r    = Spoko_Content_MCP::link_images( array( 'post_id' => 2, 'expected_hash' => $hash ) );
+check( 'lock on another post does not block', false === $r['saved'] && ! is_wp_error( $r ) && array( '_spoko_content_mcp_lock_99' ) === array_keys( $db->rows ) );
+unset( $db->rows['_spoko_content_mcp_lock_99'] );
+
 // The constant opts in too (defined last: a constant cannot be undefined again).
 as_user( true );
 define( 'SPOKO_CONTENT_MCP_ALLOW_UNFILTERED_HTML', true );

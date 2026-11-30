@@ -32,6 +32,23 @@ final class Spoko_Content_MCP {
 	const VERSION = '2.0.3';
 
 	/**
+	 * Option name prefix of the per-post write lock rows (the post ID follows).
+	 */
+	const LOCK_PREFIX = '_spoko_content_mcp_lock_';
+
+	/**
+	 * Seconds after which a write lock counts as left behind by a request that died.
+	 */
+	const LOCK_TTL = 60;
+
+	/**
+	 * Seconds a write waits for another write to the same post to finish.
+	 *
+	 * @var float
+	 */
+	private static $lock_wait = 10.0;
+
+	/**
 	 * Blank-line separator matching the line endings of the post being edited.
 	 *
 	 * @var string
@@ -701,33 +718,29 @@ final class Spoko_Content_MCP {
 	 * @return array|WP_Error
 	 */
 	public static function link_images( $input = array() ) {
-		$post = self::load_post( $input );
-		if ( is_wp_error( $post ) ) {
-			return $post;
-		}
-		$stale = self::check_hash( $post, $input );
-		if ( $stale ) {
-			return $stale;
-		}
+		return self::locked_write(
+			$input,
+			static function ( $post ) use ( $input ) {
+				$linked  = array();
+				$skipped = array();
+				$blocks  = self::link_image_blocks( parse_blocks( $post->post_content ), array(), $post->ID, $linked, $skipped );
 
-		$linked  = array();
-		$skipped = array();
-		$blocks  = self::link_image_blocks( parse_blocks( $post->post_content ), array(), $post->ID, $linked, $skipped );
+				$result = array(
+					'post_id' => $post->ID,
+					'linked'  => $linked,
+					'skipped' => $skipped,
+				);
+				if ( ! $linked ) {
+					return $result + array(
+						'saved'        => false,
+						'content_hash' => self::hash( $post->post_content ),
+					);
+				}
 
-		$result = array(
-			'post_id' => $post->ID,
-			'linked'  => $linked,
-			'skipped' => $skipped,
+				$saved = self::save( $post, serialize_blocks( $blocks ), ! empty( $input['dry_run'] ) );
+				return is_wp_error( $saved ) ? $saved : $result + $saved;
+			}
 		);
-		if ( ! $linked ) {
-			return $result + array(
-				'saved'        => false,
-				'content_hash' => self::hash( $post->post_content ),
-			);
-		}
-
-		$saved = self::save( $post, serialize_blocks( $blocks ), ! empty( $input['dry_run'] ) );
-		return is_wp_error( $saved ) ? $saved : $result + $saved;
 	}
 
 	/**
@@ -959,38 +972,110 @@ final class Spoko_Content_MCP {
 	 * @return array|WP_Error
 	 */
 	private static function mutate( array $input, callable $apply, bool $needs_markup = true ) {
-		$post = self::load_post( $input );
-		if ( is_wp_error( $post ) ) {
-			return $post;
-		}
+		return self::locked_write(
+			$input,
+			static function ( $post ) use ( $input, $apply, $needs_markup ) {
+				self::$eol2 = false !== strpos( $post->post_content, "\r\n" ) ? "\r\n\r\n" : "\n\n";
 
-		$stale = self::check_hash( $post, $input );
-		if ( $stale ) {
-			return $stale;
-		}
+				$blocks  = parse_blocks( $post->post_content );
+				$indexes = self::path_to_indexes( $input['path'] );
+				if ( null === self::block_at( $blocks, $indexes ) ) {
+					return self::bad_path( $input['path'] );
+				}
 
-		self::$eol2 = false !== strpos( $post->post_content, "\r\n" ) ? "\r\n\r\n" : "\n\n";
+				$new_blocks = array();
+				if ( $needs_markup ) {
+					$new_blocks = self::parse_markup( (string) $input['markup'] );
+					if ( is_wp_error( $new_blocks ) ) {
+						return $new_blocks;
+					}
+				}
 
-		$blocks  = parse_blocks( $post->post_content );
-		$indexes = self::path_to_indexes( $input['path'] );
-		if ( null === self::block_at( $blocks, $indexes ) ) {
-			return self::bad_path( $input['path'] );
-		}
+				$blocks = $apply( $blocks, $indexes, $new_blocks );
+				if ( is_wp_error( $blocks ) ) {
+					return $blocks;
+				}
 
-		$new_blocks = array();
-		if ( $needs_markup ) {
-			$new_blocks = self::parse_markup( (string) $input['markup'] );
-			if ( is_wp_error( $new_blocks ) ) {
-				return $new_blocks;
+				return self::save( $post, serialize_blocks( $blocks ), ! empty( $input['dry_run'] ) );
 			}
-		}
+		);
+	}
 
-		$blocks = $apply( $blocks, $indexes, $new_blocks );
-		if ( is_wp_error( $blocks ) ) {
-			return $blocks;
+	/**
+	 * Runs a write under the post's write lock: reads the post fresh, checks the caller's content_hash, then
+	 * calls $write. Without the lock, two writes that start with the same hash both pass the check and the
+	 * second save overwrites the first; with it, the second one waits and then sees the new content
+	 * (stale_hash).
+	 *
+	 * @param array    $input Ability input with post_id and expected_hash.
+	 * @param callable $write Receives the WP_Post and returns the result array or a WP_Error.
+	 * @return array|WP_Error
+	 */
+	private static function locked_write( array $input, callable $write ) {
+		$post_id = (int) $input['post_id'];
+		$token   = self::acquire_lock( $post_id );
+		if ( is_wp_error( $token ) ) {
+			return $token;
 		}
+		try {
+			// Read the content as it is in the database now, not a copy cached before the lock.
+			clean_post_cache( $post_id );
+			$post = self::load_post( $input );
+			if ( is_wp_error( $post ) ) {
+				return $post;
+			}
+			$stale = self::check_hash( $post, $input );
+			if ( $stale ) {
+				return $stale;
+			}
+			return $write( $post );
+		} finally {
+			self::release_lock( $post_id, $token );
+		}
+	}
 
-		return self::save( $post, serialize_blocks( $blocks ), ! empty( $input['dry_run'] ) );
+	/**
+	 * Takes the post's write lock: a row in the options table that only one request can insert, because
+	 * option_name is a unique key (INSERT IGNORE inserts nothing when the row exists). The value is
+	 * "<unix time>:<uuid>", so only the owner releases it, and a lock older than LOCK_TTL (left by a request
+	 * that died) is taken over. Waits up to $lock_wait seconds for another write to finish.
+	 *
+	 * @return string|WP_Error The lock token, or post_busy / lock_failed.
+	 */
+	private static function acquire_lock( int $post_id ) {
+		global $wpdb;
+		$name     = self::LOCK_PREFIX . $post_id;
+		$token    = time() . ':' . wp_generate_uuid4();
+		$deadline = microtime( true ) + self::$lock_wait;
+		do {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- an atomic lock row; the options API cannot insert-if-absent.
+			$inserted = $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'off')", $name, $token ) );
+			if ( 1 === $inserted ) {
+				return $token;
+			}
+			if ( false === $inserted ) {
+				return new WP_Error( 'lock_failed', 'Could not take the write lock for this post.' );
+			}
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- reads the lock row itself, never cached.
+			$held = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $name ) );
+			if ( null !== $held && (int) $held < time() - self::LOCK_TTL ) {
+				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- removes exactly the stale row that was read.
+				$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value = %s", $name, $held ) );
+				continue;
+			}
+			usleep( 100000 );
+		} while ( microtime( true ) < $deadline );
+
+		return new WP_Error( 'post_busy', 'Another write to this post is still running. Read the post again and retry.' );
+	}
+
+	/**
+	 * Releases the post's write lock, only when this request still holds it.
+	 */
+	private static function release_lock( int $post_id, string $token ): void {
+		global $wpdb;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- deletes this request's own lock row.
+		$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value = %s", self::LOCK_PREFIX . $post_id, $token ) );
 	}
 
 	/**
