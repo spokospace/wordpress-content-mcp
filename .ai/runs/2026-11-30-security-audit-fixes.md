@@ -78,23 +78,31 @@ the move with a planted marker, `find-media` for an Author, `tools/list` annotat
   (BACKWARD_COMPATIBILITY.md: security fixes ship in a minor release with a changelog entry).
 - The updater check must keep accepting the URLs `bin/release.sh` produces, or every GitHub install stops updating.
 
-## Verification (step 4.2)
+## Verification (step 4.2, repeated after the review fixes)
 
 - Validation gate (`validation.commands`) green with `WP_ROOT` = WordPress 6.9.9 and trunk (7.3-alpha): lint,
-  `tests/updater.php` 25/25, `tests/link-images.php` ALL PASS, `tests/write-path.php` 30/30. Each new test also
+  `tests/updater.php` 29/29, `tests/link-images.php` ALL PASS, `tests/write-path.php` 34/34. Each new test also
   ran against the code before its fix and failed there.
-- Live lab (WordPress trunk on SQLite, MCP Adapter 0.7.2, plugin 2.1.0), through `WP_Ability::execute()`: 14/14.
-  Editor writes filtered with `content_filtered_on_save: true` and kses back to the user default afterwards;
-  opt-in keeps raw HTML for the Editor but not for a Contributor; lock row via `INSERT IGNORE` works on SQLite,
-  a held lock gives `post_busy` after 10 s, a stale one is taken over; planted move marker ignored;
-  `find-media` hides another author's draft attachment from an Author and lists it for an Editor; schema refuses
-  `markup` over 1,000,000 characters and `count` over 100; a `javascript:` src is skipped.
+- Live lab (WordPress trunk on SQLite, MCP Adapter 0.7.2), through `WP_Ability::execute()`:
+  - 14/14 audit scenarios: sent script and handler removed and flagged for an Editor; opt-in keeps raw HTML for
+    the Editor but not for a Contributor; lock row via `INSERT IGNORE` works on SQLite, a held lock gives
+    `post_busy` after 10 s, a stale one is taken over; planted move marker ignored; `find-media` hides another
+    author's draft file from an Author and lists it for an Editor; schema refuses oversized `markup` and `count`.
+  - 8/8 for the review blocker: a one-block edit by an Editor's agent leaves an iframe/SVG block, the title and
+    the excerpt byte for byte; block attributes with CSS variables pass unflagged.
+  - 2/2: a file someone else uploaded into the Author's own draft is listed, as REST lists it; a dry run behind a
+    held lock answers at once.
+  - Link schemes: of 13 srcs, the 11 disguised or non-http ones are skipped, the relative and the http one are
+    linked, no empty href.
 - HTTP race through `/wp-json/spoko/content` (application passwords, 4 PHP workers), two parallel
   `replace-block` calls with the same hash: 0/10 lost edits, 10/10 one saved and the other `stale_hash`
   (before the fix: 7/10 lost). `tools/list` reports `destructiveHint: true` for replace, unwrap and delete.
 - `bin/release.sh` (build only) accepts 2.1.0; both zips contain only the plugin files.
+- Independent `om-code-review` (subagent): round 1 request changes (1 blocker, 1 major, 7 minors, 2 nits), all
+  fixed in Phase 5; round 2 approve with 2 minors and 2 nits, fixed in 5.6.
 - Not checked: PHP 7.4 at runtime (no 7.4 binary or Docker daemon here; a static scan found no PHP 8-only
-  syntax), MySQL/MariaDB (the lab runs SQLite), multisite, Plugin Check.
+  syntax), MySQL/MariaDB (the lab runs SQLite), WordPress 6.9 kses output, multisite, persistent object cache,
+  read replicas, Plugin Check.
 
 ## Progress
 
@@ -120,3 +128,12 @@ the move with a planted marker, `find-media` for an Author, `tools/list` annotat
 
 - [x] 4.1 Version 2.1.0, changelog and README notes — 9a9fe91
 - [x] 4.2 Full gate and live WordPress verification — 096f986
+
+### Phase 5: Review fixes (om-auto-review-pr)
+
+- [x] 5.1-review-fix Filter only the markup an agent sends, not the whole post (#16, blocker) — b7dbeea
+- [x] 5.2-review-fix Require the exact release asset URL (#19, major) — 0811b49
+- [x] 5.3-review-fix Disguised link schemes, find-media parent check (#21, minor) — 4f2bf32
+- [x] 5.4-review-fix No lock for dry runs, ownership recheck, cache entry only (#17, minor) — 51df03c
+- [x] 5.5-review-fix Document new contracts and lock limits (minor) — 888e0d3
+- [x] 5.6-review-fix esc_url_raw() decides link targets; meaning of the filtered flag (re-review minors) — 11f84cc
