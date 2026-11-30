@@ -89,7 +89,7 @@ the move with a planted marker, `find-media` for an Author, `tools/list` annotat
 ### Phase 2: Write path
 
 - [x] 2.1 Run kses on every write unless the site opts out (#16) — 909d15a
-- [ ] 2.2 Serialize writes per post with a lock and a fresh read (#17)
+- [x] 2.2 Serialize writes per post with a lock and a fresh read (#17) — b933721
 - [ ] 2.3 Use a per-call move marker (#18)
 - [ ] 2.4 Mark replace-block and unwrap-block destructive (#20)
 
