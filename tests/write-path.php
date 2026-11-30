@@ -65,7 +65,7 @@ $GLOBALS['saved']   = array();
 $GLOBALS['cleaned'] = array();
 $GLOBALS['update']  = 'ok'; // 'ok', 'error' (WP_Error) or 'throw'.
 function get_post( $id ) { return isset( $GLOBALS['posts'][ $id ] ) ? clone $GLOBALS['posts'][ $id ] : null; }
-function clean_post_cache( $id ) { $GLOBALS['cleaned'][] = $id; }
+function wp_cache_delete( $id, $group ) { $GLOBALS['cleaned'][] = "$group:$id"; }
 function wp_update_post( $arr, $wp_error = false ) {
 	if ( 'throw' === $GLOBALS['update'] ) {
 		throw new RuntimeException( 'database went away' );
@@ -239,7 +239,7 @@ $GLOBALS['cleaned'] = array();
 $hash               = make_post( 2, array( para( 'One' ), para( 'Two' ) ) );
 $r                  = Spoko_Content_MCP::replace_block( array( 'post_id' => 2, 'path' => '0', 'markup' => para( 'New' ), 'expected_hash' => $hash ) );
 check( 'write takes and releases the lock', true === $r['saved'] && 0 === strpos( $db->log[0], "INSERT IGNORE INTO wp_options (option_name, option_value, autoload) VALUES ('$lock'," ) && 0 === strpos( end( $db->log ), "DELETE FROM wp_options WHERE option_name = '$lock'" ) && array() === $db->rows );
-check( 'post re-read inside the lock', array( 2 ) === $GLOBALS['cleaned'] );
+check( 'post re-read inside the lock (only its own cache entry dropped)', array( 'posts:2' ) === $GLOBALS['cleaned'] );
 
 // Released after a refused write, a failed save, and an exception.
 $hash = make_post( 2, array( para( 'One' ) ) );
@@ -264,6 +264,24 @@ $db->rows[ $lock ] = time() . ':other-request';
 $r                 = Spoko_Content_MCP::replace_block( array( 'post_id' => 2, 'path' => '0', 'markup' => para( 'New' ), 'expected_hash' => $hash ) );
 check( 'held lock -> post_busy, nothing saved', is_wp_error( $r ) && 'post_busy' === $r->code && texts( 2 ) === array( 'One' ) );
 check( "other request's lock untouched", time() . ':other-request' === $db->rows[ $lock ] || 0 === strpos( $db->rows[ $lock ], (string) ( time() - 1 ) ) );
+
+// A dry run saves nothing: it takes no lock and does not wait for one.
+$db->log = array();
+$t0      = microtime( true );
+$r       = Spoko_Content_MCP::replace_block( array( 'post_id' => 2, 'path' => '0', 'markup' => para( 'New' ), 'expected_hash' => $hash, 'dry_run' => true ) );
+check( 'dry run behind a held lock: answered at once, no lock taken', true === $r['dry_run'] && microtime( true ) - $t0 < 0.2 && ! preg_grep( '/^INSERT/', $db->log ) );
+
+// A write whose lock was taken over while it ran (slower than LOCK_TTL) does not save.
+unset( $db->rows[ $lock ] );
+$taken_over = time() . ':took-over';
+$GLOBALS['filters']['spoko_content_mcp_allow_unfiltered_html'] = function ( $allow ) use ( $db, $lock, $taken_over ) {
+	$db->rows[ $lock ] = $taken_over; // Another write takes the lock over while this one runs.
+	return $allow;
+};
+$r = Spoko_Content_MCP::replace_block( array( 'post_id' => 2, 'path' => '0', 'markup' => para( 'Late' ), 'expected_hash' => $hash ) );
+unset( $GLOBALS['filters']['spoko_content_mcp_allow_unfiltered_html'] );
+check( 'lost lock -> lock_lost, nothing saved, new owner kept', is_wp_error( $r ) && 'lock_lost' === $r->code && texts( 2 ) === array( 'One' ) && $taken_over === $db->rows[ $lock ] );
+unset( $db->rows[ $lock ] );
 
 // A lock left behind by a request that died is taken over.
 $db->rows[ $lock ] = ( time() - 3600 ) . ':dead-request';

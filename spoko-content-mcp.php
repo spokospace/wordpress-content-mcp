@@ -49,6 +49,13 @@ final class Spoko_Content_MCP {
 	private static $lock_wait = 10.0;
 
 	/**
+	 * The write lock this request holds while a write runs: array( post ID, token ), or null.
+	 *
+	 * @var array|null
+	 */
+	private static $lock = null;
+
+	/**
 	 * Blank-line separator matching the line endings of the post being edited.
 	 *
 	 * @var string
@@ -665,10 +672,10 @@ final class Spoko_Content_MCP {
 
 				// Mark the target so it can be found again after the removal shifts paths. The key is new for
 				// every call, so no attribute already in the post or in sent markup can be mistaken for it.
-				$marker                          = '__spoko_move_' . str_replace( '-', '', wp_generate_uuid4() );
-				$target_block                    = self::block_at( $blocks, $target );
+				$marker                           = '__spoko_move_' . str_replace( '-', '', wp_generate_uuid4() );
+				$target_block                     = self::block_at( $blocks, $target );
 				$target_block['attrs'][ $marker ] = true;
-				$blocks                          = self::set_block_at( $blocks, $target, $target_block );
+				$blocks                           = self::set_block_at( $blocks, $target, $target_block );
 
 				$moved = array();
 				foreach ( $indexes as $i ) {
@@ -1044,13 +1051,15 @@ final class Spoko_Content_MCP {
 	 */
 	private static function locked_write( array $input, callable $write ) {
 		$post_id = (int) $input['post_id'];
-		$token   = self::acquire_lock( $post_id );
+		// A dry run saves nothing, so it takes no lock and never waits for one.
+		$token = empty( $input['dry_run'] ) ? self::acquire_lock( $post_id ) : null;
 		if ( is_wp_error( $token ) ) {
 			return $token;
 		}
+		self::$lock = null === $token ? null : array( $post_id, $token );
 		try {
 			// Read the content as it is in the database now, not a copy cached before the lock.
-			clean_post_cache( $post_id );
+			wp_cache_delete( $post_id, 'posts' );
 			$post = self::load_post( $input );
 			if ( is_wp_error( $post ) ) {
 				return $post;
@@ -1061,7 +1070,10 @@ final class Spoko_Content_MCP {
 			}
 			return $write( $post );
 		} finally {
-			self::release_lock( $post_id, $token );
+			if ( null !== $token ) {
+				self::release_lock( $post_id, $token );
+			}
+			self::$lock = null;
 		}
 	}
 
@@ -1076,9 +1088,11 @@ final class Spoko_Content_MCP {
 	private static function acquire_lock( int $post_id ) {
 		global $wpdb;
 		$name     = self::LOCK_PREFIX . $post_id;
-		$token    = time() . ':' . wp_generate_uuid4();
+		$owner    = wp_generate_uuid4();
 		$deadline = microtime( true ) + self::$lock_wait;
 		do {
+			// The time is taken at each attempt, so a lock that was waited for still gets its full LOCK_TTL.
+			$token = time() . ':' . $owner;
 			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- an atomic lock row; the options API cannot insert-if-absent.
 			$inserted = $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'off')", $name, $token ) );
 			if ( 1 === $inserted ) {
@@ -1098,6 +1112,26 @@ final class Spoko_Content_MCP {
 		} while ( microtime( true ) < $deadline );
 
 		return new WP_Error( 'post_busy', 'Another write to this post is still running. Read the post again and retry.' );
+	}
+
+	/**
+	 * Refuses a save when this write no longer holds its lock: it ran longer than LOCK_TTL and another write
+	 * took the lock over as stale (or the web servers' clocks differ by more than LOCK_TTL).
+	 *
+	 * @return WP_Error|null
+	 */
+	private static function check_lock() {
+		if ( null === self::$lock ) {
+			return null;
+		}
+		global $wpdb;
+		list( $post_id, $token ) = self::$lock;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- reads the lock row itself, never cached.
+		$held = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", self::LOCK_PREFIX . $post_id ) );
+		if ( $held === $token ) {
+			return null;
+		}
+		return new WP_Error( 'lock_lost', 'This write took too long and another write took over the post. Read the post again and retry.' );
 	}
 
 	/**
@@ -1131,6 +1165,11 @@ final class Spoko_Content_MCP {
 				'content_hash'             => self::hash( $content ),
 				'content_filtered_on_save' => $markup_filtered,
 			);
+		}
+
+		$lost = self::check_lock();
+		if ( $lost ) {
+			return $lost;
 		}
 
 		$result = wp_update_post(
