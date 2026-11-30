@@ -1058,6 +1058,9 @@ final class Spoko_Content_MCP {
 		if ( is_wp_error( $token ) ) {
 			return $token;
 		}
+		// A write can run inside another write's save (a save_post hook calling a tool on another post): keep the
+		// outer write's lock state and put it back afterwards.
+		$outer      = self::$lock;
 		self::$lock = null === $token ? null : array( $post_id, $token );
 		try {
 			// Read the content as it is in the database now, not a copy cached before the lock.
@@ -1077,7 +1080,7 @@ final class Spoko_Content_MCP {
 				list( $locked_post, $current_token ) = self::$lock;
 				self::release_lock( $locked_post, $current_token );
 			}
-			self::$lock = null;
+			self::$lock = $outer;
 		}
 	}
 

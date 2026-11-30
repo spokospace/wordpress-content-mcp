@@ -90,6 +90,12 @@ function wp_update_post( $arr, $wp_error = false ) {
 	$content = $GLOBALS['kses']['on'] ? preg_replace( '#<script\b.*?</script>#is', '', $arr['post_content'] ) : $arr['post_content'];
 	$GLOBALS['posts'][ $arr['ID'] ]->post_content = $content;
 	$GLOBALS['saved'][] = $arr['ID'];
+	// save_post stand-in: a hook that runs while the post is being saved.
+	if ( isset( $GLOBALS['on_save'] ) ) {
+		$hook = $GLOBALS['on_save'];
+		unset( $GLOBALS['on_save'] );
+		$hook( $arr['ID'] );
+	}
 	return $arr['ID'];
 }
 function get_posts( $args ) { return $GLOBALS['attachments']; }
@@ -310,22 +316,28 @@ unset( $GLOBALS['filters']['spoko_content_mcp_allow_unfiltered_html'] );
 check( 'lost lock -> lock_lost, nothing saved, new owner kept', is_wp_error( $r ) && 'lock_lost' === $r->code && texts( 2 ) === array( 'One' ) && $taken_over === $db->rows[ $lock ] );
 unset( $db->rows[ $lock ] );
 
-// Renewed in a later second: the UPDATE changes the row (1 affected row) and release deletes the renewed token.
-$held = new ReflectionProperty( 'Spoko_Content_MCP', 'lock' );
-if ( PHP_VERSION_ID < 80100 ) {
-	$held->setAccessible( true );
-}
-$GLOBALS['filters']['spoko_content_mcp_allow_unfiltered_html'] = function ( $allow ) use ( $db, $lock, $held ) {
-	// As if this write had taken its lock 5 s ago: the row and the request's own token both carry the older time.
-	list( $post_id, $token ) = $held->getValue();
-	$older                   = ( time() - 5 ) . substr( $token, strpos( $token, ':' ) );
-	$db->rows[ $lock ]       = $older;
-	$held->setValue( null, array( $post_id, $older ) );
+// Renewed in a later second than the lock was taken: the UPDATE changes the row (1 affected row), and the release
+// must delete the renewed token, not the one the lock started with.
+$GLOBALS['filters']['spoko_content_mcp_allow_unfiltered_html'] = function ( $allow ) {
+	$start = time();
+	while ( time() === $start ) {
+		usleep( 20000 );
+	}
 	return $allow;
 };
 $r = Spoko_Content_MCP::replace_block( array( 'post_id' => 2, 'path' => '0', 'markup' => para( 'Renewed' ), 'expected_hash' => $hash ) );
 unset( $GLOBALS['filters']['spoko_content_mcp_allow_unfiltered_html'] );
-check( 'older lease renewed, write saved, renewed lock released', ! is_wp_error( $r ) && true === $r['saved'] && array() === $db->rows );
+check( 'lease renewed in a later second, write saved, renewed lock released', ! is_wp_error( $r ) && true === $r['saved'] && array() === $db->rows );
+$hash = make_post( 2, array( para( 'One' ) ) );
+
+// A write that runs inside another write's save (save_post hook on another post) leaves no lock behind.
+$hash4              = make_post( 4, array( para( 'Other' ) ) );
+$inner              = null;
+$GLOBALS['on_save'] = function () use ( &$inner, $hash4 ) {
+	$inner = Spoko_Content_MCP::link_images( array( 'post_id' => 4, 'expected_hash' => $hash4 ) );
+};
+$r = Spoko_Content_MCP::replace_block( array( 'post_id' => 2, 'path' => '0', 'markup' => para( 'Outer' ), 'expected_hash' => $hash ) );
+check( 'nested write in a save hook: both run, no lock left behind', ! is_wp_error( $r ) && true === $r['saved'] && is_array( $inner ) && false === $inner['saved'] && array() === $db->rows );
 $hash = make_post( 2, array( para( 'One' ) ) );
 
 // A lock left behind by a request that died is taken over.
