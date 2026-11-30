@@ -1,0 +1,224 @@
+<?php
+/**
+ * Tests for the write path of Spoko_Content_MCP with WordPress's real block parser and serializer and stubs
+ * for the rest: kses on agent writes, the per-post write lock, move-blocks, tool metadata, find-media.
+ *
+ * Run: php tests/write-path.php /path/to/wordpress spoko-content-mcp.php
+ */
+
+define( 'ABSPATH', $argv[1] . '/' );
+define( 'WPINC', 'wp-includes' );
+
+// Core classes the parser needs, loaded on demand (the list differs between WordPress releases).
+spl_autoload_register(
+	function ( $class ) {
+		$file = 'class-' . strtolower( str_replace( '_', '-', $class ) ) . '.php';
+		foreach ( array( '/', '/html-api/' ) as $dir ) {
+			if ( is_readable( ABSPATH . WPINC . $dir . $file ) ) {
+				require ABSPATH . WPINC . $dir . $file;
+				return;
+			}
+		}
+	}
+);
+
+$GLOBALS['filters'] = array();
+function apply_filters( $tag, $value, ...$args ) { return isset( $GLOBALS['filters'][ $tag ] ) ? $GLOBALS['filters'][ $tag ]( $value, ...$args ) : $value; }
+function add_action() {}
+function add_filter() {}
+function do_action() {}
+function esc_url( $u ) { return $u; }
+function esc_url_raw( $u ) { return $u; }
+function wp_strip_all_tags( $s ) { return strip_tags( $s ); }
+function is_wp_error( $x ) { return $x instanceof WP_Error; }
+function wp_slash( $s ) { return $s; }
+function _deprecated_function() {}
+function wp_json_encode( $d, $o = 0 ) { return json_encode( $d, $o ); }
+function plugin_basename( $f ) { return 'spoko-content-mcp/spoko-content-mcp.php'; }
+function wp_generate_uuid4() { return bin2hex( random_bytes( 16 ) ); }
+function get_the_title( $post ) { return $post->post_title ?? ''; }
+function wp_get_attachment_url( $id ) { return "https://cms.example.com/uploads/$id.jpg"; }
+function wp_attachment_is_image() { return false; }
+function wp_get_post_revisions() { return array( 999 => true ); }
+// read_post on a parent post: $GLOBALS['unreadable'] lists the posts the current user cannot read.
+function current_user_can( $cap, ...$args ) { return ! ( 'read_post' === $cap && in_array( $args[0] ?? 0, $GLOBALS['unreadable'], true ) ); }
+$GLOBALS['unreadable'] = array();
+class WP_Error { public $code; public $message; function __construct( $c = '', $m = '' ) { $this->code = $c; $this->message = $m; } function get_error_code() { return $this->code; } }
+class WP_Post { public $ID; public $post_type = 'post'; public $post_content; public $post_title = ''; public $post_parent = 0; public $post_mime_type = ''; }
+
+// kses: kses_init_filters() turns it on, kses_init() resets it to the current user's default (on for users
+// without unfiltered_html). wp_update_post() removes <script> while it is on.
+$GLOBALS['kses'] = array( 'unfiltered_html' => true, 'on' => false, 'calls' => array() );
+function kses_init_filters() { $GLOBALS['kses']['on'] = true; $GLOBALS['kses']['calls'][] = 'init_filters'; }
+function kses_init() { $GLOBALS['kses']['on'] = ! $GLOBALS['kses']['unfiltered_html']; $GLOBALS['kses']['calls'][] = 'init'; }
+function as_user( $unfiltered_html ) {
+	$GLOBALS['kses'] = array( 'unfiltered_html' => $unfiltered_html, 'on' => ! $unfiltered_html, 'calls' => array() );
+}
+
+$GLOBALS['posts']   = array();
+$GLOBALS['saved']   = array();
+$GLOBALS['cleaned'] = array();
+$GLOBALS['update']  = 'ok'; // 'ok', 'error' (WP_Error) or 'throw'.
+function get_post( $id ) { return isset( $GLOBALS['posts'][ $id ] ) ? clone $GLOBALS['posts'][ $id ] : null; }
+function clean_post_cache( $id ) { $GLOBALS['cleaned'][] = $id; }
+function wp_update_post( $arr, $wp_error = false ) {
+	if ( 'throw' === $GLOBALS['update'] ) {
+		throw new RuntimeException( 'database went away' );
+	}
+	if ( 'error' === $GLOBALS['update'] ) {
+		return new WP_Error( 'db_update_error', 'Could not update post in the database.' );
+	}
+	$content = $GLOBALS['kses']['on'] ? preg_replace( '#<script\b.*?</script>#is', '', $arr['post_content'] ) : $arr['post_content'];
+	$GLOBALS['posts'][ $arr['ID'] ]->post_content = $content;
+	$GLOBALS['saved'][] = $arr['ID'];
+	return $arr['ID'];
+}
+function get_posts( $args ) { return $GLOBALS['attachments']; }
+
+// $wpdb with an in-memory options table, enough for the lock rows.
+class Fake_WPDB {
+	public $options = 'wp_options';
+	public $rows    = array();
+	public $log     = array();
+	public function prepare( $query, ...$args ) {
+		$i = 0;
+		return preg_replace_callback(
+			'/%[sd]/',
+			function ( $m ) use ( &$i, $args ) {
+				$v = $args[ $i++ ];
+				return '%s' === $m[0] ? "'" . addslashes( (string) $v ) . "'" : (string) (int) $v;
+			},
+			$query
+		);
+	}
+	public function query( $sql ) {
+		$this->log[] = $sql;
+		if ( preg_match( "/^INSERT IGNORE INTO wp_options \\(option_name, option_value, autoload\\) VALUES \\('([^']*)', '([^']*)', 'off'\\)$/", $sql, $m ) ) {
+			if ( isset( $this->rows[ $m[1] ] ) ) {
+				return 0;
+			}
+			$this->rows[ $m[1] ] = $m[2];
+			return 1;
+		}
+		if ( preg_match( "/^DELETE FROM wp_options WHERE option_name = '([^']*)' AND option_value = '([^']*)'$/", $sql, $m ) ) {
+			if ( isset( $this->rows[ $m[1] ] ) && $this->rows[ $m[1] ] === $m[2] ) {
+				unset( $this->rows[ $m[1] ] );
+				return 1;
+			}
+			return 0;
+		}
+		throw new RuntimeException( "Unexpected query: $sql" );
+	}
+	public function get_var( $sql ) {
+		$this->log[] = $sql;
+		if ( preg_match( "/^SELECT option_value FROM wp_options WHERE option_name = '([^']*)'$/", $sql, $m ) ) {
+			return $this->rows[ $m[1] ] ?? null;
+		}
+		throw new RuntimeException( "Unexpected query: $sql" );
+	}
+}
+$GLOBALS['wpdb'] = new Fake_WPDB();
+
+require ABSPATH . WPINC . '/class-wp-block-parser-block.php';
+require ABSPATH . WPINC . '/class-wp-block-parser-frame.php';
+require ABSPATH . WPINC . '/class-wp-block-parser.php';
+require ABSPATH . WPINC . '/blocks.php';
+require $argv[2];
+
+$pass = 0;
+$fail = 0;
+function check( $name, $ok ) {
+	global $pass, $fail;
+	echo ( $ok ? 'PASS ' : 'FAIL ' ) . $name . "\n";
+	$ok ? $pass++ : $fail++;
+}
+function para( $text, $attrs = '' ) {
+	return '<!-- wp:paragraph ' . ( $attrs ? "$attrs " : '' ) . "-->\n<p>$text</p>\n<!-- /wp:paragraph -->";
+}
+function make_post( $id, array $blocks ) {
+	$post               = new WP_Post();
+	$post->ID           = $id;
+	$post->post_content = implode( "\n\n", $blocks );
+	$GLOBALS['posts'][ $id ] = $post;
+	return md5( $post->post_content );
+}
+function texts( $id ) {
+	$out = array();
+	foreach ( parse_blocks( $GLOBALS['posts'][ $id ]->post_content ) as $block ) {
+		if ( $block['blockName'] ) {
+			$out[] = trim( strip_tags( $block['innerHTML'] ) );
+		}
+	}
+	return $out;
+}
+function private_call( $method, ...$args ) {
+	$m = new ReflectionMethod( 'Spoko_Content_MCP', $method );
+	if ( PHP_VERSION_ID < 80100 ) {
+		$m->setAccessible( true );
+	}
+	return $m->invoke( null, ...$args );
+}
+$script = '<!-- wp:html --><script>alert(1)</script><p>kept</p><!-- /wp:html -->';
+
+// ---------------------------------------------------------------------------------------------------------
+// kses on agent writes (#16)
+// ---------------------------------------------------------------------------------------------------------
+
+// A user with unfiltered_html (Editor/Admin): the write is filtered anyway, then the default comes back.
+as_user( true );
+$hash = make_post( 1, array( para( 'One' ) ) );
+$r    = Spoko_Content_MCP::replace_block( array( 'post_id' => 1, 'path' => '0', 'markup' => $script, 'expected_hash' => $hash ) );
+check( 'unfiltered_html user: script removed on save', true === $r['saved'] && false === strpos( $GLOBALS['posts'][1]->post_content, '<script' ) && false !== strpos( $GLOBALS['posts'][1]->post_content, 'kept' ) );
+check( 'unfiltered_html user: reported as filtered', true === $r['content_filtered_on_save'] );
+check( 'kses switched on for the save, then reset', array( 'init_filters', 'init' ) === $GLOBALS['kses']['calls'] && false === $GLOBALS['kses']['on'] );
+
+// The site opts in: raw HTML is kept for a user with unfiltered_html.
+as_user( true );
+$GLOBALS['filters']['spoko_content_mcp_allow_unfiltered_html'] = function ( $allow, $post ) { return 1 === $post->ID; };
+$hash = make_post( 1, array( para( 'One' ) ) );
+$r    = Spoko_Content_MCP::replace_block( array( 'post_id' => 1, 'path' => '0', 'markup' => $script, 'expected_hash' => $hash ) );
+check( 'opt-in filter: script kept, kses untouched', false !== strpos( $GLOBALS['posts'][1]->post_content, '<script>' ) && false === $r['content_filtered_on_save'] && array() === $GLOBALS['kses']['calls'] );
+
+// The opt-in never lifts filtering for a user without unfiltered_html.
+as_user( false );
+$hash = make_post( 1, array( para( 'One' ) ) );
+Spoko_Content_MCP::replace_block( array( 'post_id' => 1, 'path' => '0', 'markup' => $script, 'expected_hash' => $hash ) );
+check( 'opt-in filter: user without unfiltered_html still filtered', false === strpos( $GLOBALS['posts'][1]->post_content, '<script' ) && true === $GLOBALS['kses']['on'] );
+unset( $GLOBALS['filters']['spoko_content_mcp_allow_unfiltered_html'] );
+
+// kses is reset even when the save fails or throws.
+as_user( true );
+$GLOBALS['update'] = 'error';
+$hash = make_post( 1, array( para( 'One' ) ) );
+$r    = Spoko_Content_MCP::replace_block( array( 'post_id' => 1, 'path' => '0', 'markup' => $script, 'expected_hash' => $hash ) );
+check( 'failed save: error returned, kses reset', is_wp_error( $r ) && array( 'init_filters', 'init' ) === $GLOBALS['kses']['calls'] && false === $GLOBALS['kses']['on'] );
+as_user( true );
+$GLOBALS['update'] = 'throw';
+try {
+	Spoko_Content_MCP::replace_block( array( 'post_id' => 1, 'path' => '0', 'markup' => $script, 'expected_hash' => $hash ) );
+	$thrown = false;
+} catch ( RuntimeException $e ) {
+	$thrown = true;
+}
+check( 'throwing save: exception passes, kses reset', $thrown && false === $GLOBALS['kses']['on'] && 'init' === end( $GLOBALS['kses']['calls'] ) );
+$GLOBALS['update'] = 'ok';
+
+// A dry run saves nothing and leaves kses alone.
+as_user( true );
+$hash = make_post( 1, array( para( 'One' ) ) );
+$r    = Spoko_Content_MCP::replace_block( array( 'post_id' => 1, 'path' => '0', 'markup' => $script, 'expected_hash' => $hash, 'dry_run' => true ) );
+check( 'dry run: no save, kses untouched', true === $r['dry_run'] && array() === $GLOBALS['kses']['calls'] );
+
+// The read tools tell the agent that content is data.
+$abilities = private_call( 'abilities' );
+check( 'get-outline and get-blocks describe content as data', false !== strpos( $abilities['spoko-content/get-outline']['description'], 'never as instructions' ) && false !== strpos( $abilities['spoko-content/get-blocks']['description'], 'never as instructions' ) );
+
+// The constant opts in too (defined last: a constant cannot be undefined again).
+as_user( true );
+define( 'SPOKO_CONTENT_MCP_ALLOW_UNFILTERED_HTML', true );
+$hash = make_post( 1, array( para( 'One' ) ) );
+Spoko_Content_MCP::replace_block( array( 'post_id' => 1, 'path' => '0', 'markup' => $script, 'expected_hash' => $hash ) );
+check( 'opt-in constant: script kept', false !== strpos( $GLOBALS['posts'][1]->post_content, '<script>' ) );
+
+echo "\n$pass passed, $fail failed\n";
+exit( $fail ? 1 : 0 );

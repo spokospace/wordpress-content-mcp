@@ -178,12 +178,15 @@ No WordPress install or database needed:
 
 ```bash
 php tests/link-images.php /path/to/wordpress spoko-content-mcp.php
+php tests/write-path.php /path/to/wordpress spoko-content-mcp.php
 php tests/updater.php
 ```
 
 `link-images.php` runs `link-images` against WordPress's real block parser and serializer (from
-the given WordPress checkout) with stubs for the rest. `updater.php` checks the updater against
-stubbed GitHub responses. Both exit 0 when everything passes.
+the given WordPress checkout) with stubs for the rest. `write-path.php` does the same for the
+write path: HTML filtering, the per-post write lock, `move-blocks`, tool metadata and `find-media`.
+`updater.php` checks the updater against stubbed GitHub responses. All exit 0 when everything
+passes.
 
 ## Changelog
 

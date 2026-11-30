@@ -19,7 +19,7 @@ the plugin from GitHub releases; the WordPress.org build ships without it. Requi
 | `link-images` and media URLs | `link_image_block()`, `find_attachment()`, `full_image_url()`, `media_path()`, `public_media_url()`; `README.md` "link-images" | Escape every URL written into markup with `esc_url()`. Filters `spoko_content_mcp_image_attachment`, `spoko_content_mcp_media_aliases`, `spoko_content_mcp_media_base` and the constant `SPOKO_CONTENT_MCP_MEDIA_BASE` are public. |
 | Self-updates from GitHub | `updater.php`, `tests/updater.php`, `bin/release.sh` | A release is used only with the asset `spoko-content-mcp.zip` and a higher numeric tag. Escape release text before it reaches wp-admin (`esc_html`). |
 | Releases and versioning | `README.md` "Updates and releases", `bin/release.sh`, `readme.txt` | The `Version:` header, `const VERSION` and `readme.txt` `Stable tag` must match (`release.sh` refuses otherwise). User-visible changes get a changelog entry in both `README.md` and `readme.txt`. |
-| Tests | `tests/link-images.php`, `tests/updater.php`, `README.md` "Tests" | Plain PHP scripts with stubbed WordPress functions, no PHPUnit; they print PASS/FAIL lines and exit non-zero on failure. `link-images.php` needs a WordPress checkout (its block parser). |
+| Tests | `tests/link-images.php`, `tests/write-path.php`, `tests/updater.php`, `README.md` "Tests" | Plain PHP scripts with stubbed WordPress functions, no PHPUnit; they print PASS/FAIL lines and exit non-zero on failure. `link-images.php` and `write-path.php` need a WordPress checkout (its block parser). |
 | Docs and WordPress.org listing | `README.md`, `readme.txt`, `art/` | `readme.txt` is the WordPress.org page. Keep both in sync for user-facing changes. |
 
 ## Conventions observed in the code
@@ -37,6 +37,7 @@ Run in order (`.ai/agentic.config.json` → `validation.commands`); any non-zero
 1. `for f in *.php tests/*.php; do php -l "$f" >/dev/null || exit 1; done`
 2. `php tests/updater.php`
 3. `php tests/link-images.php "${WP_ROOT:?set WP_ROOT to a WordPress checkout}" spoko-content-mcp.php`
+4. `php tests/write-path.php "${WP_ROOT:?set WP_ROOT to a WordPress checkout}" spoko-content-mcp.php`
 
 For permission, kses or save behavior, also test on a real WordPress with the MCP Adapter active
 (the unit scripts stub `current_user_can()` and `wp_update_post()`).

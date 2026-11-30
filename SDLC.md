@@ -226,6 +226,7 @@ Every PR passes the full validation gate before review sign-off, in this order:
 - `for f in *.php tests/*.php; do php -l "$f" >/dev/null || exit 1; done`
 - `php tests/updater.php`
 - `php tests/link-images.php "${WP_ROOT:?set WP_ROOT to a WordPress checkout}" spoko-content-mcp.php`
+- `php tests/write-path.php "${WP_ROOT:?set WP_ROOT to a WordPress checkout}" spoko-content-mcp.php`
 
 Any non-zero exit fails the gate and blocks the PR. The implementing skills run the gate before opening a PR, and `om-check-and-commit` runs it before pushing a hand-worked branch. The command list lives in `.ai/agentic.config.json`; when it changes, update it there and in this section together.
 
