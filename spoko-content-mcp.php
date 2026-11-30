@@ -3,7 +3,7 @@
  * Plugin Name:       Spoko Content Editor for MCP
  * Plugin URI:        https://github.com/spokospace/wordpress-content-mcp
  * Description:       Lets AI agents read and edit posts and their Gutenberg blocks safely, through the WordPress MCP Adapter.
- * Version:           2.0.3
+ * Version:           2.1.0
  * Requires at least: 6.9
  * Requires PHP:      7.4
  * Requires Plugins:  mcp-adapter
@@ -29,7 +29,7 @@ final class Spoko_Content_MCP {
 	/**
 	 * Must match the Version header (bin/release.sh refuses to build when they differ).
 	 */
-	const VERSION = '2.0.3';
+	const VERSION = '2.1.0';
 
 	/**
 	 * Option name prefix of the per-post write lock rows (the post ID follows).

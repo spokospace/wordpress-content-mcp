@@ -21,7 +21,8 @@ touch, or overwrite an edit someone made a minute ago. This plugin gives it smal
 - **Edit one block, not the whole post.** Blocks are addressed by a path (`12.0.3`), so a change
   replaces, inserts, moves or deletes exactly that block and leaves the rest byte for byte.
 - **No lost edits.** Every read returns a `content_hash`; every write needs it. If the post changed
-  in the meantime, the write is refused.
+  in the meantime, the write is refused. Writes to one post run one at a time, so two at once
+  cannot both pass the check.
 - **Look before you save.** Every write takes `dry_run`.
 - **Always a way back.** Every save is a normal post update with a revision (`revision_id`).
 - **Valid blocks only.** Before saving, the content is checked for broken block structure; if the
@@ -32,7 +33,8 @@ touch, or overwrite an edit someone made a minute ago. This plugin gives it smal
 - WordPress 6.9+ (Abilities API in core), PHP 7.4+
 - The [MCP Adapter](https://github.com/WordPress/mcp-adapter) plugin
 - A WordPress user for the agent (an application password). The tools run with that user's own
-  capabilities: `edit_post` for the post, `upload_files` for `find-media`.
+  capabilities: `edit_post` for the post, `upload_files` for `find-media`. Give it the smallest
+  role that works (Author for its own posts, Editor for everyone's), never an administrator account.
 
 ## Install
 
@@ -79,6 +81,9 @@ tools.
 | `unwrap-block` | yes | Replace a container (e.g. a group) with its inner blocks. |
 | `link-images` | yes | Link every unlinked image of a post to its full-size file. |
 
+`replace-block`, `unwrap-block` and `delete-block` are marked destructive (`destructiveHint`), so MCP
+clients that confirm destructive tools ask before running them.
+
 A block's **path** is its index in the parsed block tree, joined with dots: `12` is the 13th
 top-level block, `12.0.3` the 4th inner block of its 1st inner block. Blank separators between
 blocks take an index too, so top-level blocks are usually 0, 2, 4… Get paths from `get-outline`.
@@ -98,7 +103,8 @@ the post, galleries and columns included, `link-images`:
 - **links it** the way the editor does for "Link to: Media file": `linkDestination: "media"` and
   `<a href="…">` around the `<img>`. The file is the attachment's full URL (the `-scaled` file for
   big uploads); without an attachment, the `src` without its `-WxH` size suffix, or the `src`
-  itself when it has no size suffix and lies in the media library (the uploads or a media alias);
+  itself when it has no size suffix and lies in the media library (the uploads or a media alias).
+  Only http and https targets are linked;
 - **restores a lost attachment ID**: when the block has no `id`, or its `id` points at a deleted
   attachment (e.g. after a translation plugin switched the post's language), it looks the file up
   in the media library and sets `id` and the `wp-image-{id}` class back, as the editor would. When
@@ -126,6 +132,30 @@ add_filter( 'spoko_content_mcp_media_aliases', fn ( array $bases ) => [ ...$base
 
 URLs under the uploads base URL (and under the aliases) are rewritten; other hosts are left as
 they are. Without a media base, links use the URLs WordPress gives.
+
+## Safety
+
+- **HTML filtering.** The agent decides what to write after reading content other people wrote,
+  and that content can carry instructions meant for it (`get-outline` and `get-blocks` tell the
+  agent to treat it as data). So every write is filtered the way WordPress filters authors without
+  `unfiltered_html`: scripts, event handlers and unknown tags are removed, also for Administrators
+  and Editors, and the tool returns `content_filtered_on_save: true`. A site that needs raw HTML
+  from the agent opts in; this only matters for users who have `unfiltered_html`:
+
+  ```php
+  define( 'SPOKO_CONTENT_MCP_ALLOW_UNFILTERED_HTML', true );
+  // or per post:
+  add_filter( 'spoko_content_mcp_allow_unfiltered_html', fn ( bool $allow, WP_Post $post ) => $allow );
+  ```
+
+- **One write per post at a time.** A write holds a short lock on its post (a row in the options
+  table) while it reads, checks the hash and saves. A second write waits, then fails with
+  `stale_hash`, or with `post_busy` after 10 seconds.
+- **Media.** `find-media` lists only files the user may read, as the REST API does.
+- **Limits.** `markup` takes up to 1,000,000 characters, `move-blocks` moves up to 100 blocks.
+- **Updates.** The GitHub build installs updates only from this repository's own releases.
+- **Endpoints.** The tools are listed on `/wp-json/spoko/content` and on the MCP Adapter's default
+  server. Any logged-in user can list them; every call checks the user's capabilities.
 
 ## Roadmap
 
@@ -190,6 +220,14 @@ passes.
 
 ## Changelog
 
+- **2.1.0**: security fixes from an audit. Agent writes are HTML-filtered for every user, also
+  Administrators and Editors (opt out with `SPOKO_CONTENT_MCP_ALLOW_UNFILTERED_HTML` or the
+  `spoko_content_mcp_allow_unfiltered_html` filter). Writes to one post run one at a time, so two
+  writes from the same `content_hash` can no longer both save (`post_busy` after a 10 s wait).
+  `move-blocks` is no longer misplaced by a block carrying its old marker attribute.
+  `replace-block` and `unwrap-block` are marked destructive. `find-media` lists only files the
+  user may read. `link-images` links only http(s) targets. Input limits for `markup` and
+  `count`. The updater accepts only this repository's release packages.
 - **2.0.3**: `link-images` finds the attachment of an image whose ID is missing or points at a
   deleted attachment (e.g. lost on a language switch) by its file and restores the ID; images not
   in the media library are linked to their own `src` when it lies under the uploads or a media
