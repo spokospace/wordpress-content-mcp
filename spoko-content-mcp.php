@@ -924,11 +924,10 @@ final class Spoko_Content_MCP {
 				return '';
 			}
 		}
-		// Read the scheme as a browser does: entities decoded, spaces and control characters (which browsers
-		// skip, also inside "java\tscript:") removed. Relative and protocol-relative URLs have no scheme and pass;
-		// any other scheme than http(s) does not.
-		$probe = preg_replace( '/[\x00-\x20\x7f]+/', '', html_entity_decode( $full, ENT_QUOTES | ENT_HTML5 ) );
-		if ( preg_match( '#^([a-z][a-z0-9+.-]*):#i', $probe, $scheme ) && ! in_array( strtolower( $scheme[1] ), array( 'http', 'https' ), true ) ) {
+		// Ask esc_url_raw(), which writes the link, whether it is an http(s) or relative URL: it decodes entities and
+		// drops the characters browsers skip, so no disguised scheme (" javascript:", "java&#x09;script:") gets
+		// through and ends up as an empty <a href="">.
+		if ( '' === esc_url_raw( $full, array( 'http', 'https' ) ) ) {
 			return '';
 		}
 		return self::public_media_url( $full );
@@ -1192,8 +1191,9 @@ final class Spoko_Content_MCP {
 			'post_id'      => $post->ID,
 			'content_hash' => self::hash( $saved->post_content ),
 			'revision_id'  => $revisions ? (int) array_key_first( $revisions ) : null,
-			// True when HTML filtering changed what the agent sent (kses removed a script, an event handler or an
-			// unknown tag), or WordPress changed the content on save.
+			// True when HTML filtering changed what the agent sent, or WordPress changed the content on save. kses
+			// removes scripts, event handlers and unknown tags, and also normalizes markup (attribute order, the
+			// slash of void elements, a bare &), so true means "changed", not necessarily "something removed".
 			'content_filtered_on_save' => $markup_filtered || $filtered,
 		);
 	}

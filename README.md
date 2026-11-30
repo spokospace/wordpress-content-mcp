@@ -139,10 +139,12 @@ they are. Without a media base, links use the URLs WordPress gives.
   and that content can carry instructions meant for it (`get-outline` and `get-blocks` tell the
   agent to treat it as data). So the markup an agent sends is filtered the way WordPress filters
   authors without `unfiltered_html`: scripts, event handlers and unknown tags are removed, also for
-  Administrators and Editors, and the tool returns `content_filtered_on_save: true` (a dry run
-  shows it too). Only what the agent sends: the rest of the post, the title and the excerpt are
-  left byte for byte. A site that needs raw HTML from the agent opts in; this only matters for
-  users who have `unfiltered_html`:
+  Administrators and Editors, and the tool returns `content_filtered_on_save: true` when the
+  filter changed the markup (kses also normalizes it: attribute order, `<img/>`, a bare `&`), in
+  a dry run too. Only what the agent sends: the rest of the post, the title and the excerpt are
+  left byte for byte. An agent that re-sends a block containing trusted HTML (a typo fix next to
+  an embedded iframe) loses that HTML. A site that needs raw HTML from the agent opts in; this
+  only matters for users who have `unfiltered_html`:
 
   ```php
   define( 'SPOKO_CONTENT_MCP_ALLOW_UNFILTERED_HTML', true );
@@ -228,7 +230,8 @@ passes.
 - **2.1.0**: security fixes from an audit. Markup an agent sends is HTML-filtered for every user,
   also Administrators and Editors; the rest of the post is not touched (opt out with `SPOKO_CONTENT_MCP_ALLOW_UNFILTERED_HTML` or the
   `spoko_content_mcp_allow_unfiltered_html` filter). Writes to one post run one at a time, so two
-  writes from the same `content_hash` can no longer both save (`post_busy` after a 10 s wait).
+  writes from the same `content_hash` can no longer both save (`post_busy` after a 10 s wait,
+  `lock_lost` when a write outlives its lock).
   `move-blocks` is no longer misplaced by a block carrying its old marker attribute.
   `replace-block` and `unwrap-block` are marked destructive. `find-media` lists only files the
   user may read. `link-images` links only http(s) targets. Input limits for `markup` and

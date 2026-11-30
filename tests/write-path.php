@@ -28,7 +28,16 @@ function add_action() {}
 function add_filter() {}
 function do_action() {}
 function esc_url( $u ) { return $u; }
-function esc_url_raw( $u ) { return $u; }
+// esc_url_raw() stand-in with esc_url()'s rules for schemes: drop the characters esc_url() drops, then refuse a
+// scheme outside $protocols after decoding entities and removing whitespace, as wp_kses_bad_protocol() does.
+function esc_url_raw( $url, $protocols = null ) {
+	$url = preg_replace( '|[^a-z0-9-~+_.?#=!&;,/:%@$\|*\'()\[\]\x80-\xff]|i', '', str_replace( ' ', '%20', ltrim( $url ) ) );
+	$raw = preg_replace( '/\s+/', '', html_entity_decode( $url, ENT_QUOTES | ENT_HTML5 ) );
+	if ( null !== $protocols && preg_match( '#^([^:/?\#]+):#', $raw, $m ) && ! in_array( strtolower( $m[1] ), $protocols, true ) ) {
+		return '';
+	}
+	return $url;
+}
 function wp_strip_all_tags( $s ) { return strip_tags( $s ); }
 function is_wp_error( $x ) { return $x instanceof WP_Error; }
 function wp_slash( $s ) { return $s; }

@@ -9,7 +9,16 @@ function add_action() {}
 function add_filter() {}
 function do_action() {}
 function esc_url( $u ) { return $u; }
-function esc_url_raw( $u ) { return $u; }
+// esc_url_raw() stand-in with esc_url()'s rules for schemes: drop the characters esc_url() drops, then refuse a
+// scheme outside $protocols after decoding entities and removing whitespace, as wp_kses_bad_protocol() does.
+function esc_url_raw( $url, $protocols = null ) {
+	$url = preg_replace( '|[^a-z0-9-~+_.?#=!&;,/:%@$\|*\'()\[\]\x80-\xff]|i', '', str_replace( ' ', '%20', ltrim( $url ) ) );
+	$raw = preg_replace( '/\s+/', '', html_entity_decode( $url, ENT_QUOTES | ENT_HTML5 ) );
+	if ( null !== $protocols && preg_match( '#^([^:/?\#]+):#', $raw, $m ) && ! in_array( strtolower( $m[1] ), $protocols, true ) ) {
+		return '';
+	}
+	return $url;
+}
 function wp_strip_all_tags( $s ) { return strip_tags( $s ); }
 function is_wp_error( $x ) { return $x instanceof WP_Error; }
 function wp_slash( $s ) { return $s; }
@@ -206,12 +215,18 @@ $post2->post_content = implode( "\n\n", array(
 	img( 0, array(), '<figure class="wp-block-image"><img src="&#x09;javascript:alert(1)//x-1x1.png" alt=""/></figure>' ),
 	img( 0, array(), '<figure class="wp-block-image"><img src="java&#x09;script:alert(1)//x-1x1.png" alt=""/></figure>' ),
 	img( 0, array(), '<figure class="wp-block-image"><img src="java&amp;#x09;script:alert(1)//x-1x1.png" alt=""/></figure>' ),
+	img( 0, array(), '<figure class="wp-block-image"><img src="java&amp;lt;script:alert(1)//x-1x1.png" alt=""/></figure>' ),
+	img( 0, array(), '<figure class="wp-block-image"><img src="java\\script:alert(1)//x-1x1.png" alt=""/></figure>' ),
+	img( 0, array(), '<figure class="wp-block-image"><img src="java{script:alert(1)//x-1x1.png" alt=""/></figure>' ),
+	img( 0, array(), '<figure class="wp-block-image"><img src="java^script:alert(1)//x-1x1.png" alt=""/></figure>' ),
+	img( 0, array(), '<figure class="wp-block-image"><img src="java`script:alert(1)//x-1x1.png" alt=""/></figure>' ),
+	img( 0, array(), '<figure class="wp-block-image"><img src="java&amp;gt;script:alert(1)//x-1x1.png" alt=""/></figure>' ),
 	img( 0, array(), '<figure class="wp-block-image"><img src="/images/2021/06/rel-300x200.jpg" alt=""/></figure>' ),
 ) );
 $GLOBALS['posts'][2] = $post2;
 $r = Spoko_Content_MCP::link_images( array( 'post_id' => 2, 'expected_hash' => md5( $post2->post_content ), 'dry_run' => true ) );
-check( 'javascript:, data: and disguised schemes skipped', array( '0', '2', '4', '6', '8', '10' ) === array_column( $r['skipped'], 'path' ) && array( 'full file unknown' ) === array_unique( array_column( $r['skipped'], 'reason' ) ) );
-check( 'relative src still linked', array( array( 'path' => '12', 'href' => '/images/2021/06/rel.jpg' ) ) === $r['linked'] );
+check( 'javascript:, data: and disguised schemes skipped', array( '0', '2', '4', '6', '8', '10', '12', '14', '16', '18', '20', '22' ) === array_column( $r['skipped'], 'path' ) && array( 'full file unknown' ) === array_unique( array_column( $r['skipped'], 'reason' ) ) );
+check( 'relative src still linked', array( array( 'path' => '24', 'href' => '/images/2021/06/rel.jpg' ) ) === $r['linked'] );
 
 echo $ok ? "\nALL PASS\n" : "\nFAILURES\n";
 exit( $ok ? 0 : 1 );
