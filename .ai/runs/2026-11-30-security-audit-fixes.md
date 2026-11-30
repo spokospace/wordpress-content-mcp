@@ -106,6 +106,8 @@ the move with a planted marker, `find-media` for an Author, `tools/list` annotat
 
 ## Progress
 
+PR: #23
+
 > Convention: `- [ ]` pending, `- [x]` done. Append ` — <commit sha>` when a step lands. Do not rename step titles.
 
 ### Phase 1: Test groundwork
