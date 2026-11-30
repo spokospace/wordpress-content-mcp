@@ -1000,9 +1000,19 @@ final class Spoko_Content_MCP {
 					return self::bad_path( $input['path'] );
 				}
 
-				$new_blocks = array();
+				$new_blocks      = array();
+				$markup_filtered = false;
 				if ( $needs_markup ) {
-					$new_blocks = self::parse_markup( (string) $input['markup'] );
+					$markup = (string) $input['markup'];
+					if ( ! self::allow_unfiltered_html( $post ) ) {
+						// The agent's markup is untrusted HTML: filter it the way WordPress filters authors without
+						// unfiltered_html. Only what the agent sends: the rest of the post, the title and the excerpt
+						// stay as they are, so HTML a trusted user put elsewhere in the post is not touched.
+						$filtered        = wp_kses_post( $markup );
+						$markup_filtered = $filtered !== $markup;
+						$markup          = $filtered;
+					}
+					$new_blocks = self::parse_markup( $markup );
 					if ( is_wp_error( $new_blocks ) ) {
 						return $new_blocks;
 					}
@@ -1013,7 +1023,7 @@ final class Spoko_Content_MCP {
 					return $blocks;
 				}
 
-				return self::save( $post, serialize_blocks( $blocks ), ! empty( $input['dry_run'] ) );
+				return self::save( $post, serialize_blocks( $blocks ), ! empty( $input['dry_run'] ), $markup_filtered );
 			}
 		);
 	}
@@ -1098,12 +1108,13 @@ final class Spoko_Content_MCP {
 	/**
 	 * Validates new content and saves it as a normal post update (which keeps a revision).
 	 *
-	 * @param WP_Post $post    Post being edited.
-	 * @param string  $content New serialized content.
-	 * @param bool    $dry_run Validate only.
+	 * @param WP_Post $post            Post being edited.
+	 * @param string  $content         New serialized content.
+	 * @param bool    $dry_run         Validate only.
+	 * @param bool    $markup_filtered Whether kses already changed the markup the agent sent.
 	 * @return array|WP_Error
 	 */
-	private static function save( $post, string $content, bool $dry_run ) {
+	private static function save( $post, string $content, bool $dry_run, bool $markup_filtered = false ) {
 		$problems = self::find_problems( $content );
 		if ( $problems ) {
 			return new WP_Error( 'invalid_result', 'The edit would break the block structure: ' . implode( ' | ', $problems ) );
@@ -1111,31 +1122,20 @@ final class Spoko_Content_MCP {
 
 		if ( $dry_run ) {
 			return array(
-				'dry_run'      => true,
-				'saved'        => false,
-				'content_hash' => self::hash( $content ),
+				'dry_run'                  => true,
+				'saved'                    => false,
+				'content_hash'             => self::hash( $content ),
+				'content_filtered_on_save' => $markup_filtered,
 			);
 		}
 
-		// Agent writes are untrusted HTML: filter them the way WordPress filters users without unfiltered_html,
-		// also when the agent's user has that capability. kses_init() then puts the user's default back.
-		$filter_html = ! self::allow_unfiltered_html( $post );
-		if ( $filter_html ) {
-			kses_init_filters();
-		}
-		try {
-			$result = wp_update_post(
-				array(
-					'ID'           => $post->ID,
-					'post_content' => wp_slash( $content ),
-				),
-				true
-			);
-		} finally {
-			if ( $filter_html ) {
-				kses_init();
-			}
-		}
+		$result = wp_update_post(
+			array(
+				'ID'           => $post->ID,
+				'post_content' => wp_slash( $content ),
+			),
+			true
+		);
 		if ( is_wp_error( $result ) ) {
 			return $result;
 		}
@@ -1149,17 +1149,18 @@ final class Spoko_Content_MCP {
 			'post_id'      => $post->ID,
 			'content_hash' => self::hash( $saved->post_content ),
 			'revision_id'  => $revisions ? (int) array_key_first( $revisions ) : null,
-			// True when WordPress changed the content on save, e.g. kses removed a script or an event handler.
-			'content_filtered_on_save' => $filtered,
+			// True when HTML filtering changed what the agent sent (kses removed a script, an event handler or an
+			// unknown tag), or WordPress changed the content on save.
+			'content_filtered_on_save' => $markup_filtered || $filtered,
 		);
 	}
 
 	/**
-	 * Whether agent writes may keep HTML that kses removes (scripts, event handlers, unknown tags) when the
-	 * agent's user has unfiltered_html. Off by default, because the agent may act on instructions planted in
+	 * Whether markup an agent sends may keep HTML that kses removes (scripts, event handlers, unknown tags) when
+	 * the agent's user has unfiltered_html. Off by default, because the agent may act on instructions planted in
 	 * content it read. A site turns it on with the constant SPOKO_CONTENT_MCP_ALLOW_UNFILTERED_HTML or the
 	 * filter spoko_content_mcp_allow_unfiltered_html ($allow, $post). It never lifts the filtering for users
-	 * without unfiltered_html: their kses filters stay in place.
+	 * without unfiltered_html: WordPress filters their saves anyway.
 	 *
 	 * @param WP_Post $post Post being edited.
 	 */

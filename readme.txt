@@ -37,7 +37,7 @@ Every tool runs with the capabilities of the WordPress user the agent signs in a
 
 = HTML filtering =
 
-An agent decides what to write after reading content that other people wrote, and that content can contain instructions meant for it. So every write is filtered the way WordPress filters authors without the `unfiltered_html` capability (scripts, event handlers and unknown tags are removed), also when the agent signs in as an Administrator or Editor. The tool reports `content_filtered_on_save: true` when something was removed.
+An agent decides what to write after reading content that other people wrote, and that content can contain instructions meant for it. So the markup an agent sends is filtered the way WordPress filters authors without the `unfiltered_html` capability (scripts, event handlers and unknown tags are removed), also when the agent signs in as an Administrator or Editor. Only what the agent sends is filtered: the rest of the post, its title and excerpt stay as they are. The tool reports `content_filtered_on_save: true` when something was removed, in a dry run too.
 
 A site that needs raw HTML from the agent can opt in, which only matters for users who have `unfiltered_html`:
 
@@ -83,7 +83,7 @@ The tools work on block content. Classic (freeform) content is reported as such 
 == Changelog ==
 
 = 2.1.0 =
-* Security: agent writes are filtered like content from users without `unfiltered_html`, also for Administrators and Editors. Opt out with `SPOKO_CONTENT_MCP_ALLOW_UNFILTERED_HTML` or the `spoko_content_mcp_allow_unfiltered_html` filter.
+* Security: markup an agent sends is filtered like content from users without `unfiltered_html`, also for Administrators and Editors; the rest of the post is left as it is. Opt out with `SPOKO_CONTENT_MCP_ALLOW_UNFILTERED_HTML` or the `spoko_content_mcp_allow_unfiltered_html` filter.
 * Writes to one post run one at a time, so two writes that start from the same content hash can no longer both save. A write that waits too long returns `post_busy`.
 * Move blocks: no longer misplaced when the post already contains the attribute the tool used to mark its target.
 * `replace-block` and `unwrap-block` are marked destructive.
@@ -109,4 +109,4 @@ The tools work on block content. Classic (freeform) content is reported as such 
 == Upgrade Notice ==
 
 = 2.1.0 =
-Agent writes are now HTML-filtered for every user. If your agent must save scripts or other unfiltered HTML, set SPOKO_CONTENT_MCP_ALLOW_UNFILTERED_HTML (see the changelog).
+Markup an agent sends is now HTML-filtered for every user; existing content is not touched. If your agent must write scripts or other unfiltered HTML, set SPOKO_CONTENT_MCP_ALLOW_UNFILTERED_HTML (see the changelog).

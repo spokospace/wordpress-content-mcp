@@ -46,11 +46,16 @@ $GLOBALS['unreadable'] = array();
 class WP_Error { public $code; public $message; function __construct( $c = '', $m = '' ) { $this->code = $c; $this->message = $m; } function get_error_code() { return $this->code; } }
 class WP_Post { public $ID; public $post_type = 'post'; public $post_content; public $post_title = ''; public $post_parent = 0; public $post_mime_type = ''; }
 
-// kses: kses_init_filters() turns it on, kses_init() resets it to the current user's default (on for users
-// without unfiltered_html). wp_update_post() removes <script> while it is on.
+// kses: WordPress filters every save of a user without unfiltered_html (wp_update_post() below removes <script>
+// while it is on); the plugin must not switch it. wp_kses_post() stands in for kses on the markup an agent
+// sends: it removes <script> elements and on* attributes.
 $GLOBALS['kses'] = array( 'unfiltered_html' => true, 'on' => false, 'calls' => array() );
 function kses_init_filters() { $GLOBALS['kses']['on'] = true; $GLOBALS['kses']['calls'][] = 'init_filters'; }
 function kses_init() { $GLOBALS['kses']['on'] = ! $GLOBALS['kses']['unfiltered_html']; $GLOBALS['kses']['calls'][] = 'init'; }
+function wp_kses_post( $html ) {
+	$GLOBALS['kses']['calls'][] = 'kses_post';
+	return preg_replace( array( '#<script\b.*?</script>#is', '#\s+on[a-z]+="[^"]*"#i' ), '', $html );
+}
 function as_user( $unfiltered_html ) {
 	$GLOBALS['kses'] = array( 'unfiltered_html' => $unfiltered_html, 'on' => ! $unfiltered_html, 'calls' => array() );
 }
@@ -161,53 +166,56 @@ function private_call( $method, ...$args ) {
 $script = '<!-- wp:html --><script>alert(1)</script><p>kept</p><!-- /wp:html -->';
 
 // ---------------------------------------------------------------------------------------------------------
-// kses on agent writes (#16)
+// HTML filtering of agent markup (#16)
 // ---------------------------------------------------------------------------------------------------------
 
-// A user with unfiltered_html (Editor/Admin): the write is filtered anyway, then the default comes back.
+$trusted = "<!-- wp:html --><script>trusted()</script><iframe src=\"https://example.com/embed\"></iframe><!-- /wp:html -->";
+
+// A user with unfiltered_html (Editor/Admin): the sent markup is filtered, HTML elsewhere in the post is not.
+as_user( true );
+$hash = make_post( 1, array( para( 'One' ), $trusted ) );
+$r    = Spoko_Content_MCP::replace_block( array( 'post_id' => 1, 'path' => '0', 'markup' => $script, 'expected_hash' => $hash ) );
+$c    = $GLOBALS['posts'][1]->post_content;
+check( 'sent markup filtered: script removed, text kept', true === $r['saved'] && 1 === substr_count( $c, '<script>' ) && false === strpos( $c, 'alert(1)' ) && false !== strpos( $c, 'kept' ) );
+check( 'HTML elsewhere in the post left byte for byte', false !== strpos( $c, $trusted ) );
+check( 'filtering reported', true === $r['content_filtered_on_save'] );
+check( 'save does not switch kses for the request', array( 'kses_post' ) === $GLOBALS['kses']['calls'] && false === $GLOBALS['kses']['on'] );
+
+// Event handlers are removed too; clean markup is not reported as filtered.
 as_user( true );
 $hash = make_post( 1, array( para( 'One' ) ) );
-$r    = Spoko_Content_MCP::replace_block( array( 'post_id' => 1, 'path' => '0', 'markup' => $script, 'expected_hash' => $hash ) );
-check( 'unfiltered_html user: script removed on save', true === $r['saved'] && false === strpos( $GLOBALS['posts'][1]->post_content, '<script' ) && false !== strpos( $GLOBALS['posts'][1]->post_content, 'kept' ) );
-check( 'unfiltered_html user: reported as filtered', true === $r['content_filtered_on_save'] );
-check( 'kses switched on for the save, then reset', array( 'init_filters', 'init' ) === $GLOBALS['kses']['calls'] && false === $GLOBALS['kses']['on'] );
+$r    = Spoko_Content_MCP::replace_block( array( 'post_id' => 1, 'path' => '0', 'markup' => "<!-- wp:paragraph -->\n<p onclick=\"steal()\">Hi</p>\n<!-- /wp:paragraph -->", 'expected_hash' => $hash ) );
+check( 'event handler removed', true === $r['content_filtered_on_save'] && false === strpos( $GLOBALS['posts'][1]->post_content, 'onclick' ) );
+$hash = make_post( 1, array( para( 'One' ) ) );
+$r    = Spoko_Content_MCP::insert_blocks( array( 'post_id' => 1, 'path' => '0', 'position' => 'after', 'markup' => para( 'Two' ), 'expected_hash' => $hash ) );
+check( 'clean markup not reported as filtered', true === $r['saved'] && false === $r['content_filtered_on_save'] && array( 'One', 'Two' ) === texts( 1 ) );
+
+// A dry run shows the filtering before anything is saved.
+as_user( true );
+$hash = make_post( 1, array( para( 'One' ) ) );
+$r    = Spoko_Content_MCP::replace_block( array( 'post_id' => 1, 'path' => '0', 'markup' => $script, 'expected_hash' => $hash, 'dry_run' => true ) );
+check( 'dry run reports the filtering, saves nothing', true === $r['dry_run'] && true === $r['content_filtered_on_save'] && texts( 1 ) === array( 'One' ) );
+
+// Tools that send no markup filter nothing: a trusted script survives a move.
+as_user( true );
+$hash = make_post( 1, array( para( 'One' ), $trusted ) );
+Spoko_Content_MCP::move_blocks( array( 'post_id' => 1, 'from_path' => '0', 'target_path' => '2', 'position' => 'after', 'expected_hash' => $hash ) );
+check( 'move keeps trusted HTML, calls no filter', false !== strpos( $GLOBALS['posts'][1]->post_content, $trusted ) && array() === $GLOBALS['kses']['calls'] );
 
 // The site opts in: raw HTML is kept for a user with unfiltered_html.
 as_user( true );
 $GLOBALS['filters']['spoko_content_mcp_allow_unfiltered_html'] = function ( $allow, $post ) { return 1 === $post->ID; };
 $hash = make_post( 1, array( para( 'One' ) ) );
 $r    = Spoko_Content_MCP::replace_block( array( 'post_id' => 1, 'path' => '0', 'markup' => $script, 'expected_hash' => $hash ) );
-check( 'opt-in filter: script kept, kses untouched', false !== strpos( $GLOBALS['posts'][1]->post_content, '<script>' ) && false === $r['content_filtered_on_save'] && array() === $GLOBALS['kses']['calls'] );
+check( 'opt-in filter: script kept, nothing filtered', false !== strpos( $GLOBALS['posts'][1]->post_content, '<script>' ) && false === $r['content_filtered_on_save'] && array() === $GLOBALS['kses']['calls'] );
 
-// The opt-in never lifts filtering for a user without unfiltered_html.
+// The opt-in never lifts filtering for a user without unfiltered_html: WordPress filters the save.
 as_user( false );
 $hash = make_post( 1, array( para( 'One' ) ) );
 Spoko_Content_MCP::replace_block( array( 'post_id' => 1, 'path' => '0', 'markup' => $script, 'expected_hash' => $hash ) );
-check( 'opt-in filter: user without unfiltered_html still filtered', false === strpos( $GLOBALS['posts'][1]->post_content, '<script' ) && true === $GLOBALS['kses']['on'] );
+check( 'opt-in filter: user without unfiltered_html still filtered', false === strpos( $GLOBALS['posts'][1]->post_content, '<script' ) );
 unset( $GLOBALS['filters']['spoko_content_mcp_allow_unfiltered_html'] );
-
-// kses is reset even when the save fails or throws.
 as_user( true );
-$GLOBALS['update'] = 'error';
-$hash = make_post( 1, array( para( 'One' ) ) );
-$r    = Spoko_Content_MCP::replace_block( array( 'post_id' => 1, 'path' => '0', 'markup' => $script, 'expected_hash' => $hash ) );
-check( 'failed save: error returned, kses reset', is_wp_error( $r ) && array( 'init_filters', 'init' ) === $GLOBALS['kses']['calls'] && false === $GLOBALS['kses']['on'] );
-as_user( true );
-$GLOBALS['update'] = 'throw';
-try {
-	Spoko_Content_MCP::replace_block( array( 'post_id' => 1, 'path' => '0', 'markup' => $script, 'expected_hash' => $hash ) );
-	$thrown = false;
-} catch ( RuntimeException $e ) {
-	$thrown = true;
-}
-check( 'throwing save: exception passes, kses reset', $thrown && false === $GLOBALS['kses']['on'] && 'init' === end( $GLOBALS['kses']['calls'] ) );
-$GLOBALS['update'] = 'ok';
-
-// A dry run saves nothing and leaves kses alone.
-as_user( true );
-$hash = make_post( 1, array( para( 'One' ) ) );
-$r    = Spoko_Content_MCP::replace_block( array( 'post_id' => 1, 'path' => '0', 'markup' => $script, 'expected_hash' => $hash, 'dry_run' => true ) );
-check( 'dry run: no save, kses untouched', true === $r['dry_run'] && array() === $GLOBALS['kses']['calls'] );
 
 // The read tools tell the agent that content is data.
 $abilities = private_call( 'abilities' );
