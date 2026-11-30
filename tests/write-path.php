@@ -269,6 +269,33 @@ $r    = Spoko_Content_MCP::link_images( array( 'post_id' => 2, 'expected_hash' =
 check( 'lock on another post does not block', false === $r['saved'] && ! is_wp_error( $r ) && array( '_spoko_content_mcp_lock_99' ) === array_keys( $db->rows ) );
 unset( $db->rows['_spoko_content_mcp_lock_99'] );
 
+// ---------------------------------------------------------------------------------------------------------
+// move-blocks (#18)
+// ---------------------------------------------------------------------------------------------------------
+
+// A block that already carries the old fixed marker attribute does not attract the move.
+$planted = para( 'X', '{"__spoko_move_target":true}' );
+$hash    = make_post( 3, array( $planted, para( 'A' ), para( 'B' ), para( 'C' ) ) );
+$r       = Spoko_Content_MCP::move_blocks( array( 'post_id' => 3, 'from_path' => '2', 'target_path' => '6', 'position' => 'after', 'expected_hash' => $hash ) );
+check( 'planted marker ignored: A lands after C', true === $r['saved'] && array( 'X', 'B', 'C', 'A' ) === texts( 3 ) );
+check( 'no move marker saved, planted attribute untouched', 1 === preg_match_all( '/__spoko_move_/', $GLOBALS['posts'][3]->post_content ) && false !== strpos( $GLOBALS['posts'][3]->post_content, $planted ) );
+
+// Ordinary moves still work: backwards, into a nested parent, and a target inside the moved range is refused.
+$hash = make_post( 3, array( para( 'A' ), para( 'B' ), para( 'C' ) ) );
+Spoko_Content_MCP::move_blocks( array( 'post_id' => 3, 'from_path' => '4', 'target_path' => '0', 'position' => 'before', 'expected_hash' => $hash ) );
+check( 'move backwards', array( 'C', 'A', 'B' ) === texts( 3 ) );
+$group = "<!-- wp:group -->\n<div class=\"wp-block-group\">" . para( 'G1' ) . "\n\n" . para( 'G2' ) . "</div>\n<!-- /wp:group -->";
+$hash  = make_post( 3, array( para( 'A' ), $group ) );
+// Inner blocks have no blank separators of their own (those sit in the parent's innerContent): G2 is 2.1.
+$r     = Spoko_Content_MCP::move_blocks( array( 'post_id' => 3, 'from_path' => '0', 'target_path' => '2.1', 'position' => 'after', 'expected_hash' => $hash ) );
+$tree  = parse_blocks( $GLOBALS['posts'][3]->post_content );
+$named = array_values( array_filter( $tree, function ( $b ) { return null !== $b['blockName']; } ) );
+$inner = $named ? array_map( function ( $b ) { return trim( strip_tags( $b['innerHTML'] ) ); }, $named[0]['innerBlocks'] ) : array();
+check( 'move into a group', ! is_wp_error( $r ) && true === $r['saved'] && 1 === count( $named ) && array( 'G1', 'G2', 'A' ) === $inner );
+$hash = make_post( 3, array( para( 'A' ), $group ) );
+$r    = Spoko_Content_MCP::move_blocks( array( 'post_id' => 3, 'from_path' => '2', 'target_path' => '2.0', 'position' => 'after', 'expected_hash' => $hash ) );
+check( 'target inside the moved block refused', is_wp_error( $r ) && 'bad_target' === $r->code );
+
 // The constant opts in too (defined last: a constant cannot be undefined again).
 as_user( true );
 define( 'SPOKO_CONTENT_MCP_ALLOW_UNFILTERED_HTML', true );

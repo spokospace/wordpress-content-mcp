@@ -655,11 +655,12 @@ final class Spoko_Content_MCP {
 					}
 				}
 
-				// Mark the target so it can be found again after the removal shifts paths.
-				$marker              = $blocks;
-				$target_block        = self::block_at( $marker, $target );
-				$target_block['attrs']['__spoko_move_target'] = true;
-				$blocks              = self::set_block_at( $blocks, $target, $target_block );
+				// Mark the target so it can be found again after the removal shifts paths. The key is new for
+				// every call, so no attribute already in the post or in sent markup can be mistaken for it.
+				$marker                          = '__spoko_move_' . str_replace( '-', '', wp_generate_uuid4() );
+				$target_block                    = self::block_at( $blocks, $target );
+				$target_block['attrs'][ $marker ] = true;
+				$blocks                          = self::set_block_at( $blocks, $target, $target_block );
 
 				$moved = array();
 				foreach ( $indexes as $i ) {
@@ -672,12 +673,12 @@ final class Spoko_Content_MCP {
 					}
 				}
 
-				$new_target = self::find_marked( $blocks, array() );
+				$new_target = self::find_marked( $blocks, array(), $marker );
 				if ( null === $new_target ) {
 					return new WP_Error( 'target_lost', 'Could not locate the target after removing the moved blocks.' );
 				}
 				$target_block = self::block_at( $blocks, $new_target );
-				unset( $target_block['attrs']['__spoko_move_target'] );
+				unset( $target_block['attrs'][ $marker ] );
 				$blocks = self::set_block_at( $blocks, $new_target, $target_block );
 
 				return self::insert_at( $blocks, $new_target, $after, $moved );
@@ -947,15 +948,18 @@ final class Spoko_Content_MCP {
 	/**
 	 * Finds the path of the block carrying the move marker.
 	 *
+	 * @param array  $blocks Block list.
+	 * @param int[]  $prefix Path of the parent.
+	 * @param string $marker Attribute key move_blocks() set on the target.
 	 * @return int[]|null
 	 */
-	private static function find_marked( array $blocks, array $prefix ) {
+	private static function find_marked( array $blocks, array $prefix, string $marker ) {
 		foreach ( $blocks as $i => $block ) {
 			$path = array_merge( $prefix, array( $i ) );
-			if ( ! empty( $block['attrs']['__spoko_move_target'] ) ) {
+			if ( ! empty( $block['attrs'][ $marker ] ) ) {
 				return $path;
 			}
-			$found = self::find_marked( $block['innerBlocks'], $path );
+			$found = self::find_marked( $block['innerBlocks'], $path, $marker );
 			if ( null !== $found ) {
 				return $found;
 			}
