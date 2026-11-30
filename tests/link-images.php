@@ -18,6 +18,19 @@ function wp_json_encode( $d, $o = 0 ) { return json_encode( $d, $o ); }
 function plugin_basename( $f ) { return 'spoko-content-mcp/spoko-content-mcp.php'; }
 class WP_Error { public $code; public $message; function __construct( $c, $m ) { $this->code = $c; $this->message = $m; } }
 class WP_Post { public $ID; public $post_type = 'post'; public $post_content; }
+// Load the other core classes the parser needs on demand: WordPress 7.x builds it on WP_Block_Processor
+// and the HTML API (WP_HTML_Span), and that list changes between releases.
+spl_autoload_register(
+	function ( $class ) {
+		$file = 'class-' . strtolower( str_replace( '_', '-', $class ) ) . '.php';
+		foreach ( array( '/', '/html-api/' ) as $dir ) {
+			if ( is_readable( ABSPATH . WPINC . $dir . $file ) ) {
+				require ABSPATH . WPINC . $dir . $file;
+				return;
+			}
+		}
+	}
+);
 require ABSPATH . WPINC . '/class-wp-block-parser-block.php';
 require ABSPATH . WPINC . '/class-wp-block-parser-frame.php';
 require ABSPATH . WPINC . '/class-wp-block-parser.php';
