@@ -967,8 +967,7 @@ final class Spoko_Content_MCP {
 	 * returned unchanged. Without a public address URLs stay as WordPress gives them.
 	 */
 	private static function public_media_url( string $url ): string {
-		$public = defined( 'SPOKO_CONTENT_MCP_MEDIA_BASE' ) ? (string) SPOKO_CONTENT_MCP_MEDIA_BASE : '';
-		$public = rtrim( (string) apply_filters( 'spoko_content_mcp_media_base', $public ), '/' );
+		$public = self::public_media_base();
 		if ( '' === $public ) {
 			return $url;
 		}
@@ -1024,9 +1023,10 @@ final class Spoko_Content_MCP {
 					$markup = (string) $input['markup'];
 					if ( ! self::allow_unfiltered_html( $post ) ) {
 						// The agent's markup is untrusted HTML: filter it the way WordPress filters authors without
-						// unfiltered_html. Only what the agent sends: the rest of the post, the title and the excerpt
-						// stay as they are, so HTML a trusted user put elsewhere in the post is not touched.
-						$filtered        = wp_kses_post( $markup );
+						// unfiltered_html, plus the embeds and drawings that cannot run scripts (agent_html()). Only
+						// what the agent sends: the rest of the post, the title and the excerpt stay as they are, so
+						// HTML a trusted user put elsewhere in the post is not touched.
+						$filtered        = self::filter_agent_markup( $markup, $post );
 						$markup_filtered = $filtered !== $markup;
 						$markup          = $filtered;
 					}
@@ -1269,6 +1269,133 @@ final class Spoko_Content_MCP {
 		}
 		$allow = defined( 'SPOKO_CONTENT_MCP_ALLOW_UNFILTERED_HTML' ) && SPOKO_CONTENT_MCP_ALLOW_UNFILTERED_HTML;
 		return (bool) apply_filters( 'spoko_content_mcp_allow_unfiltered_html', $allow, $post );
+	}
+
+	/**
+	 * Filters the markup an agent sends. For a user without unfiltered_html: wp_kses_post(), as WordPress filters
+	 * their save anyway. For a user with it: the same tags plus iframes, PDF objects and inline SVG drawings
+	 * (agent_html()), with every iframe and object pointed at an allowed address (keep_allowed_embeds()). None of
+	 * these can run a script in the page: no <script>, no event handlers, no srcdoc, no SVG links or animation.
+	 *
+	 * @param string  $markup Markup the agent sent.
+	 * @param WP_Post $post   Post being edited.
+	 */
+	private static function filter_agent_markup( string $markup, $post ): string {
+		if ( ! current_user_can( 'unfiltered_html' ) ) {
+			return wp_kses_post( $markup );
+		}
+		return wp_kses( $markup, self::agent_html( $post ) );
+	}
+
+	/**
+	 * Tags and attributes kept in agent markup for a user with unfiltered_html: what wp_kses_post() keeps, plus
+	 * <iframe> whose src embed_allowed() accepts (any other src is removed, the empty element stays), the
+	 * attributes of the File block's PDF preview (WordPress's own rule for <object> still checks data and type) and
+	 * a drawing subset of SVG. Not allowed on purpose: srcdoc, SVG <script>, <foreignObject>, <use>, <image>, <a>,
+	 * <animate>, <set> and (xlink:)href, which can load or run code. Sites change the list with the filter
+	 * spoko_content_mcp_allowed_html ($tags, $post).
+	 *
+	 * @param WP_Post $post Post being edited.
+	 * @return array kses allowed-HTML array.
+	 */
+	private static function agent_html( $post ): array {
+		$tags   = wp_kses_allowed_html( 'post' );
+		$iframe = array_fill_keys( array( 'width', 'height', 'title', 'name', 'allow', 'allowfullscreen', 'loading', 'referrerpolicy', 'frameborder', 'class', 'style', 'aria-label' ), true );
+		$add    = array(
+			// A closure, so kses can call the private check.
+			'iframe' => array( 'src' => array( 'value_callback' => static function ( $url ) { return self::embed_allowed( (string) $url ); } ) ) + $iframe,
+			'object' => array_fill_keys( array( 'width', 'height', 'class', 'style', 'aria-label' ), true ),
+		);
+		$text   = array( 'x', 'y', 'dx', 'dy', 'text-anchor', 'dominant-baseline', 'font-size', 'font-family', 'font-weight' );
+		$draw = array_fill_keys(
+			array( 'id', 'class', 'style', 'fill', 'fill-rule', 'fill-opacity', 'clip-rule', 'clip-path', 'mask', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'stroke-miterlimit', 'stroke-dasharray', 'stroke-dashoffset', 'stroke-opacity', 'opacity', 'transform', 'role', 'aria-hidden', 'aria-label' ),
+			true
+		);
+		$svg  = array(
+			'svg'            => array( 'xmlns', 'viewbox', 'width', 'height', 'preserveaspectratio', 'version', 'focusable', 'x', 'y' ),
+			'g'              => array(),
+			'path'           => array( 'd', 'pathlength' ),
+			'circle'         => array( 'cx', 'cy', 'r' ),
+			'ellipse'        => array( 'cx', 'cy', 'rx', 'ry' ),
+			'rect'           => array( 'x', 'y', 'width', 'height', 'rx', 'ry' ),
+			'line'           => array( 'x1', 'y1', 'x2', 'y2' ),
+			'polyline'       => array( 'points' ),
+			'polygon'        => array( 'points' ),
+			'text'           => $text,
+			'tspan'          => $text,
+			'title'          => array(),
+			'desc'           => array(),
+			'defs'           => array(),
+			'clippath'       => array( 'clippathunits' ),
+			'mask'           => array( 'x', 'y', 'width', 'height', 'maskunits' ),
+			'lineargradient' => array( 'x1', 'y1', 'x2', 'y2', 'gradientunits', 'gradienttransform' ),
+			'radialgradient' => array( 'cx', 'cy', 'r', 'fx', 'fy', 'gradientunits', 'gradienttransform' ),
+			'stop'           => array( 'offset', 'stop-color', 'stop-opacity' ),
+		);
+		foreach ( $svg as $name => $attrs ) {
+			$add[ $name ] = $draw + array_fill_keys( $attrs, true );
+		}
+		foreach ( $add as $name => $attrs ) {
+			$tags[ $name ] = ( $tags[ $name ] ?? array() ) + $attrs;
+		}
+		return (array) apply_filters( 'spoko_content_mcp_allowed_html', $tags, $post );
+	}
+
+	/**
+	 * Whether an iframe may load $url: a PDF (path ending in .pdf) in the media library (the uploads base URL, a
+	 * spoko_content_mcp_media_aliases base or the public media base; http or https), or an https address on the
+	 * embed list. The list holds "host/path-prefix" entries; a host also matches its subdomains. Sites change it
+	 * with the filter spoko_content_mcp_embed_hosts ($entries).
+	 *
+	 * @param string $url Address from the src attribute.
+	 */
+	private static function embed_allowed( string $url ): bool {
+		$url    = trim( $url );
+		$parts  = wp_parse_url( $url );
+		$scheme = strtolower( (string) ( $parts['scheme'] ?? '' ) );
+		$host   = strtolower( (string) ( $parts['host'] ?? '' ) );
+		$path   = strtolower( (string) ( $parts['path'] ?? '/' ) );
+		if ( ! in_array( $scheme, array( 'http', 'https' ), true ) || '' === $host || isset( $parts['user'] ) || isset( $parts['pass'] ) || false !== strpos( $path, '..' ) ) {
+			return false;
+		}
+
+		if ( str_ends_with( $path, '.pdf' ) ) {
+			$public = preg_replace( '#^https?:#i', '', self::public_media_base() );
+			if ( null !== self::media_path( $url ) || ( '' !== $public && 0 === stripos( preg_replace( '#^https?:#i', '', $url ), $public . '/' ) ) ) {
+				return true;
+			}
+		}
+		if ( 'https' !== $scheme ) {
+			return false;
+		}
+
+		$entries = array(
+			'youtube.com/embed/',
+			'youtube-nocookie.com/embed/',
+			'player.vimeo.com/video/',
+			'google.com/maps/embed',
+			'drive.google.com/file/',
+			'docs.google.com/',
+			'open.spotify.com/embed/',
+			'w.soundcloud.com/player/',
+			'openstreetmap.org/export/embed.html',
+		);
+		foreach ( (array) apply_filters( 'spoko_content_mcp_embed_hosts', $entries ) as $entry ) {
+			list( $entry_host, $entry_path ) = array_pad( explode( '/', strtolower( (string) $entry ), 2 ), 2, '' );
+			if ( '' !== $entry_host && str_ends_with( '.' . $host, '.' . $entry_host ) && 0 === strpos( $path, '/' . $entry_path ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * The public media address without a trailing slash (SPOKO_CONTENT_MCP_MEDIA_BASE or the filter
+	 * spoko_content_mcp_media_base), or '' when none is set.
+	 */
+	private static function public_media_base(): string {
+		$public = defined( 'SPOKO_CONTENT_MCP_MEDIA_BASE' ) ? (string) SPOKO_CONTENT_MCP_MEDIA_BASE : '';
+		return rtrim( (string) apply_filters( 'spoko_content_mcp_media_base', $public ), '/' );
 	}
 
 	/* ---------------------------------------------------------------------

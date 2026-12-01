@@ -37,7 +37,9 @@ Every tool runs with the capabilities of the WordPress user the agent signs in a
 
 = HTML filtering =
 
-An agent decides what to write after reading content that other people wrote, and that content can contain instructions meant for it. So the markup an agent sends is filtered the way WordPress filters authors without the `unfiltered_html` capability (scripts, event handlers and unknown tags are removed), also when the agent signs in as an Administrator or Editor. The plugin filters only what the agent sends: for users with `unfiltered_html` the rest of the post, its title and excerpt stay as they are; for users without it WordPress filters every save of the whole post, as it always does. The tool reports `content_filtered_on_save: true` when the filter changed the markup (removed something, or normalized it, for example attribute order or `<img/>`), in a dry run too. An agent that re-sends a block containing such HTML, for example to fix a typo next to an embedded iframe, loses that HTML unless the site opts in. Of core blocks, this affects `data:` URLs and the PDF preview of File blocks, as it does for Authors in the editor.
+An agent decides what to write after reading content that other people wrote, and that content can contain instructions meant for it. So the markup an agent sends is filtered the way WordPress filters authors without the `unfiltered_html` capability (scripts, event handlers and unknown tags are removed), also when the agent signs in as an Administrator or Editor. The plugin filters only what the agent sends: for users with `unfiltered_html` the rest of the post, its title and excerpt stay as they are; for users without it WordPress filters every save of the whole post, as it always does. The tool reports `content_filtered_on_save: true` when the filter changed the markup (removed something, or normalized it, for example attribute order or `<img/>`), in a dry run too. An agent that re-sends a block containing such HTML, for example to fix a typo next to a script, loses that HTML unless the site opts in. Of core blocks, this affects `data:` URLs, as it does for Authors in the editor.
+
+For users with `unfiltered_html` the filter also keeps what cannot run a script in the page: iframes from `https://` embed addresses of YouTube, Vimeo, Google Maps, Google Drive and Docs, Spotify, SoundCloud and OpenStreetMap (change the list with the `spoko_content_mcp_embed_hosts` filter); PDFs from the media library in an iframe or in the File block's preview; and inline SVG drawings without scripts, links or animation. Any other iframe or object loses its address. The `spoko_content_mcp_allowed_html` filter (`$tags`, `$post`) changes the whole tag list.
 
 A site that needs raw HTML from the agent can opt in, which only matters for users who have `unfiltered_html`:
 
@@ -83,7 +85,7 @@ The tools work on block content. Classic (freeform) content is reported as such 
 == Changelog ==
 
 = 2.1.0 =
-* Security: markup an agent sends is filtered like content from users without `unfiltered_html`, also for Administrators and Editors; the rest of the post is left as it is. Opt out with `SPOKO_CONTENT_MCP_ALLOW_UNFILTERED_HTML` or the `spoko_content_mcp_allow_unfiltered_html` filter.
+* Security: markup an agent sends is filtered like content from users without `unfiltered_html`, also for Administrators and Editors (who keep iframes from known embed hosts, PDFs from the site and inline SVG drawings); the rest of the post is left as it is. Opt out with `SPOKO_CONTENT_MCP_ALLOW_UNFILTERED_HTML` or the `spoko_content_mcp_allow_unfiltered_html` filter.
 * Writes to one post run one at a time, so two writes that start from the same content hash can no longer both save. A write that waits too long returns `post_busy`; one that ran so long that its lock was taken over returns `lock_lost` instead of saving.
 * Move blocks: no longer misplaced when the post already contains the attribute the tool used to mark its target.
 * `replace-block` and `unwrap-block` are marked destructive.
@@ -109,4 +111,4 @@ The tools work on block content. Classic (freeform) content is reported as such 
 == Upgrade Notice ==
 
 = 2.1.0 =
-Markup an agent sends is now HTML-filtered for every user; existing content is not touched. If your agent must write scripts or other unfiltered HTML, set SPOKO_CONTENT_MCP_ALLOW_UNFILTERED_HTML (see the changelog).
+Markup an agent sends is now HTML-filtered for every user; existing content is not touched. Administrators and Editors keep iframes from YouTube, Vimeo, Google Maps and other embed hosts, PDFs from the site and inline SVG. If your agent must write scripts or other unfiltered HTML, set SPOKO_CONTENT_MCP_ALLOW_UNFILTERED_HTML (see the changelog).

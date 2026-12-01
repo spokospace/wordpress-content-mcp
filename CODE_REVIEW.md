@@ -72,7 +72,7 @@ repository: a WordPress plugin that gives AI agents write access to post content
 ## Validation gate
 
 `.ai/agentic.config.json` → `validation.commands` (lint every PHP file, `tests/updater.php`,
-`tests/link-images.php` and `tests/write-path.php` against a WordPress checkout in `WP_ROOT`). No CI
+`tests/link-images.php`, `tests/write-path.php` and `tests/agent-html.php` against a WordPress checkout in `WP_ROOT`). No CI
 runs; the gate is local.
 
 ## Severity

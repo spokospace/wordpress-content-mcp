@@ -145,12 +145,28 @@ they are. Without a media base, links use the URLs WordPress gives.
   `unfiltered_html` the rest of the post, the title and the excerpt are left byte for byte. For
   users without it (Authors, Contributors) WordPress itself filters every save of the whole post,
   as it always does. An agent that re-sends a block containing trusted HTML (a typo fix next to
-  an embedded iframe) loses that HTML. Across Gutenberg's own block fixtures, re-sending a block
-  unchanged on WordPress 7.1 keeps 360 of 440 byte for byte and 18 more after harmless
-  normalization; kses removes
-  `data:` URLs (in `src` or a background `url()`) and the File block's PDF preview (`<object>`),
-  as it does for Authors in the editor. A site that needs raw HTML from the agent opts in; this
-  only matters for users who have `unfiltered_html`:
+  a script) loses that HTML.
+
+  For users with `unfiltered_html` the filter also keeps what cannot run a script in the page:
+  - **iframes** from `https://` addresses on an embed list: YouTube (`/embed/`), Vimeo
+    (`player.vimeo.com/video/`), Google Maps (`/maps/embed`), Google Drive and Docs, Spotify,
+    SoundCloud and OpenStreetMap embeds. Change the list (`host/path-prefix` entries; a host also
+    matches its subdomains) with `spoko_content_mcp_embed_hosts`;
+  - **PDFs** from the media library (the uploads URL, a `spoko_content_mcp_media_aliases` base or
+    the public media base) in an `<iframe>`, and the File block's PDF preview
+    (`<object type="application/pdf">`, checked by WordPress's own rule for the uploads host);
+  - **inline SVG drawings**: shapes, paths, text, gradients, clip paths and masks, without
+    `<script>`, `<foreignObject>`, `<use>`, `<image>`, links or animation. WordPress 7.x kses
+    writes attribute names in lowercase (`viewbox`); browsers read them as `viewBox`.
+
+  Any other iframe or object keeps its tag but loses its address. Change the whole tag list with
+  the `spoko_content_mcp_allowed_html` filter (`$tags`, `$post`). Authors and Contributors keep
+  WordPress's own rules, since WordPress filters their saves anyway. Embed blocks (`core/embed`)
+  store only the URL, so they work for everyone. Across Gutenberg's own block fixtures,
+  re-sending a block unchanged on WordPress 7.1 keeps 360 of 440 byte for byte and 18 more after
+  harmless normalization; kses removes `data:` URLs (in `src` or a background `url()`), as it does
+  for Authors in the editor. A site that needs raw HTML from the agent opts in; this only matters
+  for users who have `unfiltered_html`:
 
   ```php
   define( 'SPOKO_CONTENT_MCP_ALLOW_UNFILTERED_HTML', true );
@@ -224,19 +240,23 @@ No WordPress install or database needed:
 ```bash
 php tests/link-images.php /path/to/wordpress spoko-content-mcp.php
 php tests/write-path.php /path/to/wordpress spoko-content-mcp.php
+php tests/agent-html.php /path/to/wordpress spoko-content-mcp.php
 php tests/updater.php
 ```
 
 `link-images.php` runs `link-images` against WordPress's real block parser and serializer (from
 the given WordPress checkout) with stubs for the rest. `write-path.php` does the same for the
 write path: HTML filtering, the per-post write lock, `move-blocks`, tool metadata and `find-media`.
+`agent-html.php` runs WordPress's real kses and HTML API on agent markup: allowed and refused
+iframes, PDF objects and inline SVG.
 `updater.php` checks the updater against stubbed GitHub responses. All exit 0 when everything
 passes.
 
 ## Changelog
 
 - **2.1.0**: security fixes from an audit. Markup an agent sends is HTML-filtered for every user,
-  also Administrators and Editors; the rest of the post is not touched (opt out with `SPOKO_CONTENT_MCP_ALLOW_UNFILTERED_HTML` or the
+  also Administrators and Editors; for them it keeps iframes from known embed hosts, PDFs from
+  the site and inline SVG drawings. The rest of the post is not touched (opt out with `SPOKO_CONTENT_MCP_ALLOW_UNFILTERED_HTML` or the
   `spoko_content_mcp_allow_unfiltered_html` filter). Writes to one post run one at a time, so two
   writes from the same `content_hash` can no longer both save (`post_busy` after a 10 s wait,
   `lock_lost` when a write outlives its lock).

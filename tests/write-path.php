@@ -66,10 +66,14 @@ class WP_Post { public $ID; public $post_type = 'post'; public $post_content; pu
 $GLOBALS['kses'] = array( 'unfiltered_html' => true, 'on' => false, 'calls' => array() );
 function kses_init_filters() { $GLOBALS['kses']['on'] = true; $GLOBALS['kses']['calls'][] = 'init_filters'; }
 function kses_init() { $GLOBALS['kses']['on'] = ! $GLOBALS['kses']['unfiltered_html']; $GLOBALS['kses']['calls'][] = 'init'; }
-function wp_kses_post( $html ) {
-	$GLOBALS['kses']['calls'][] = 'kses_post';
+function fake_kses( $html, $call ) {
+	$GLOBALS['kses']['calls'][] = $call;
 	return preg_replace( array( '#<script\b.*?</script>#is', '#\s+on[a-z]+="[^"]*"#i' ), '', $html );
 }
+function wp_kses_post( $html ) { return fake_kses( $html, 'kses_post' ); }
+// Users with unfiltered_html get wp_kses() with a wider tag list (tested with real kses in tests/agent-html.php).
+function wp_kses( $html, $allowed ) { return fake_kses( $html, 'kses' ); }
+function wp_kses_allowed_html( $context ) { return array(); }
 function as_user( $unfiltered_html ) {
 	$GLOBALS['kses'] = array( 'unfiltered_html' => $unfiltered_html, 'on' => ! $unfiltered_html, 'calls' => array() );
 }
@@ -230,7 +234,7 @@ $c    = $GLOBALS['posts'][1]->post_content;
 check( 'sent markup filtered: script removed, text kept', true === $r['saved'] && 1 === substr_count( $c, '<script>' ) && false === strpos( $c, 'alert(1)' ) && false !== strpos( $c, 'kept' ) );
 check( 'HTML elsewhere in the post left byte for byte', false !== strpos( $c, $trusted ) );
 check( 'filtering reported', true === $r['content_filtered_on_save'] );
-check( 'save does not switch kses for the request', array( 'kses_post' ) === $GLOBALS['kses']['calls'] && false === $GLOBALS['kses']['on'] );
+check( 'save does not switch kses for the request', array( 'kses' ) === $GLOBALS['kses']['calls'] && false === $GLOBALS['kses']['on'] );
 
 // Event handlers are removed too; clean markup is not reported as filtered.
 as_user( true );
