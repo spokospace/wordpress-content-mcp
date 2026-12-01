@@ -20,7 +20,7 @@ spl_autoload_register(
 		}
 	}
 );
-foreach ( array( 'compat', 'load', 'plugin', 'formatting', 'kses', 'http', 'html-api/html5-named-character-references' ) as $file ) {
+foreach ( array( 'compat', 'load', 'plugin', 'utf8', 'formatting', 'kses', 'http', 'html-api/html5-named-character-references' ) as $file ) {
 	if ( is_readable( ABSPATH . WPINC . "/$file.php" ) ) {
 		require_once ABSPATH . WPINC . "/$file.php";
 	}
@@ -76,14 +76,23 @@ $keep = array(
 	'public base PDF'   => array( '<iframe src="https://cdn.example.com/images/2026/11/cennik.pdf"></iframe>', 'cdn.example.com/images/2026/11/cennik.pdf' ),
 	'media alias PDF'   => array( '<iframe src="http://old.example.net/uploads/cennik.pdf"></iframe>', 'old.example.net/uploads/cennik.pdf' ),
 	'File block PDF'    => array( '<!-- wp:file {"id":5,"href":"' . $own_pdf . '","displayPreview":true} --><div class="wp-block-file"><object class="wp-block-file__embed" data="' . $own_pdf . '" type="application/pdf" style="width:100%;height:600px" aria-label="Embed of cennik."></object><a id="wp-block-file--media-1" href="' . $own_pdf . '">cennik</a></div><!-- /wp:file -->', 'class="wp-block-file__embed" data="' . $own_pdf . '" type="application/pdf" style="width:100%;height:600px" aria-label="Embed of cennik."' ),
-	'SVG icon'          => array( '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M12 2L2 22h20z"></path><circle cx="12" cy="17" r="1"></circle></svg>', '<path fill="currentColor" d="M12 2L2 22h20z"></path><circle cx="12" cy="17" r="1"></circle>' ),
-	// WordPress 7.x kses lowercases attribute names (viewbox); the HTML parser restores SVG's camelCase in the browser.
-	'SVG gradient'      => array( '<svg viewBox="0 0 10 10"><defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#fff"></stop></linearGradient></defs><rect width="10" height="10" fill="url(#g)"></rect></svg>', '<linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#fff">' ),
 );
 add_filter( 'spoko_content_mcp_media_base', function () { return 'https://cdn.example.com/images/'; } );
 add_filter( 'spoko_content_mcp_media_aliases', function ( $bases ) { $bases[] = 'https://old.example.net/uploads'; return $bases; } );
 foreach ( $keep as $name => list( $html, $needle ) ) {
 	check( "kept: $name", false !== strpos( filter_as( $html ), $needle ) );
+}
+
+// SVG comes back byte for byte: WordPress 7.x kses writes attribute names in lowercase (viewbox), and the plugin
+// gives the SVG ones their camelCase back. Look-alike names in text, values, block comments or HTML stay.
+$unchanged = array(
+	'SVG icon'         => '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M12 2L2 22h20z"></path><circle cx="12" cy="17" r="1"></circle></svg>',
+	'SVG gradient'     => '<svg viewBox="0 0 10 10" preserveAspectRatio="xMidYMid meet"><defs><linearGradient id="g" x1="0" x2="1" gradientUnits="userSpaceOnUse" gradientTransform="rotate(90)"><stop offset="0" stop-color="#fff"></stop></linearGradient><clipPath id="c" clipPathUnits="objectBoundingBox"><rect width="1" height="1"></rect></clipPath></defs><path d="M0 0h10" pathLength="1"></path><rect width="10" height="10" fill="url(#g)"></rect></svg>',
+	'SVG in a block'   => '<!-- wp:html {"note":"a viewbox=b"} --><svg viewBox="0 0 1 1" aria-label="viewbox=x"><title>viewbox="y"</title></svg><!-- /wp:html -->',
+	'SVG then HTML'    => '<svg viewBox="0 0 1 1"><path d="M0 0"></path></svg><p class="viewbox">text</p><svg viewBox="0 0 2 2"></svg>',
+);
+foreach ( $unchanged as $name => $html ) {
+	check( "unchanged: $name", filter_as( $html ) === $html );
 }
 
 $drop = array(
@@ -130,7 +139,7 @@ check( 'plain block unchanged', filter_as( $para ) === $para );
 add_filter( 'spoko_content_mcp_embed_hosts', function ( $e ) { $e[] = 'embed.example.org/widget/'; return $e; } );
 check( 'filter: added host kept', false !== strpos( filter_as( '<iframe src="https://embed.example.org/widget/1"></iframe>' ), 'embed.example.org' ) );
 add_filter( 'spoko_content_mcp_allowed_html', function ( $t ) { unset( $t['svg'] ); return $t; } );
-check( 'filter: svg removed from the list', false === strpos( filter_as( $keep['SVG icon'][0] ), '<svg' ) );
+check( 'filter: svg removed from the list', false === strpos( filter_as( $unchanged['SVG icon'] ), '<svg' ) );
 
 echo "\n$pass passed, $fail failed\n";
 exit( $fail ? 1 : 0 );

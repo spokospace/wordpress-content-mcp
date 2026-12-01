@@ -5,7 +5,7 @@ Requires at least: 6.9
 Tested up to: 7.1
 Requires PHP: 7.4
 Requires Plugins: mcp-adapter
-Stable tag: 2.1.0
+Stable tag: 2.1.1
 License: MIT
 License URI: https://opensource.org/license/mit
 
@@ -84,6 +84,9 @@ The tools work on block content. Classic (freeform) content is reported as such 
 
 == Changelog ==
 
+= 2.1.1 =
+* Inline SVG keeps its camelCase attribute names (`viewBox`, `preserveAspectRatio`, `gradientUnits` and the like) on WordPress 7.x, so an unchanged drawing is saved byte for byte and is not reported as filtered.
+
 = 2.1.0 =
 * Security: markup an agent sends is filtered like content from users without `unfiltered_html`, also for Administrators and Editors (who keep iframes from known embed hosts, PDFs from the site and inline SVG drawings); the rest of the post is left as it is. Opt out with `SPOKO_CONTENT_MCP_ALLOW_UNFILTERED_HTML` or the `spoko_content_mcp_allow_unfiltered_html` filter.
 * Writes to one post run one at a time, so two writes that start from the same content hash can no longer both save. A write that waits too long returns `post_busy`; one that ran so long that its lock was taken over returns `lock_lost` instead of saving.
@@ -109,6 +112,9 @@ The tools work on block content. Classic (freeform) content is reported as such 
 * First public release.
 
 == Upgrade Notice ==
+
+= 2.1.1 =
+Inline SVG written by an agent keeps viewBox and other camelCase attribute names on WordPress 7.x.
 
 = 2.1.0 =
 Markup an agent sends is now HTML-filtered for every user; existing content is not touched. Administrators and Editors keep iframes from YouTube, Vimeo, Google Maps and other embed hosts, PDFs from the site and inline SVG. If your agent must write scripts or other unfiltered HTML, set SPOKO_CONTENT_MCP_ALLOW_UNFILTERED_HTML (see the changelog).

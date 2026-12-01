@@ -156,8 +156,8 @@ they are. Without a media base, links use the URLs WordPress gives.
     the public media base) in an `<iframe>`, and the File block's PDF preview
     (`<object type="application/pdf">`, checked by WordPress's own rule for the uploads host);
   - **inline SVG drawings**: shapes, paths, text, gradients, clip paths and masks, without
-    `<script>`, `<foreignObject>`, `<use>`, `<image>`, links or animation. WordPress 7.x kses
-    writes attribute names in lowercase (`viewbox`); browsers read them as `viewBox`.
+    `<script>`, `<foreignObject>`, `<use>`, `<image>`, links or animation. SVG attribute names keep their
+    case (`viewBox`), although WordPress 7.x kses writes them in lowercase.
 
   Any other iframe or object keeps its tag but loses its address. Change the whole tag list with
   the `spoko_content_mcp_allowed_html` filter (`$tags`, `$post`). Authors and Contributors keep
@@ -254,6 +254,9 @@ passes.
 
 ## Changelog
 
+- **2.1.1**: inline SVG keeps its camelCase attribute names (`viewBox`, `preserveAspectRatio`,
+  `gradientUnits` and the like) on WordPress 7.x, so an unchanged drawing is saved byte for byte
+  and is not reported as filtered.
 - **2.1.0**: security fixes from an audit. Markup an agent sends is HTML-filtered for every user,
   also Administrators and Editors; for them it keeps iframes from known embed hosts, PDFs from
   the site and inline SVG drawings. The rest of the post is not touched (opt out with `SPOKO_CONTENT_MCP_ALLOW_UNFILTERED_HTML` or the
