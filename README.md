@@ -308,7 +308,7 @@ passes.
 
 ## Changelog
 
-- **2.2.0** (not released yet): new tool `create-draft`: an agent puts a new post or page into
+- **2.2.0**: new tool `create-draft`: an agent puts a new post or page into
   WordPress as a draft, e.g. from a Markdown file, with title, slug, excerpt, existing categories and
   tags, featured image and Polylang language. It never publishes and needs no `publish_posts`. The
   markup is filtered and checked like every other write; `source_key` prevents duplicate drafts.
