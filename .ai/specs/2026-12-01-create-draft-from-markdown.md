@@ -36,6 +36,9 @@ Decisions in one line each (details under Decisions):
 - **Direct publishing: a separate, opt-in `publish-post`** (`direct` mode), never a flag on `create-draft`.
 - **Scheduling:** a date in the site's time zone or with an offset, `queue: true` for the next free slot,
   rescheduling and unscheduling of posts that are not live yet.
+- **Link and image check:** `check-links` for any post, run also by `create-draft`, `request-publish`, the
+  review page and `publish-post`; internal links and media checked in the database and on disk, external links
+  over HTTP with a time budget and a 24-hour cache. Warns by default, never crawls the whole site.
 
 ## ✅ Decisions (owner, 2026-12-01)
 
@@ -71,6 +74,10 @@ owner to confirm:
   yes, because nothing goes live without a person's click. Alternative: `off` by default.
 - **Q13.** The review page is also where #9's held edits to live posts get approved, but holding those edits
   stays in #9. Proposed: yes, build the page and request record here so #9 reuses them.
+- **Q14 (decided).** A link and image check for one post goes into this spec: internal and external links, the
+  tool `check-links` and the same check in the draft, review and publish steps (section "Link and image check").
+  Site-wide periodic reports stay with the existing tools (the broken-link plugin on blog.polo.blue, the
+  broken-images page in panel.polo.blue).
 
 ## 📝 Problem Statement
 
@@ -240,7 +247,8 @@ Option kept for v1: **existing attachments only.** The agent looks images up wit
 uploads them first) and writes `core/image` blocks with the attachment's `id`, `wp-image-{id}` class and URL.
 The plugin checks every `core/image` `id` against the media library; an image with no attachment, or whose
 `src` is outside the uploads base and the media aliases (`media_path()`), is not refused but listed in
-`warnings` (`image_not_in_library`), because hotlinked or external images are sometimes intended.
+`warnings` (`image_not_in_library`), because hotlinked or external images are sometimes intended. A missing file
+behind an existing attachment and an `id` that disagrees with the `src` are found by the link and image check.
 
 Uploading is a separate ability later (`upload-media`, needs `upload_files`). It is out of v1 because each way
 in has its own risk: base64 in the MCP call is large and slow, and sideloading from a URL makes the server
@@ -382,6 +390,83 @@ goes live without a person's click in WordPress. Direct publishing needs two dec
 agent: `direct` mode and a user with `publish_posts`. The case study's line becomes "least access by default:
 the agent prepares and asks, a person approves; full automation only when the owner turns it on".
 
+### Link and image check (`check-links`)
+
+Added at the owner's request (Q14). Today blog.polo.blue runs a broken-link plugin that reports on the whole
+site now and then, and panel.polo.blue has its own page for images that fail to load. Both find a problem after
+it has gone live. This check runs on **one post, at the moment the agent writes it or asks to publish it**, so
+the problem is fixed before anyone sees it. It does not replace the site-wide reports and does not crawl the site.
+
+**The tool.** `spoko-content/check-links`, read-only (`read_only()` annotations), permission `edit_post` on the
+post (`can_edit_input_post()`). Input: `post_id`, optional `external` (check links to other sites over HTTP,
+default `true`), optional `fresh` (skip the cache). It works on any post, published ones included, so an agent
+can also go through old posts: `check-links`, then `replace-block` on the reported path.
+
+**What it collects**, from the parsed blocks (so every finding has a block path):
+
+- `href` of every `<a>`; `src` and each `srcset` entry of every `<img>`;
+- block attributes that hold media: `core/image` `id`, `core/cover` `id`/`url`, `core/media-text`
+  `mediaId`/`mediaUrl`, `core/file` `id`/`href`, `core/video` and `core/audio` `id`/`src`, `core/gallery` images;
+- the featured image (`_thumbnail_id`);
+- `#fragment` links to the same page: the target `id` must exist in the post (a heading anchor or an `anchor`
+  attribute).
+
+Skipped: `mailto:`, `tel:`, `javascript:` and other non-http schemes (`javascript:` is reported as `broken`,
+kses removes it anyway), and `core/embed` URLs (their provider decides; reported as `unchecked`).
+
+**Internal links and media, without HTTP.** A URL is internal when its host is the site's (`home_url()`), the
+uploads base, a media alias (`spoko_content_mcp_media_aliases`) or the public media base. These are checked in
+the database and on disk, so they are fast and cost the server nothing:
+
+- a link to a post: `url_to_postid()`; `broken` (`not_found`) when nothing matches, `not_public` when the target
+  is a draft, pending, private or in the trash (a link that works for the editor but not for readers);
+- an attachment ID: the attachment exists and its file is on disk (`get_attached_file()`), else
+  `no_attachment` or `missing_file`;
+- a media URL: mapped to a file with `media_path()`, size variants (`-300x200`) included, else `missing_file`;
+  an image whose `id` and `src` point at different files is `mismatch`;
+- an internal URL that is not a post or a file (an archive, a feed, a custom route) goes to the HTTP check below.
+
+Headless sites whose frontend has its own host (catalog.polo.blue against panel.polo.blue): a filter
+`spoko_content_mcp_internal_url` (`$post_id, $url`) maps a frontend URL to a post, so those links are checked in
+the database as well; without it they are checked over HTTP as external.
+
+**External links, over HTTP.** `wp_safe_remote_head()` (refuses private and local addresses, so the check cannot
+be pointed at the internal network), http and https only, a 5-second timeout, requests sent in parallel
+(`WpOrg\Requests\Requests::request_multiple()`, as `wp_remote_*` uses), at most 3 at a time per host, and a time
+budget of 20 seconds per call; what does not fit is `unchecked` (`budget`). The User-Agent names the plugin and
+the site. Results are cached per URL for 24 hours (a transient), so the review page and repeated calls do not hit
+the same servers again.
+
+| Response | Result |
+|---|---|
+| 2xx | `ok` |
+| 301, 308 to another URL | `redirect`, with `redirect_to`, so the agent can put the final address in |
+| 302, 303, 307 | `ok` (temporary redirects are often deliberate: logins, language detection) |
+| 404, 410 | `broken` |
+| 405 or 501 to HEAD | retried once with GET and `Range: bytes=0-0` |
+| 401, 403, 429 | `unchecked` (`blocked_by_server`): many sites refuse bots; not called broken |
+| 5xx, timeout, DNS, TLS errors | `unchecked` with the reason; may be temporary |
+
+A site turns external checks off with `spoko_content_mcp_check_external` (`false`); external links are then
+`unchecked` (`disabled`).
+
+**Output.** `summary` (counts per result) and `links`: `path`, `block`, `attribute`, `url`, `result` (`ok`,
+`broken`, `not_public`, `missing_file`, `no_attachment`, `mismatch`, `redirect`, `unchecked`), `status` (HTTP
+code when there was one), `reason`, `redirect_to`. Only problems are listed unless `all: true`.
+
+**Where else it runs.**
+
+- `create-draft` (also with `dry_run`) runs the internal checks and reports problems in `warnings`; external
+  checks only with `check_external: true`, so creating a draft stays fast.
+- `request-publish` runs the full check and stores the result with the request.
+- The **review page** shows a "Broken links and images" section from that stored result, with the block path
+  and a link to the editor, and a "Check again" button. Nothing blocks the click: the person decides.
+- `publish-post` (`direct` mode) runs the full check. A site can make broken links block it with
+  `spoko_content_mcp_block_on_broken_links` (`true`); then it is refused with `broken_links` and the list.
+  Default: warn only, because a server that is down for a minute should not stop a scheduled pipeline.
+
+The `image_not_in_library` warning from "Images" is one of these results (`no_attachment` / external image).
+
 ## 📝 Relation to #9 and to the Roadmap
 
 **#9 (hold edits to published posts for approval)** is the same rule for existing posts: an agent proposes, a
@@ -425,7 +510,10 @@ and tags" and Polylang pairing. After this ships it would read:
 
 ## 📝 Risks & Impact Review
 
-- **Contract (BACKWARD_COMPATIBILITY.md):** three new tools (`publish-post` off by default), a new `find-posts`
+- **Contract (BACKWARD_COMPATIBILITY.md):** the link check adds the tool `check-links`, the filters
+  `spoko_content_mcp_check_external`, `spoko_content_mcp_internal_url` and
+  `spoko_content_mcp_block_on_broken_links`, the error code `broken_links`, and link results in `warnings`.
+  Besides that, three new tools (`publish-post` off by default), a new `find-posts`
   input (`status`) and output field (`review`), the constants `SPOKO_CONTENT_MCP_CREATE_DRAFTS` and
   `SPOKO_CONTENT_MCP_PUBLISH`, the filters `spoko_content_mcp_create_drafts`, `spoko_content_mcp_publish_mode`,
   `spoko_content_mcp_review_ttl` and `spoko_content_mcp_schedule_slots`, the review page's URL, new error codes
@@ -448,6 +536,11 @@ and tags" and Polylang pairing. After this ships it would read:
 - **Positioning.** The README and the case study say the plugin edits existing posts. The release note has to
   say plainly: it can now create drafts and ask for approval, a person publishes, direct publishing exists only
   in `direct` mode, and here are the switches.
+- **Outgoing requests from the link check.** The site's server fetches addresses written in a post. Limited to
+  `wp_safe_remote_head()` (no private or local addresses), http and https, a time budget, a per-host limit and a
+  24-hour cache; a site can turn external checks off. A slow or hostile server costs at most the timeout.
+- **False alarms.** Sites that refuse bots or HEAD requests would look broken; they are `unchecked`, not
+  `broken`, and only 404 and 410 count as broken.
 - Risk label: `risk-medium` (a new write path, no change to existing ones).
 
 ## 📋 Phasing
@@ -463,6 +556,12 @@ and tags" and Polylang pairing. After this ships it would read:
    `publish_post`, a missing nonce and a changed fingerprint; approval publishes under the approver; dates without
    offset use the site time zone; `queue` picks the first free slot; `publish-post` is refused without
    `publish_posts`, on a stale hash and on a live post.
+1c. **Link and image check:** the internal checks ship with phase 1, because `create-draft` and the review page
+   use them; `check-links` and the external HTTP check ship in 2.2.0 too if they fit, otherwise in 2.3.0. Tests:
+   a link to a draft is `not_public`; a deleted attachment is `no_attachment`; a missing file is `missing_file`;
+   a size variant of an existing file is `ok`; a missing `#fragment` target is `broken`; with stubbed HTTP
+   responses, 404 is `broken`, 301 is `redirect` with the target, 403 and timeouts are `unchecked`, a private
+   address is never requested, the budget leaves the rest `unchecked`, and a second call is served from the cache.
 2. **Polylang:** `lang` (if not already in phase 1) and `translation_of` per Q4.
 3. **Separate specs:** `update-draft` (Q7), `upload-media`, creating terms.
 
