@@ -146,7 +146,8 @@ they are. Without a media base, links use the URLs WordPress gives.
   users without it (Authors, Contributors) WordPress itself filters every save of the whole post,
   as it always does. An agent that re-sends a block containing trusted HTML (a typo fix next to
   an embedded iframe) loses that HTML. Across Gutenberg's own block fixtures, re-sending a block
-  unchanged keeps 360 of 440 byte for byte and 18 more after harmless normalization; kses removes
+  unchanged on WordPress 7.1 keeps 360 of 440 byte for byte and 18 more after harmless
+  normalization; kses removes
   `data:` URLs (in `src` or a background `url()`) and the File block's PDF preview (`<object>`),
   as it does for Authors in the editor. A site that needs raw HTML from the agent opts in; this
   only matters for users who have `unfiltered_html`:
