@@ -318,7 +318,7 @@ passes.
 
 ## Changelog
 
-- **Unreleased**: the "View details" popup on the Plugins screen shows the release notes as
+- **2.2.2**: the "View details" popup on the Plugins screen shows the release notes as
   formatted text (list, bold, code, links) instead of raw Markdown in a scrolling box.
 - **2.2.1**: refused calls reach the client with their error code and data as a JSON object
   (`{"code", "message", "data"}`) instead of the message alone, so `draft_exists` carries the
