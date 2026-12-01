@@ -99,6 +99,10 @@ The tools work on block content. Classic (freeform) content is reported as such 
 
 == Changelog ==
 
+= Unreleased =
+* Refused calls reach the client with their error code and data as a JSON object (`code`, `message`, `data`) instead of the message alone, so `draft_exists` carries the existing draft's `post_id`.
+* `find-posts` gives a never-edited draft its real `modified` date instead of `0000-00-00 00:00:00`.
+
 = 2.2.0 =
 * New tool `create-draft`: an agent creates a new post or page as a draft, for example from a Markdown file, with title, slug, excerpt, existing categories and tags, featured image and Polylang language. It never publishes and needs no `publish_posts`. Turn it off with `SPOKO_CONTENT_MCP_CREATE_DRAFTS` or the `spoko_content_mcp_create_drafts` filter.
 

@@ -91,6 +91,32 @@ final class Spoko_Content_MCP {
 		add_action( 'wp_abilities_api_categories_init', array( __CLASS__, 'register_category' ) );
 		add_action( 'wp_abilities_api_init', array( __CLASS__, 'register_abilities' ) );
 		add_action( 'mcp_adapter_init', array( __CLASS__, 'register_server' ) );
+		add_filter( 'mcp_adapter_tool_call_result', array( __CLASS__, 'error_for_client' ), 10, 3 );
+	}
+
+	/**
+	 * The MCP Adapter sends a client only the message of a WP_Error, so error codes (draft_exists, stale_hash…) and
+	 * their data (draft_exists's post_id) never arrive. For this plugin's tools the message becomes a JSON object
+	 * {"code", "message", "data"} that an agent can read; data is left out when there is none.
+	 *
+	 * @param mixed  $result    The tool's result.
+	 * @param mixed  $args      The tool arguments.
+	 * @param string $tool_name The MCP tool name, e.g. spoko-content-create-draft.
+	 * @return mixed
+	 */
+	public static function error_for_client( $result, $args, $tool_name ) {
+		if ( ! is_wp_error( $result ) || 0 !== strpos( (string) $tool_name, self::CATEGORY . '-' ) ) {
+			return $result;
+		}
+		$error = array(
+			'code'    => $result->get_error_code(),
+			'message' => $result->get_error_message(),
+		);
+		$data  = $result->get_error_data();
+		if ( ! empty( $data ) ) {
+			$error['data'] = $data;
+		}
+		return new WP_Error( $error['code'], (string) wp_json_encode( $error, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ), $data );
 	}
 
 	/**
@@ -558,13 +584,24 @@ final class Spoko_Content_MCP {
 				'title'    => get_the_title( $post ),
 				'type'     => $post->post_type,
 				'status'   => $post->post_status,
-				'modified' => $post->post_modified_gmt,
+				'modified' => self::modified_gmt( $post ),
 				'link'     => get_permalink( $post ),
 				'lang'     => function_exists( 'pll_get_post_language' ) ? pll_get_post_language( $post->ID ) : null,
 			);
 		}
 
 		return array( 'posts' => $results );
+	}
+
+	/**
+	 * When the post was last modified, in UTC. WordPress leaves post_modified_gmt at 0000-00-00 00:00:00 on a draft
+	 * that has not been edited since it was created, so that one is converted from the site's local time.
+	 */
+	private static function modified_gmt( WP_Post $post ): string {
+		if ( '0000-00-00 00:00:00' !== $post->post_modified_gmt || '0000-00-00 00:00:00' === $post->post_modified ) {
+			return $post->post_modified_gmt;
+		}
+		return get_gmt_from_date( $post->post_modified );
 	}
 
 	/**
