@@ -5,7 +5,7 @@ Requires at least: 6.9
 Tested up to: 7.1
 Requires PHP: 7.4
 Requires Plugins: mcp-adapter
-Stable tag: 2.2.2
+Stable tag: 2.3.0
 License: MIT
 License URI: https://opensource.org/license/mit
 
@@ -32,6 +32,7 @@ An agent that rewrites a whole post to change one paragraph can break blocks it 
 * `find-media`: search the media library by title or file name.
 * `replace-block`, `insert-blocks`, `delete-block`, `move-blocks`, `unwrap-block`: edit blocks by path.
 * `link-images`: link every unlinked image of a post to its full-size file, so a lightbox can open it.
+* `replace-media`: point the images of a post from one attachment to another in one save, for example from duplicate copies back to the originals.
 * `create-draft`: create a new post or page as a draft, for example from a Markdown file. It never publishes.
 
 Every tool runs with the capabilities of the WordPress user the agent signs in as (`edit_post` for the post, `upload_files` for the media library, which lists only files the user may read, `edit_posts` or `edit_pages` for `create-draft`). `replace-block`, `unwrap-block` and `delete-block` are marked destructive, so MCP clients that confirm destructive tools ask before running them. The plugin adds no settings screen. Its only data is a short-lived lock row in the options table while a write runs, and two post meta fields on the drafts `create-draft` makes.
@@ -107,6 +108,9 @@ The tools work on block content. Classic (freeform) content is reported as such 
 
 == Changelog ==
 
+= 2.3.0 =
+* New tool `replace-media`: points the image blocks of a post (galleries and columns included) from one attachment to another in one save, for example from duplicates an import plugin made back to the originals. Each `src` and `href` gets the file of the new attachment with the same dimensions; the block ID and its `wp-image` class change where they were the old attachment. It reports how many references to the old files are left.
+
 = 2.2.2 =
 * GitHub build only: the "View details" popup on the Plugins screen shows the release notes as formatted text instead of raw Markdown. The WordPress.org build has no self-updater and does not change.
 
@@ -145,6 +149,9 @@ The tools work on block content. Classic (freeform) content is reported as such 
 * First public release.
 
 == Upgrade Notice ==
+
+= 2.3.0 =
+New tool replace-media: point a post's images from duplicate attachments back to the originals in one save. Restart the MCP client to see it.
 
 = 2.2.2 =
 The "View details" popup of the GitHub build shows readable release notes.

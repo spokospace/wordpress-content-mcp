@@ -3,7 +3,7 @@
  * Plugin Name:       Spoko Content Editor for MCP
  * Plugin URI:        https://spoko.space/wordpress-content-editor-mcp/
  * Description:       Lets AI agents read and edit posts and their Gutenberg blocks safely, through the WordPress MCP Adapter.
- * Version:           2.2.2
+ * Version:           2.3.0
  * Requires at least: 6.9
  * Requires PHP:      7.4
  * Requires Plugins:  mcp-adapter
@@ -29,7 +29,7 @@ final class Spoko_Content_MCP {
 	/**
 	 * Must match the Version header (bin/release.sh refuses to build when they differ).
 	 */
-	const VERSION = '2.2.2';
+	const VERSION = '2.3.0';
 
 	/**
 	 * Option name prefix of the write lock rows: the post ID follows, or "src_" and a hash of the source key for
@@ -387,6 +387,43 @@ final class Spoko_Content_MCP {
 					'required'   => array( 'post_id', 'expected_hash' ),
 				),
 				'execute_callback'    => array( __CLASS__, 'link_images' ),
+				'permission_callback' => array( __CLASS__, 'can_edit_input_post' ),
+				'meta'                => array( 'annotations' => self::write( false ) ),
+			),
+			'spoko-content/replace-media' => array(
+				'label'               => 'Point images at another attachment',
+				'description'         => 'Point the core/image blocks of a post (galleries and columns included) from one attachment to another, e.g. from duplicate copies back to the originals, in one save. For each {from, to} pair: a src or href that points to any file of "from" (its full file or any size) gets the file of "to" with the same width and height (else the smallest size of "to" with the same proportions that is at least as wide, else its full file), on the public media address; the block id and the wp-image-{id} class change only where they are "from". "remaining" counts references to "from" files left anywhere in the post afterwards (outside image blocks, or skipped). Run with dry_run first.',
+				'input_schema'        => array(
+					'type'       => 'object',
+					'properties' => array(
+						'post_id'       => $post_id,
+						'replace'       => array(
+							'type'        => 'array',
+							'description' => 'Attachment pairs: from = the attachment to stop using, to = the one to use instead.',
+							'minItems'    => 1,
+							'maxItems'    => 500,
+							'items'       => array(
+								'type'                 => 'object',
+								'properties'           => array(
+									'from' => array(
+										'type'    => 'integer',
+										'minimum' => 1,
+									),
+									'to'   => array(
+										'type'    => 'integer',
+										'minimum' => 1,
+									),
+								),
+								'required'             => array( 'from', 'to' ),
+								'additionalProperties' => false,
+							),
+						),
+						'expected_hash' => $hash,
+						'dry_run'       => $dry_run,
+					),
+					'required'   => array( 'post_id', 'replace', 'expected_hash' ),
+				),
+				'execute_callback'    => array( __CLASS__, 'replace_media' ),
 				'permission_callback' => array( __CLASS__, 'can_edit_input_post' ),
 				'meta'                => array( 'annotations' => self::write( false ) ),
 			),
@@ -888,7 +925,22 @@ final class Spoko_Content_MCP {
 			static function ( $post ) use ( $input ) {
 				$linked  = array();
 				$skipped = array();
-				$blocks  = self::link_image_blocks( parse_blocks( $post->post_content ), array(), $post->ID, $linked, $skipped );
+				$blocks  = self::map_image_blocks(
+					parse_blocks( $post->post_content ),
+					array(),
+					static function ( array $block ) use ( $post ) {
+						$outcome = self::link_image_block( $block, $post->ID );
+						if ( ! is_array( $outcome ) ) {
+							return $outcome;
+						}
+						return array(
+							'block'  => $outcome['block'],
+							'report' => array( 'href' => $outcome['href'] ) + ( $outcome['restored_id'] ? array( 'restored_id' => $outcome['restored_id'] ) : array() ),
+						);
+					},
+					$linked,
+					$skipped
+				);
 
 				$result = array(
 					'post_id' => $post->ID,
@@ -909,34 +961,33 @@ final class Spoko_Content_MCP {
 	}
 
 	/**
-	 * Walks the tree and links every unlinked core/image block, recording what changed.
+	 * Walks the tree and applies $apply to every core/image block (galleries, columns and other containers included),
+	 * recording what changed and what was skipped.
 	 *
-	 * @param array $blocks  Block list.
-	 * @param int[] $prefix  Path of the parent.
-	 * @param int   $post_id Post the blocks belong to.
-	 * @param array $linked  Collects { path, href } and, for a restored attachment, its id.
-	 * @param array $skipped Collects { path, reason } for unlinked images that were left alone.
+	 * @param array    $blocks  Block list.
+	 * @param int[]    $prefix  Path of the parent.
+	 * @param callable $apply   Receives a core/image block; returns { block, report } when it changed the block, '' when
+	 *                          it left it alone, or the reason it skipped it.
+	 * @param array    $changed Collects { path } + report.
+	 * @param array    $skipped Collects { path, reason }.
 	 */
-	private static function link_image_blocks( array $blocks, array $prefix, int $post_id, array &$linked, array &$skipped ): array {
+	private static function map_image_blocks( array $blocks, array $prefix, callable $apply, array &$changed, array &$skipped ): array {
 		foreach ( $blocks as $i => $block ) {
 			$path = array_merge( $prefix, array( $i ) );
-			if ( 'core/image' === $block['blockName'] ) {
-				$outcome = self::link_image_block( $block, $post_id );
-				if ( is_array( $outcome ) ) {
-					$blocks[ $i ] = $outcome['block'];
-					$linked[]     = array(
-						'path' => implode( '.', $path ),
-						'href' => $outcome['href'],
-					) + ( $outcome['restored_id'] ? array( 'restored_id' => $outcome['restored_id'] ) : array() );
-				} elseif ( '' !== $outcome ) {
-					$skipped[] = array(
-						'path'   => implode( '.', $path ),
-						'reason' => $outcome,
-					);
-				}
+			if ( 'core/image' !== $block['blockName'] ) {
+				$blocks[ $i ]['innerBlocks'] = self::map_image_blocks( $block['innerBlocks'], $path, $apply, $changed, $skipped );
 				continue;
 			}
-			$blocks[ $i ]['innerBlocks'] = self::link_image_blocks( $block['innerBlocks'], $path, $post_id, $linked, $skipped );
+			$outcome = $apply( $block );
+			if ( is_array( $outcome ) ) {
+				$blocks[ $i ] = $outcome['block'];
+				$changed[]    = array( 'path' => implode( '.', $path ) ) + $outcome['report'];
+			} elseif ( '' !== $outcome ) {
+				$skipped[] = array(
+					'path'   => implode( '.', $path ),
+					'reason' => $outcome,
+				);
+			}
 		}
 		return $blocks;
 	}
@@ -1009,7 +1060,7 @@ final class Spoko_Content_MCP {
 		if ( null === $path ) {
 			return 0;
 		}
-		$path = rawurldecode( preg_replace( '/[?#].*$/', '', $path ) );
+		$path = self::clean_media_path( $path );
 		$full = preg_replace( '/-\d+x\d+(\.[A-Za-z0-9]+)$/', '$1', $path );
 
 		$ids = get_posts(
@@ -1091,8 +1142,17 @@ final class Spoko_Content_MCP {
 	 * ignored, since the uploads base URL may be stored as http. null for any other URL.
 	 */
 	private static function media_path( string $url ) {
-		$bases = (array) apply_filters( 'spoko_content_mcp_media_aliases', array( wp_get_upload_dir()['baseurl'] ) );
-		$rest  = preg_replace( '#^https?:#i', '', $url );
+		return self::strip_media_base( $url, (array) apply_filters( 'spoko_content_mcp_media_aliases', array( wp_get_upload_dir()['baseurl'] ) ) );
+	}
+
+	/**
+	 * The part of a URL after the first of $bases it starts with, ignoring the scheme and case. null when none matches.
+	 *
+	 * @param string   $url   URL.
+	 * @param string[] $bases Base URLs.
+	 */
+	private static function strip_media_base( string $url, array $bases ) {
+		$rest = preg_replace( '#^https?:#i', '', $url );
 		foreach ( $bases as $base ) {
 			$base = preg_replace( '#^https?:#i', '', rtrim( (string) $base, '/' ) ) . '/';
 			if ( '/' !== $base && 0 === stripos( $rest, $base ) ) {
@@ -1100,6 +1160,13 @@ final class Spoko_Content_MCP {
 			}
 		}
 		return null;
+	}
+
+	/**
+	 * A media path as _wp_attached_file stores it: without query or fragment, URL-decoded.
+	 */
+	private static function clean_media_path( string $path ): string {
+		return rawurldecode( preg_replace( '/[?#].*$/', '', $path ) );
 	}
 
 	/**
@@ -1117,6 +1184,285 @@ final class Spoko_Content_MCP {
 		}
 		$path = self::media_path( $url );
 		return null === $path ? $url : $public . '/' . $path;
+	}
+
+	/**
+	 * Points the image blocks of a post from one attachment to another (replace-media).
+	 *
+	 * @param array $input Ability input.
+	 * @return array|WP_Error
+	 */
+	public static function replace_media( $input = array() ) {
+		$map = self::media_replacements( isset( $input['replace'] ) ? (array) $input['replace'] : array() );
+		if ( is_wp_error( $map ) ) {
+			return $map;
+		}
+		return self::locked_write(
+			$input,
+			static function ( $post ) use ( $input, $map ) {
+				$replaced = array();
+				$skipped  = array();
+				$blocks   = self::map_image_blocks(
+					parse_blocks( $post->post_content ),
+					array(),
+					static function ( array $block ) use ( $map ) {
+						return self::replace_media_block( $block, $map );
+					},
+					$replaced,
+					$skipped
+				);
+
+				$result = array(
+					'post_id'  => $post->ID,
+					'replaced' => $replaced,
+					'skipped'  => $skipped,
+				);
+				if ( ! $replaced ) {
+					return $result + array(
+						'remaining'    => self::count_media_references( $post->post_content, $map['files'] ),
+						'saved'        => false,
+						'content_hash' => self::hash( $post->post_content ),
+					);
+				}
+
+				$content = serialize_blocks( $blocks );
+				$saved   = self::save( $post, $content, ! empty( $input['dry_run'] ) );
+				return is_wp_error( $saved ) ? $saved : $result + array( 'remaining' => self::count_media_references( $content, $map['files'] ) ) + $saved;
+			}
+		);
+	}
+
+	/**
+	 * Checks the {from, to} pairs and indexes every file of every "from" attachment.
+	 *
+	 * @param array $pairs Input pairs.
+	 * @return array|WP_Error { files: path => { from, dims: [w, h] or null for a full file }, to: from ID => to ID,
+	 *                        targets: to ID => { url, files: list of [w, h, file name or '' for the full file] } }
+	 */
+	private static function media_replacements( array $pairs ) {
+		$map = array(
+			'files'   => array(),
+			'to'      => array(),
+			'targets' => array(),
+		);
+		foreach ( $pairs as $pair ) {
+			$from = isset( $pair['from'] ) ? (int) $pair['from'] : 0;
+			$to   = isset( $pair['to'] ) ? (int) $pair['to'] : 0;
+			if ( $from === $to ) {
+				return new WP_Error( 'bad_replace', sprintf( 'Attachment %d is both from and to.', $from ) );
+			}
+			if ( isset( $map['to'][ $from ] ) ) {
+				return new WP_Error( 'bad_replace', sprintf( 'Attachment %d is listed as from twice.', $from ) );
+			}
+			foreach ( array( $from, $to ) as $id ) {
+				$unusable = self::check_usable_image( $id );
+				if ( $unusable ) {
+					return $unusable;
+				}
+			}
+
+			$meta = wp_get_attachment_metadata( $from );
+			if ( empty( $meta['file'] ) ) {
+				return new WP_Error( 'bad_media', sprintf( 'Attachment %d has no file in its metadata.', $from ) );
+			}
+			$dir   = dirname( $meta['file'] );
+			$dir   = '.' === $dir ? '' : $dir . '/';
+			$files = array( $meta['file'] => isset( $meta['width'], $meta['height'] ) ? array( (int) $meta['width'], (int) $meta['height'] ) : null );
+			foreach ( self::image_sizes( $meta ) as $size ) {
+				$files[ $dir . $size[2] ] = array( $size[0], $size[1] );
+			}
+			// The upload before WordPress scaled it down: it stands for the full file.
+			if ( ! empty( $meta['original_image'] ) ) {
+				$files[ $dir . $meta['original_image'] ] = null;
+			}
+			foreach ( $files as $file => $dims ) {
+				$map['files'][ $file ] = array(
+					'from' => $from,
+					'dims' => $dims,
+				);
+			}
+			$map['to'][ $from ] = $to;
+
+			if ( ! isset( $map['targets'][ $to ] ) ) {
+				$url = wp_get_attachment_url( $to );
+				if ( ! $url ) {
+					return new WP_Error( 'bad_media', sprintf( 'Attachment %d has no file URL.', $to ) );
+				}
+				$target                = wp_get_attachment_metadata( $to );
+				$map['targets'][ $to ] = array(
+					'url'   => $url,
+					'files' => array_merge(
+						array( array( isset( $target['width'] ) ? (int) $target['width'] : 0, isset( $target['height'] ) ? (int) $target['height'] : 0, '' ) ),
+						self::image_sizes( $target )
+					),
+				);
+			}
+		}
+		return $map;
+	}
+
+	/**
+	 * The generated sizes of an image as [ width, height, file name ].
+	 *
+	 * @param array|false $meta Attachment metadata.
+	 */
+	private static function image_sizes( $meta ): array {
+		$sizes = array();
+		foreach ( isset( $meta['sizes'] ) ? (array) $meta['sizes'] : array() as $size ) {
+			if ( ! empty( $size['file'] ) && isset( $size['width'], $size['height'] ) ) {
+				$sizes[] = array( (int) $size['width'], (int) $size['height'], (string) $size['file'] );
+			}
+		}
+		return $sizes;
+	}
+
+	/**
+	 * Rewrites one image block: src and href that point to a "from" file, and the id and wp-image class when they
+	 * are a "from" attachment.
+	 *
+	 * @return array|string { block, report } when changed; '' when the block uses no "from" attachment; otherwise
+	 *                      why it was skipped.
+	 */
+	private static function replace_media_block( array $block, array $map ) {
+		$html = $block['innerHTML'];
+		$id   = isset( $block['attrs']['id'] ) ? (int) $block['attrs']['id'] : 0;
+
+		$report   = array();
+		$from     = array();
+		$fallback = false;
+		$new_html = preg_replace_callback(
+			'/(?<=\s)(src|href)="([^"]*)"/i',
+			static function ( $attr ) use ( $map, &$report, &$from, &$fallback ) {
+				$file = self::library_file( html_entity_decode( $attr[2] ) );
+				if ( null === $file || ! isset( $map['files'][ $file ] ) ) {
+					return $attr[0];
+				}
+				$entry = $map['files'][ $file ];
+				$url   = self::public_media_url( self::matching_file_url( $map['targets'][ $map['to'][ $entry['from'] ] ], $entry['dims'], $fallback ) );
+				$raw   = esc_url_raw( $url, array( 'http', 'https' ) );
+				if ( '' === $raw ) {
+					return $attr[0];
+				}
+				$report[ strtolower( $attr[1] ) ] = $raw;
+				$from[ $entry['from'] ]           = true;
+				return $attr[1] . '="' . esc_url( $url ) . '"';
+			},
+			$html
+		);
+
+		if ( $id && isset( $map['to'][ $id ] ) ) {
+			$to       = $map['to'][ $id ];
+			$new_html = preg_replace_callback(
+				'/<img\b[^>]*>/i',
+				static function ( $img ) use ( $to ) {
+					return self::with_image_class( $img[0], $to );
+				},
+				$new_html,
+				1
+			);
+			$block['attrs']['id'] = $to;
+			$report['id']         = $to;
+			$from[ $id ]          = true;
+		}
+
+		if ( ! $report ) {
+			return '';
+		}
+		// Image blocks have no inner blocks, so innerContent is the innerHTML as one string.
+		if ( array( $html ) !== $block['innerContent'] ) {
+			return 'unexpected markup';
+		}
+
+		$report['from'] = array_keys( $from );
+		$report['to']   = array_values( array_unique( array_intersect_key( $map['to'], $from ) ) );
+		if ( $fallback ) {
+			$report['size_fallback'] = true;
+		}
+
+		$block['innerHTML']    = $new_html;
+		$block['innerContent'] = array( $new_html );
+		return array(
+			'block'  => $block,
+			'report' => $report,
+		);
+	}
+
+	/**
+	 * URL of the file of the target attachment that stands in for a "from" file of the given size: the file with the
+	 * same width and height; else the smallest one with the same proportions that is at least as wide; else the full
+	 * file. Both fallbacks set $fallback. A null size (a full file) maps to the full file.
+	 *
+	 * @param array      $target   { url, files } of the target attachment, from media_replacements().
+	 * @param array|null $dims     [ width, height ] of the "from" file, or null for a full file.
+	 * @param bool       $fallback Set to true when no file matches exactly.
+	 */
+	private static function matching_file_url( array $target, $dims, bool &$fallback ): string {
+		if ( null === $dims ) {
+			return $target['url'];
+		}
+		list( $w, $h ) = $dims;
+		$best          = null;
+		foreach ( $target['files'] as $file ) {
+			if ( $w === $file[0] && $h === $file[1] ) {
+				$best = $file;
+				break;
+			}
+			$same_ratio = $h && $file[1] && abs( $file[0] / $file[1] - $w / $h ) <= 0.02 * ( $w / $h );
+			if ( $same_ratio && $file[0] >= $w && ( null === $best || $file[0] < $best[0] ) ) {
+				$best = $file;
+			}
+		}
+		if ( null === $best || $w !== $best[0] || $h !== $best[1] ) {
+			$fallback = true;
+		}
+		if ( null === $best || '' === $best[2] ) {
+			return $target['url'];
+		}
+		// As image_downsize() builds the URL of a size: the same folder as the full file.
+		return substr( $target['url'], 0, strrpos( $target['url'], '/' ) + 1 ) . rawurlencode( $best[2] );
+	}
+
+	/**
+	 * Path of a URL inside the media library (see media_path()), also when it is on the public media address;
+	 * cleaned as clean_media_path() does. null for any other URL.
+	 */
+	private static function library_file( string $url ) {
+		$path = self::media_path( $url );
+		if ( null === $path && '' !== self::public_media_base() ) {
+			$path = self::strip_media_base( $url, array( self::public_media_base() ) );
+		}
+		return null === $path ? null : self::clean_media_path( $path );
+	}
+
+	/**
+	 * How many times the content still names a file of a "from" attachment, by its path inside the media library. One
+	 * pass over the content: every path segment that is the name of a "from" file is checked against the folders it
+	 * may sit in.
+	 *
+	 * @param string $content Post content.
+	 * @param array  $files   Path => entry, from media_replacements().
+	 */
+	private static function count_media_references( string $content, array $files ): int {
+		$by_name = array();
+		foreach ( array_keys( $files ) as $file ) {
+			$by_name[ basename( $file ) ][] = '/' . $file;
+		}
+		// A segment ends where a file name cannot go on: "a-300x200.jpg" is not "a.jpg", nor "a.jpg.webp".
+		preg_match_all( '#(?<=/)[\w.-]+(?![\w.-])#', $content, $segments, PREG_OFFSET_CAPTURE );
+		$count = 0;
+		foreach ( $segments[0] as $segment ) {
+			if ( ! isset( $by_name[ $segment[0] ] ) ) {
+				continue;
+			}
+			$end = $segment[1] + strlen( $segment[0] );
+			foreach ( $by_name[ $segment[0] ] as $path ) {
+				if ( strlen( $path ) <= $end && substr( $content, $end - strlen( $path ), strlen( $path ) ) === $path ) {
+					++$count;
+					break;
+				}
+			}
+		}
+		return $count;
 	}
 
 	/**
@@ -1480,13 +1826,24 @@ final class Spoko_Content_MCP {
 	 * @return WP_Error|null
 	 */
 	private static function check_featured_media( int $id, string $type ) {
+		$unusable = self::check_usable_image( $id );
+		if ( $unusable ) {
+			return $unusable;
+		}
+		if ( ! post_type_supports( $type, 'thumbnail' ) ) {
+			return new WP_Error( 'bad_media', sprintf( 'The post type "%s" has no featured image.', $type ) );
+		}
+		return null;
+	}
+
+	/**
+	 * An error unless the ID is an image in the media library that the user may read.
+	 */
+	private static function check_usable_image( int $id ) {
 		$attachment = get_post( $id );
 		// One message for missing and unreadable files, so the error does not tell which IDs exist.
 		if ( ! $attachment || 'attachment' !== $attachment->post_type || ! wp_attachment_is_image( $id ) || ! self::can_read_attachment( $attachment ) ) {
 			return new WP_Error( 'bad_media', sprintf( 'Attachment %d is not an image in the media library you can use. Find one with find-media.', $id ) );
-		}
-		if ( ! post_type_supports( $type, 'thumbnail' ) ) {
-			return new WP_Error( 'bad_media', sprintf( 'The post type "%s" has no featured image.', $type ) );
 		}
 		return null;
 	}

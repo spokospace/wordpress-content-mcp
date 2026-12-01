@@ -82,6 +82,7 @@ tools.
 | `move-blocks` | yes | Move consecutive sibling blocks next to another block, markup unchanged. |
 | `unwrap-block` | yes | Replace a container (e.g. a group) with its inner blocks. |
 | `link-images` | yes | Link every unlinked image of a post to its full-size file. |
+| `replace-media` | yes | Point the images of a post from one attachment to another, in one save. |
 | `create-draft` | yes | Create a new post or page as a draft, e.g. from a Markdown file. Never publishes. |
 
 `replace-block`, `unwrap-block` and `delete-block` are marked destructive (`destructiveHint`), so MCP
@@ -145,6 +146,28 @@ add_filter( 'spoko_content_mcp_media_aliases', fn ( array $bases ) => [ ...$base
 
 URLs under the uploads base URL (and under the aliases) are rewritten; other hosts are left as
 they are. Without a media base, links use the URLs WordPress gives.
+
+### replace-media
+
+Cleans up duplicate attachments, e.g. the copies an auto-import plugin downloads into a new
+`YYYY/MM` folder and puts into the image blocks. It takes `replace: [{from, to}]` (attachment IDs,
+up to 500 pairs) and, in one save, rewrites every `core/image` block of the post, galleries and
+columns included:
+
+- a `src` or `href` that points to **any file of `from`** (its full file, any of its sizes or the
+  upload it was scaled from; under the uploads base URL, a media alias or the public media
+  address) gets the file of `to` with **the same width and height**. When `to` has no such size,
+  it gets the smallest size of `to` with the same proportions that is at least as wide, else its
+  full file, and the block is reported with `size_fallback: true`. URLs use the public media
+  address when one is set (see "Headless sites" above);
+- the block's `id` and the `wp-image-{id}` class change **only where they are `from`**. A block
+  that already carries another ID (e.g. the original's) keeps it;
+- links to other hosts and anything outside `core/image` blocks stay as they are. `remaining`
+  counts the references to `from` files still in the post after the change (in a paragraph, a
+  table, a skipped block), so the agent knows whether `from` is still in use before anyone deletes
+  it.
+
+`from` and `to` must be images the user may read. A second run with the same pairs saves nothing.
 
 ### create-draft
 
@@ -322,6 +345,7 @@ No WordPress install or database needed:
 
 ```bash
 php tests/link-images.php /path/to/wordpress spoko-content-mcp.php
+php tests/replace-media.php /path/to/wordpress spoko-content-mcp.php
 php tests/write-path.php /path/to/wordpress spoko-content-mcp.php
 php tests/agent-html.php /path/to/wordpress spoko-content-mcp.php
 php tests/create-draft.php /path/to/wordpress spoko-content-mcp.php
@@ -329,7 +353,7 @@ php tests/updater.php
 ```
 
 `link-images.php` runs `link-images` against WordPress's real block parser and serializer (from
-the given WordPress checkout) with stubs for the rest. `write-path.php` does the same for the
+the given WordPress checkout) with stubs for the rest; `replace-media.php` does the same for `replace-media`. `write-path.php` does the same for the
 write path: HTML filtering, the per-post write lock, `move-blocks`, tool metadata and `find-media`.
 `agent-html.php` runs WordPress's real kses and HTML API on agent markup: allowed and refused
 iframes, PDF objects and inline SVG. `create-draft.php` covers `create-draft`: the draft-only status,
@@ -339,6 +363,11 @@ passes.
 
 ## Changelog
 
+- **2.3.0**: new tool `replace-media`: points the image blocks of a post from one attachment to
+  another in one save, e.g. from duplicates an import plugin made back to the originals. Each `src`
+  and `href` gets the file of the new attachment with the same dimensions; the block ID and its
+  `wp-image` class change where they were the old attachment; `remaining` counts references to the
+  old files left in the post. Restart the MCP client to see the new tool.
 - **2.2.2**: the "View details" popup on the Plugins screen shows the release notes as
   formatted text (list, bold, code, links) instead of raw Markdown in a scrolling box.
 - **2.2.1**: refused calls reach the client with their error code and data as a JSON object
