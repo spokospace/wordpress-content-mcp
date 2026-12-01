@@ -10,9 +10,14 @@ block markup itself and maps the front matter to the tool's fields; the plugin v
 the way it validates every other write (block structure check, HTML filtering from 2.1.0), checks
 the terms and the featured image against what already exists, and inserts the draft. It needs the
 post type's `create_posts` capability (`edit_posts` for posts, `edit_pages` for pages), never
-`publish_posts`, so a Contributor account is enough. Publishing, scheduling and trashing stay with a
-person in wp-admin. That keeps the argument the spoko.space case study makes for this plugin over
-AI Engine and Block MCP: least access.
+`publish_posts`, so a Contributor account is enough. By default publishing, scheduling and trashing stay
+with a person in wp-admin.
+
+For sites that want the whole process automated, a second ability, `spoko-content/publish-post`, publishes
+or schedules an existing draft. It is **off by default**: a site turns it on with a constant or filter, and
+even then it works only when the agent's own user has `publish_posts`. So the argument the spoko.space case
+study makes for this plugin over AI Engine and Block MCP becomes "least access by default": drafts only
+until the site owner turns publishing on, and never more than the agent's user already has.
 
 Recommendations in one line each:
 
@@ -23,6 +28,8 @@ Recommendations in one line each:
 - **Terms: existing ones only** in v1; creating terms belongs to the Roadmap's terms item.
 - **Polylang: language in v1, pairing as a second phase**, behind `edit_post` on the original.
 - **Duplicate protection** with an optional `source_key` (e.g. the Markdown file's path), stored as post meta.
+- **Publishing: a separate, opt-in `publish-post`**, never a flag on `create-draft`, so a site can expose drafts
+  only, or drafts plus publishing, and an MCP client can ask for approval on publishing alone.
 
 ## ❓ Open Questions
 
@@ -37,11 +44,20 @@ Recommendations in one line each:
 - **Q5. Allow `status: "pending"` (Pending Review) besides `draft`?** Recommended: no, draft only. Pending is
   still unpublished, but it puts the post into an editorial queue on behalf of the agent; it can be added later
   without breaking anything.
-- **Q6. README Roadmap: keep "moving them to the trash"?** Recommended: drop it. Trashing is the counterpart of
-  publishing and stays with a person, for the same "least access" reason.
+- **Q6. README Roadmap: keep "moving them to the trash"?** Recommended: drop it for now. Publishing now has an
+  opt-in path, but trashing removes content readers may be using; if automation ever needs it, it gets its own
+  opt-in ability the same way `publish-post` does.
 - **Q7. Follow-up `update-draft` (title, slug, excerpt, terms, featured image of a post that is still a draft)?**
   The block tools already edit a draft's content, but not its other fields. Recommended: a separate, small
   spec after this one ships; it refuses any post whose status is not `draft`.
+- **Q8. `publish-post` scope: publish and schedule only, or also unpublish (back to draft) and reschedule?**
+  Recommended: publish and schedule a `draft` or `pending` post only. Unpublishing a live post is a change to a
+  published post (#9's territory) and can come later behind the same switch.
+- **Q9. Mark `publish-post` as destructive (`destructiveHint`)?** Publishing deletes nothing, but it is the one
+  outward-facing step. Recommended: yes, so clients that confirm destructive tools ask before it, as they do for
+  `replace-block`.
+- **Q10. Ship `publish-post` in the same release as `create-draft`, or one minor release later?** Recommended:
+  the same release (2.2.0) as phase 1b, since it is small and the owner wants it; it stays off unless turned on.
 
 ## 📝 Problem Statement
 
@@ -60,6 +76,11 @@ Both are good tools. This plugin's position, made in the spoko.space case study,
 a person decides what goes live. A create tool that can only make drafts keeps that position. The agent's
 WordPress user can be a Contributor, who cannot publish even through the REST API, so the limit is enforced
 twice: by the tool, which has no status input, and by the role.
+
+The owner also wants the option of a fully automated pipeline (write, convert, publish) on sites where that is
+the point. The difference from the tools above is then the default and the shape, not whether publishing is
+possible at all: publishing is a separate tool that does not exist on a site until its owner turns it on, needs
+the agent user's own `publish_posts`, and goes through the same hash check, lock and dry run as every write.
 
 ## 📝 Proposed Solution
 
@@ -235,16 +256,66 @@ agent's drafts and a later `find-posts` filter can list them.
 | `assign_terms` of each taxonomy | execute, before insert | Same rule as `tax_input`. |
 | `read_post` on `featured_media` | execute | As `find-media`. |
 | `edit_post` on `translation_of` | execute, phase 2 | Pairing changes that post's group. |
-| `publish_posts` | **never checked, never needed** | Status is hard-coded to `draft`. |
+| `publish_posts` | **never checked, never needed by `create-draft`** | Status is hard-coded to `draft`. Only the opt-in `publish-post` checks it (`publish_post` meta capability). |
 
 After the insert the plugin reads the status back. A plugin hooked on `wp_insert_post_data` could change it;
 then the response carries the real `status` and a `status_changed` warning. The tool does not try to undo it.
+
+### Opt-in publishing: `publish-post`
+
+**Switch.** Not registered unless the site turns it on; the default is `false`:
+
+```php
+define( 'SPOKO_CONTENT_MCP_ALLOW_PUBLISH', true );
+// or, e.g. per user or per post type:
+add_filter( 'spoko_content_mcp_allow_publish', '__return_true' );
+```
+
+The filter (`$allow, $post`) runs twice: at registration with `$post = null`, which decides whether the tool is
+listed at all, and again inside `execute` with the post, so a site can allow publishing for some posts or post
+types only. Turning it on changes nothing for an agent user without
+`publish_posts`: the permission check refuses, as it would in wp-admin. A site that wants drafts-only for one
+agent and publishing for another gives them two WordPress users, a Contributor and an Author.
+
+**Input:** `post_id`, `expected_hash` (from the latest read, as for every write), optional `date` (ISO 8601
+with a time zone offset; a future date schedules the post as `future`, no date publishes now, a past date is
+refused with `bad_date` because backdating is not what an automated pipeline needs), `dry_run`.
+
+**Permission:** `current_user_can( 'publish_post', $post_id )`, the meta capability WordPress maps to the post
+type's `publish_posts` (and to `edit_others_posts` for someone else's post), plus `edit_post`.
+
+**What it does.** Runs under `locked_write()`, so the hash check and the lock from 2.1.0 apply: if a person
+changed the draft after the agent read it, publishing is refused with `stale_hash`. It refuses a post whose
+status is not `draft` or `pending` (`not_a_draft`, with the current status), and content that `find_problems()`
+rejects (`invalid_result`) or that has an empty title (`no_title`). Then `wp_update_post()` with `post_status`
+`publish` or `future`, and for a date `post_date`, `post_date_gmt` and `edit_date => true`. The content is not
+touched, so WordPress saves no new revision; the latest content revision stays the way back, and the response
+returns `previous_status` so a person (or a later unpublish tool, Q8) can put it back.
+
+**Dry run** does every check and returns the status and date the post would get and its permalink, without
+saving or locking.
+
+**Output:** `saved`, `post_id`, `status` (`publish` or `future`), `previous_status`, `date_gmt`, `permalink`,
+`content_hash`. Error codes: `not_a_draft`, `bad_date`, `no_title`, plus the shared `stale_hash`, `post_busy`,
+`lock_lost`, `invalid_result`.
+
+**Why a separate tool, not `create-draft` with `publish: true`.** The switch can remove it from the tool list,
+so a drafts-only site has no publishing tool for an agent to be talked into using; MCP clients approve tools one
+by one, so an owner can auto-approve `create-draft` and confirm every `publish-post`; and the agent publishes a
+post that already exists, which a person may have opened and changed in between, which the hash check catches.
+
+**Against the "least access" argument.** The default install is unchanged: drafts only, nothing can go live.
+Publishing needs two decisions by the site, not by the agent: the switch and a user with `publish_posts`.
+The case study's wording changes from "it cannot publish" to "it cannot publish unless the site owner turns it
+on, and then only through one tool with the same checks as every edit".
 
 ## 📝 Relation to #9 and to the Roadmap
 
 **#9 (hold edits to published posts for approval)** is the same rule for existing posts: an agent proposes, a
 person approves. For new content `create-draft` gets it by construction, since a draft is not live; #9 is
-still needed for edits to published posts and does not block this spec. Two pieces are worth sharing when #9 is
+still needed for edits to published posts and does not block this spec. A site that turns `publish-post` on
+has chosen automation over approval for new posts; #9's hold would then be the remaining guard for edits to
+posts already live, and the two switches are independent. Two pieces are worth sharing when #9 is
 built: the `preview_link` in the response, and the `_spoko_content_mcp_created`-style marker, so a person can
 list "everything the agent prepared".
 
@@ -252,6 +323,7 @@ list "everything the agent prepared".
 and tags" and Polylang pairing. After this ships it would read:
 
 - creating drafts — **done** (`create-draft`), moved to the tool table;
+- publishing and scheduling — **done, opt-in** (`publish-post`), with the switch documented under Safety;
 - updating a draft's title, slug, excerpt, terms and featured image — `update-draft` (Q7);
 - categories and tags: creating terms;
 - Polylang pairing — phase 2 of this spec, or the existing item if Q4 says later;
@@ -278,10 +350,15 @@ and tags" and Polylang pairing. After this ships it would read:
 
 ## 📝 Risks & Impact Review
 
-- **Contract (BACKWARD_COMPATIBILITY.md):** one new tool, a new constant and filter, new error codes
-  (`draft_exists`, `unknown_term`, `bad_media`, `unknown_language`) and a new lock row prefix. All additive.
-  Docs that say "eleven abilities" (AGENTS.md, BACKWARD_COMPATIBILITY.md) change to twelve. Clients pick up
-  the tool after a restart.
+- **Contract (BACKWARD_COMPATIBILITY.md):** two new tools (one of them off by default), two constants and two
+  filters, new error codes (`draft_exists`, `unknown_term`, `bad_media`, `unknown_language`, `not_a_draft`,
+  `bad_date`, `no_title`) and a new lock row prefix. All additive. Docs that say "eleven abilities" (AGENTS.md,
+  BACKWARD_COMPATIBILITY.md) change to say how many are always on and which are behind a switch. Clients pick
+  up new tools after a restart.
+- **Publishing turned on.** An agent acting on instructions planted in content it read could publish a draft.
+  Mitigations: off by default, the user's own `publish_posts`, the destructive hint (Q9) so clients confirm it,
+  the hash check, and HTML filtering of everything the agent wrote. The README says plainly that turning it on
+  means an agent can put content live without a person.
 - **Draft clutter.** An agent in a loop can create many drafts. They are not public, carry the marker meta and
   the `source_key`, and a person deletes them in bulk. A per-user rate limit is not proposed for v1.
 - **Positioning.** The README and the case study say the plugin edits existing posts. The release note has to
@@ -293,6 +370,9 @@ and tags" and Polylang pairing. After this ships it would read:
 1. **create-draft core:** ability, schema, permission, kses/structure validation with the unsaved `WP_Post`,
    terms and featured image resolution, `source_key` dedupe and lock, warnings, dry run, off switch; tests;
    README, readme.txt, AGENTS.md, BACKWARD_COMPATIBILITY.md, changelog. Minor release (2.2.0).
+1b. **publish-post (opt-in):** switch, ability, `publish_post` check, status and date rules, dry run; tests that
+   it is not registered by default, refused without `publish_posts`, refused on a stale hash and on a post that
+   is not a draft, and schedules for a future date. Same release as phase 1 unless Q10 says otherwise.
 2. **Polylang:** `lang` (if not already in phase 1) and `translation_of` per Q4.
 3. **Separate specs:** `update-draft` (Q7), `upload-media`, creating terms.
 
