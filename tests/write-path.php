@@ -105,6 +105,8 @@ class Fake_WPDB {
 	public $options = 'wp_options';
 	public $rows    = array();
 	public $log     = array();
+	// How many of the next lock inserts the database refuses (as InnoDB does when it rolls back a deadlock).
+	public $fail_inserts = 0;
 	public function prepare( $query, ...$args ) {
 		$i = 0;
 		return preg_replace_callback(
@@ -119,6 +121,10 @@ class Fake_WPDB {
 	public function query( $sql ) {
 		$this->log[] = $sql;
 		if ( preg_match( "/^INSERT IGNORE INTO wp_options \\(option_name, option_value, autoload\\) VALUES \\('([^']*)', '([^']*)', 'off'\\)$/", $sql, $m ) ) {
+			if ( $this->fail_inserts > 0 ) {
+				--$this->fail_inserts;
+				return false;
+			}
 			if ( isset( $this->rows[ $m[1] ] ) ) {
 				return 0;
 			}
@@ -339,6 +345,18 @@ $GLOBALS['on_save'] = function () use ( &$inner, $hash4 ) {
 $r = Spoko_Content_MCP::replace_block( array( 'post_id' => 2, 'path' => '0', 'markup' => para( 'Outer' ), 'expected_hash' => $hash ) );
 check( 'nested write in a save hook: both run, no lock left behind', ! is_wp_error( $r ) && true === $r['saved'] && is_array( $inner ) && false === $inner['saved'] && array() === $db->rows );
 $hash = make_post( 2, array( para( 'One' ) ) );
+
+// A deadlock on the lock insert (the database refuses it once) is retried, not reported.
+$db->fail_inserts = 1;
+$r                = Spoko_Content_MCP::replace_block( array( 'post_id' => 2, 'path' => '0', 'markup' => para( 'After deadlock' ), 'expected_hash' => $hash ) );
+check( 'refused lock insert (deadlock) retried, write saved', ! is_wp_error( $r ) && true === $r['saved'] && array() === $db->rows );
+$hash = make_post( 2, array( para( 'One' ) ) );
+
+// A database that keeps refusing the insert ends in lock_failed after the wait, and nothing is saved.
+$db->fail_inserts = 1000;
+$r                = Spoko_Content_MCP::replace_block( array( 'post_id' => 2, 'path' => '0', 'markup' => para( 'Never' ), 'expected_hash' => $hash ) );
+$db->fail_inserts = 0;
+check( 'database keeps refusing -> lock_failed, nothing saved', is_wp_error( $r ) && 'lock_failed' === $r->code && texts( 2 ) === array( 'One' ) );
 
 // A lock left behind by a request that died is taken over.
 $db->rows[ $lock ] = ( time() - 3600 ) . ':dead-request';
