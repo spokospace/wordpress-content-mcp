@@ -30,14 +30,26 @@ function get_edit_post_link( $id, $context ) { return "https://cms.example.com/w
 function get_preview_post_link( $post ) { return "https://cms.example.com/?p={$post->ID}&preview=true"; }
 function post_type_supports( $type, $feature ) { return 'thumbnail' === $feature; }
 function wp_attachment_is_image( $id ) { return isset( $GLOBALS['posts'][ $id ] ) && 0 === strpos( $GLOBALS['posts'][ $id ]->post_mime_type, 'image/' ); }
-function set_post_thumbnail( $post_id, $id ) { $GLOBALS['thumbnails'][ $post_id ] = $id; return true; }
+function set_post_thumbnail( $post_id, $id ) {
+	if ( ! empty( $GLOBALS['thumbnail_fails'] ) ) {
+		return false;
+	}
+	$GLOBALS['thumbnails'][ $post_id ] = $id;
+	return true;
+}
+function home_url( $path = '' ) { return 'https://cms.example.com' . $path; }
 
-// Capabilities of the current user; read_post is refused for the IDs in $GLOBALS['unreadable'].
+// Capabilities of the current user; read_post is refused for the IDs in $GLOBALS['unreadable'], edit_post for
+// those in $GLOBALS['uneditable'].
 $GLOBALS['caps']       = array( 'edit_posts', 'edit_pages', 'assign_categories', 'assign_post_tags', 'unfiltered_html' );
 $GLOBALS['unreadable'] = array();
+$GLOBALS['uneditable'] = array();
 function current_user_can( $cap, ...$args ) {
 	if ( 'read_post' === $cap ) {
 		return ! in_array( $args[0] ?? 0, $GLOBALS['unreadable'], true );
+	}
+	if ( 'edit_post' === $cap ) {
+		return ! in_array( $args[0] ?? 0, $GLOBALS['uneditable'], true );
 	}
 	return in_array( $cap, $GLOBALS['caps'], true );
 }
@@ -71,7 +83,7 @@ function wp_kses_allowed_html( $context ) { return array(); }
 // Taxonomies and terms.
 $GLOBALS['terms'] = array(
 	'category' => array( array( 3, 'News', 'news' ), array( 4, 'Volkswagen Polo', 'volkswagen-polo' ) ),
-	'post_tag' => array( array( 10, 'seo', 'seo' ), array( 11, '2024', 'year-2024' ), array( 2024, 'other', 'other' ) ),
+	'post_tag' => array( array( 10, 'seo', 'seo' ), array( 11, '2024', 'year-2024' ), array( 2024, 'other', 'other' ), array( 12, 'seo', 'seo-pl' ) ),
 );
 function get_taxonomy( $taxonomy ) {
 	$assign = array(
@@ -377,6 +389,10 @@ check( 'the key is per post type', true === $r4['saved'] );
 $GLOBALS['posts'][ $r1['post_id'] ]->post_status = 'publish';
 $r5 = create( array( 'source_key' => 'content/posts/a.md' ) );
 check( 'a published post with the key also blocks it', is_wp_error( $r5 ) && 'publish' === $r5->data['status'] );
+$GLOBALS['uneditable'] = array( $r1['post_id'] );
+$r5b = create( array( 'source_key' => 'content/posts/a.md' ) );
+check( "someone else's post: draft_exists without its ID or status", is_wp_error( $r5b ) && 'draft_exists' === $r5b->code && '' === $r5b->data && false === strpos( $r5b->message, (string) $r1['post_id'] ) );
+$GLOBALS['uneditable'] = array();
 $GLOBALS['posts'][ $r1['post_id'] ]->post_status = 'trash';
 $r6 = create( array( 'source_key' => 'content/posts/a.md' ) );
 check( 'a trashed one does not', true === $r6['saved'] );
@@ -407,6 +423,16 @@ add_post( 70, array( 'post_type' => 'post', 'post_status' => 'publish', 'post_na
 $r = create( array( 'slug' => 'taken' ) );
 check( 'slug in use: warning with the other post', array( 'slug_taken' ) === warning_codes( $r ) && 70 === $r['warnings'][0]['post_id'] && true === $r['saved'] );
 
+$r = create( array( 'slug' => '???' ) );
+check( 'a slug with nothing usable is refused', is_wp_error( $r ) && 'bad_slug' === $r->code );
+$r = create( array( 'slug' => '  ' ) );
+check( 'a blank slug is left out', true === $r['saved'] && null === $r['slug'] );
+
+$GLOBALS['thumbnail_fails'] = true;
+$r = create( array( 'featured_media' => 50 ) );
+check( 'a featured image WordPress did not set is reported', null === $r['featured_media'] && array( 'featured_media_not_set' ) === warning_codes( $r ) );
+unset( $GLOBALS['thumbnail_fails'] );
+
 $image = function ( $attrs, $src ) {
 	return '<!-- wp:image ' . json_encode( $attrs ) . " -->\n<figure class=\"wp-block-image\"><img src=\"$src\" alt=\"\"/></figure>\n<!-- /wp:image -->";
 };
@@ -427,6 +453,14 @@ foreach ( $r['warnings'] as $w ) {
 }
 check( 'unknown block and images outside the library, with outline paths', array( 'unknown_block@0', 'image_not_in_library@4', 'image_not_in_library@6.0' ) === $paths );
 
+$GLOBALS['filters']['spoko_content_mcp_media_base'] = function () { return 'https://img.example.com'; };
+$markup = $image( (object) array(), 'https://img.example.com/2026/12/public.jpg' ) . "
+
+" . $image( (object) array(), '/wp-content/uploads/2026/12/relative.jpg' );
+$r      = create( array( 'markup' => $markup, 'dry_run' => true ) );
+check( 'public media base and root-relative uploads count as the library', array() === $r['warnings'] );
+unset( $GLOBALS['filters']['spoko_content_mcp_media_base'] );
+
 $GLOBALS['force_status'] = 'publish';
 $r = create( array() );
 check( 'a plugin that changes the status on save is reported', 'publish' === $r['status'] && array( 'status_changed' ) === warning_codes( $r ) );
@@ -443,10 +477,19 @@ check( 'without Polylang lang is ignored with a warning', array( 'polylang_inact
 if ( true ) {
 	function pll_languages_list( $args ) { return array( 'en', 'pl' ); }
 	function pll_set_post_language( $id, $lang ) { $GLOBALS['languages'][ $id ] = $lang; }
+	// Tags 10 (en) and 12 (pl) are translations of each other; 11 is English only; categories are not translated.
+	function pll_get_term_language( $id ) { return array( 10 => 'en', 11 => 'en', 12 => 'pl' )[ $id ] ?? false; }
+	function pll_get_term( $id, $lang ) { return array( 10 => array( 'en' => 10, 'pl' => 12 ), 11 => array( 'en' => 11 ), 12 => array( 'en' => 10, 'pl' => 12 ) )[ $id ][ $lang ] ?? false; }
 }
 $before = inserted_count();
 $r      = create( array( 'lang' => 'de' ) );
 check( 'an unknown language is refused', is_wp_error( $r ) && 'unknown_language' === $r->code && $before === inserted_count() );
+$r = create( array( 'lang' => 'pl' ) );
+$r = create( array( 'lang' => 'pl', 'tags' => array( 'seo' ), 'categories' => array( 'News' ) ) );
+check( 'a tag is taken in the draft language; untranslated categories stay', array( 12 ) === $r['tags'] && array( 3 ) === $r['categories'] );
+$before = inserted_count();
+$r      = create( array( 'lang' => 'pl', 'tags' => array( '2024' ) ) );
+check( 'a tag with no translation in that language is unknown', is_wp_error( $r ) && 'unknown_term' === $r->code && $before === inserted_count() );
 $r = create( array( 'lang' => 'pl' ) );
 check( 'the language is set on the draft', 'pl' === ( $GLOBALS['languages'][ $r['post_id'] ] ?? null ) && 'pl' === $r['lang'] && array() === $r['warnings'] );
 

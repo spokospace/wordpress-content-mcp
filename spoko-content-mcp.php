@@ -463,7 +463,9 @@ final class Spoko_Content_MCP {
 
 	/**
 	 * Whether create-draft is registered. On by default; a site turns it off with the constant
-	 * SPOKO_CONTENT_MCP_CREATE_DRAFTS (false) or the filter spoko_content_mcp_create_drafts.
+	 * SPOKO_CONTENT_MCP_CREATE_DRAFTS (false) or the filter spoko_content_mcp_create_drafts. It is read when the
+	 * abilities and the MCP server are registered, which can happen before the user is known, so the filter must
+	 * not depend on the current user (use roles and capabilities for that).
 	 */
 	private static function create_drafts_enabled(): bool {
 		$enabled = ! defined( 'SPOKO_CONTENT_MCP_CREATE_DRAFTS' ) || SPOKO_CONTENT_MCP_CREATE_DRAFTS;
@@ -1144,19 +1146,6 @@ final class Spoko_Content_MCP {
 			return new WP_Error( 'invalid_result', 'The markup has broken block structure: ' . implode( ' | ', $problems ) );
 		}
 
-		$terms = self::resolve_draft_terms( $type, $input );
-		if ( is_wp_error( $terms ) ) {
-			return $terms;
-		}
-
-		$featured = isset( $input['featured_media'] ) ? (int) $input['featured_media'] : 0;
-		if ( $featured ) {
-			$bad = self::check_featured_media( $featured, $type );
-			if ( $bad ) {
-				return $bad;
-			}
-		}
-
 		$warnings = array();
 		$lang     = isset( $input['lang'] ) ? trim( (string) $input['lang'] ) : '';
 		if ( '' !== $lang ) {
@@ -1174,7 +1163,24 @@ final class Spoko_Content_MCP {
 			}
 		}
 
+		// After lang: on a Polylang site the terms are taken in the draft's language.
+		$terms = self::resolve_draft_terms( $type, $input, $lang );
+		if ( is_wp_error( $terms ) ) {
+			return $terms;
+		}
+
+		$featured = isset( $input['featured_media'] ) ? (int) $input['featured_media'] : 0;
+		if ( $featured ) {
+			$bad = self::check_featured_media( $featured, $type );
+			if ( $bad ) {
+				return $bad;
+			}
+		}
+
 		$slug = isset( $input['slug'] ) ? sanitize_title( (string) $input['slug'] ) : '';
+		if ( '' === $slug && isset( $input['slug'] ) && '' !== trim( (string) $input['slug'] ) ) {
+			return new WP_Error( 'bad_slug', 'The slug has no characters a URL can use. Send letters, digits or hyphens, or leave it out.' );
+		}
 		if ( '' !== $slug ) {
 			// WordPress makes a draft's slug unique only when it is published (the second one gets "-2"): say so now.
 			$taken = self::find_one_post(
@@ -1256,8 +1262,12 @@ final class Spoko_Content_MCP {
 				if ( is_wp_error( $post_id ) ) {
 					return $post_id;
 				}
-				if ( $featured ) {
-					set_post_thumbnail( $post_id, $featured );
+				if ( $featured && ! set_post_thumbnail( $post_id, $featured ) ) {
+					$result['featured_media'] = null;
+					$result['warnings'][]     = array(
+						'code'    => 'featured_media_not_set',
+						'message' => sprintf( 'WordPress did not set attachment %d as the featured image.', $featured ),
+					);
 				}
 				if ( '' !== $lang ) {
 					pll_set_post_language( $post_id, $lang );
@@ -1327,6 +1337,10 @@ final class Spoko_Content_MCP {
 		if ( ! $existing ) {
 			return null;
 		}
+		if ( ! current_user_can( 'edit_post', $existing->ID ) ) {
+			// Someone else's post: refuse without telling its ID or status.
+			return new WP_Error( 'draft_exists', 'Another user already created a post from this source_key. Use a different source_key.' );
+		}
 		return new WP_Error(
 			'draft_exists',
 			sprintf( 'Post %d (status %s) was already created from this source_key. Edit it with the block tools instead.', $existing->ID, $existing->post_status ),
@@ -1354,11 +1368,12 @@ final class Spoko_Content_MCP {
 	}
 
 	/**
-	 * Resolves create-draft's categories and tags to the IDs of existing terms. Terms are never created here.
+	 * Resolves create-draft's categories and tags to the IDs of existing terms. Terms are never created here. With
+	 * Polylang and a lang, a translated term counts only through its translation in that language.
 	 *
 	 * @return array<string, int[]>|WP_Error Term IDs per taxonomy, or unknown_term / cannot_assign_terms.
 	 */
-	private static function resolve_draft_terms( string $type, array $input ) {
+	private static function resolve_draft_terms( string $type, array $input, string $lang = '' ) {
 		$resolved = array();
 		$unknown  = array();
 		foreach ( array(
@@ -1379,6 +1394,10 @@ final class Spoko_Content_MCP {
 			}
 			foreach ( $input[ $field ] as $entry ) {
 				$term_id = self::find_term_id( $entry, $taxonomy );
+				if ( $term_id && '' !== $lang && function_exists( 'pll_get_term' ) && pll_get_term_language( $term_id ) ) {
+					// A translated term: use its translation in the draft's language, or none, never another language's.
+					$term_id = (int) pll_get_term( $term_id, $lang );
+				}
 				if ( $term_id ) {
 					$resolved[ $taxonomy ][ $term_id ] = $term_id;
 				} else {
@@ -1467,7 +1486,7 @@ final class Spoko_Content_MCP {
 				if ( $id ) {
 					$in_library = 'attachment' === get_post_type( $id );
 				} else {
-					$in_library = '' === $src || null !== self::media_path( $src );
+					$in_library = '' === $src || self::is_library_url( $src );
 				}
 				if ( ! $in_library ) {
 					$warnings[] = array(
@@ -1480,6 +1499,21 @@ final class Spoko_Content_MCP {
 			}
 			self::collect_block_warnings( $block['innerBlocks'], $path, $warnings );
 		}
+	}
+
+	/**
+	 * Whether a URL points into the media library: under the uploads base, a media alias or the public media base
+	 * (the address link-images writes on headless sites), also as a root-relative path.
+	 */
+	private static function is_library_url( string $url ): bool {
+		if ( '/' === substr( $url, 0, 1 ) && '//' !== substr( $url, 0, 2 ) ) {
+			$url = home_url( $url );
+		}
+		if ( null !== self::media_path( $url ) ) {
+			return true;
+		}
+		$public = preg_replace( '#^https?:#i', '', self::public_media_base() );
+		return '' !== $public && 0 === stripos( preg_replace( '#^https?:#i', '', $url ), $public . '/' );
 	}
 
 	/**

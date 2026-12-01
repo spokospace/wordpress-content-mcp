@@ -172,6 +172,9 @@ define( 'SPOKO_CONTENT_MCP_CREATE_DRAFTS', false );
 add_filter( 'spoko_content_mcp_create_drafts', '__return_false' );
 ```
 
+The switch is read when the tools are registered, before the user is known, so it is per site. To keep
+a particular agent from creating drafts, give its WordPress user a role without `edit_posts`.
+
 ## Safety
 
 - **HTML filtering.** The agent decides what to write after reading content other people wrote,
