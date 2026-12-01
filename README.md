@@ -311,8 +311,10 @@ Releasing (no CI needed):
    `core.autocrlf`.
 
 Before a WordPress.org release, run [Plugin Check](https://wordpress.org/plugins/plugin-check/)
-on the WordPress.org build (`wp plugin check spoko-content-mcp`); 2.0.1 passes with no errors or
-warnings, experimental checks included.
+on the WordPress.org build (`wp plugin check spoko-content-mcp`) and fix what it reports. Plugin Check
+2.2.0 on 2.2.2, experimental checks included: no errors, and one warning (the 2.1.0 upgrade notice
+was over the 300-character limit), shortened afterwards. Keep every upgrade notice under 300
+characters.
 
 ## Tests
 
