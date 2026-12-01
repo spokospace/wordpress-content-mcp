@@ -159,4 +159,4 @@ New tool create-draft: agents can create posts and pages as drafts (never publis
 Inline SVG written by an agent keeps viewBox and other camelCase attribute names on WordPress 7.x.
 
 = 2.1.0 =
-Agent markup is now HTML-filtered for every user; existing content is untouched. Administrators and Editors keep iframes from known embed hosts, site PDFs and inline SVG. For scripts or other unfiltered HTML, set SPOKO_CONTENT_MCP_ALLOW_UNFILTERED_HTML.
+Agent markup is now HTML-filtered for every user; existing content is untouched. Administrators and Editors keep known embeds, site PDFs and inline SVG. For unfiltered HTML, set SPOKO_CONTENT_MCP_ALLOW_UNFILTERED_HTML.
