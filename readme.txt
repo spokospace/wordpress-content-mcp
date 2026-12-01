@@ -5,7 +5,7 @@ Requires at least: 6.9
 Tested up to: 7.1
 Requires PHP: 7.4
 Requires Plugins: mcp-adapter
-Stable tag: 2.1.1
+Stable tag: 2.2.0
 License: MIT
 License URI: https://opensource.org/license/mit
 
@@ -99,7 +99,7 @@ The tools work on block content. Classic (freeform) content is reported as such 
 
 == Changelog ==
 
-= 2.2.0 (not released yet) =
+= 2.2.0 =
 * New tool `create-draft`: an agent creates a new post or page as a draft, for example from a Markdown file, with title, slug, excerpt, existing categories and tags, featured image and Polylang language. It never publishes and needs no `publish_posts`. Turn it off with `SPOKO_CONTENT_MCP_CREATE_DRAFTS` or the `spoko_content_mcp_create_drafts` filter.
 
 = 2.1.1 =
@@ -130,6 +130,9 @@ The tools work on block content. Classic (freeform) content is reported as such 
 * First public release.
 
 == Upgrade Notice ==
+
+= 2.2.0 =
+New tool create-draft: agents can create posts and pages as drafts (never published). Turn it off with SPOKO_CONTENT_MCP_CREATE_DRAFTS.
 
 = 2.1.1 =
 Inline SVG written by an agent keeps viewBox and other camelCase attribute names on WordPress 7.x.
