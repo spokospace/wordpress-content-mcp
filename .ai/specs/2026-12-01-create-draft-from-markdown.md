@@ -1,6 +1,6 @@
 # create-draft: an agent prepares a new post as a draft from Markdown
 
-Issue: #27 · Status: proposed, waiting for the owner's answers (Open Questions) · Plugin version at writing: 2.1.1
+Issue: #27 · Status: Q1–Q10 accepted; Q11–Q13 (review and approval) proposed, waiting for the owner · Plugin version at writing: 2.1.1
 
 ## 📝 TLDR
 
@@ -13,13 +13,17 @@ post type's `create_posts` capability (`edit_posts` for posts, `edit_pages` for 
 `publish_posts`, so a Contributor account is enough. By default publishing, scheduling and trashing stay
 with a person in wp-admin.
 
-For sites that want the whole process automated, a second ability, `spoko-content/publish-post`, publishes
-or schedules an existing draft. It is **off by default**: a site turns it on with a constant or filter, and
-even then it works only when the agent's own user has `publish_posts`. So the argument the spoko.space case
-study makes for this plugin over AI Engine and Block MCP becomes "least access by default": drafts only
-until the site owner turns publishing on, and never more than the agent's user already has.
+Publishing goes through a review. `spoko-content/request-publish` puts a prepared post into WordPress's
+"Pending Review" with an optional date and returns a review link. The agent asks the person to approve it, and
+the person approves in wp-admin, on a page that shows what goes live. The click publishes or schedules the post
+under the person's own rights. The agent cannot approve for them, and its user needs no `publish_posts`. For
+sites that want the whole process automated, `spoko-content/publish-post` publishes or schedules directly. It is
+**off by default**, needs the site's `direct` mode and the agent user's own `publish_posts`. Both take dates, a
+publishing queue (`queue: true`) and rescheduling. So the argument the spoko.space case study makes for this
+plugin over AI Engine and Block MCP becomes "least access by default": the agent prepares and asks, a person
+approves, and full automation only when the site owner turns it on.
 
-Recommendations in one line each:
+Decisions in one line each (details under Decisions):
 
 - **Markdown → blocks: option A** (the agent converts, the plugin validates). No parser in the plugin.
 - **On by default with an off switch** (constant and filter), because the same credentials can already
@@ -28,36 +32,45 @@ Recommendations in one line each:
 - **Terms: existing ones only** in v1; creating terms belongs to the Roadmap's terms item.
 - **Polylang: language in v1, pairing as a second phase**, behind `edit_post` on the original.
 - **Duplicate protection** with an optional `source_key` (e.g. the Markdown file's path), stored as post meta.
-- **Publishing: a separate, opt-in `publish-post`**, never a flag on `create-draft`, so a site can expose drafts
-  only, or drafts plus publishing, and an MCP client can ask for approval on publishing alone.
+- **Review and approval:** `request-publish` plus a review page in wp-admin, on by default (`approval` mode).
+- **Direct publishing: a separate, opt-in `publish-post`** (`direct` mode), never a flag on `create-draft`.
+- **Scheduling:** a date in the site's time zone or with an offset, `queue: true` for the next free slot,
+  rescheduling and unscheduling of posts that are not live yet.
 
-## ❓ Open Questions
+## ✅ Decisions (owner, 2026-12-01)
 
-- **Q1. Default on or opt-in?** Recommended: on, with `SPOKO_CONTENT_MCP_CREATE_DRAFTS` (`false` turns it
-  off) and the filter `spoko_content_mcp_create_drafts`. Alternative: off until a site sets the constant to `true`.
-- **Q2. Markdown conversion: A (agent) or B (bundled parser)?** Recommended: A for v1, see the comparison.
-- **Q3. Unknown tags: refuse, or create them when the user has the taxonomy's `edit_terms`?** Recommended:
-  refuse in v1 and list the unknown names, so the agent asks; creating terms ships with the terms Roadmap item.
-- **Q4. Polylang pairing (`translation_of`) in v1, or only `lang`?** Recommended: `lang` in v1, pairing in
-  phase 2. Pairing changes the original post's translation group, which for a published original is a change
-  to a live post (see #9).
-- **Q5. Allow `status: "pending"` (Pending Review) besides `draft`?** Recommended: no, draft only. Pending is
-  still unpublished, but it puts the post into an editorial queue on behalf of the agent; it can be added later
-  without breaking anything.
-- **Q6. README Roadmap: keep "moving them to the trash"?** Recommended: drop it for now. Publishing now has an
-  opt-in path, but trashing removes content readers may be using; if automation ever needs it, it gets its own
-  opt-in ability the same way `publish-post` does.
-- **Q7. Follow-up `update-draft` (title, slug, excerpt, terms, featured image of a post that is still a draft)?**
-  The block tools already edit a draft's content, but not its other fields. Recommended: a separate, small
-  spec after this one ships; it refuses any post whose status is not `draft`.
-- **Q8. `publish-post` scope: publish and schedule only, or also unpublish (back to draft) and reschedule?**
-  Recommended: publish and schedule a `draft` or `pending` post only. Unpublishing a live post is a change to a
-  published post (#9's territory) and can come later behind the same switch.
-- **Q9. Mark `publish-post` as destructive (`destructiveHint`)?** Publishing deletes nothing, but it is the one
-  outward-facing step. Recommended: yes, so clients that confirm destructive tools ask before it, as they do for
-  `replace-block`.
-- **Q10. Ship `publish-post` in the same release as `create-draft`, or one minor release later?** Recommended:
-  the same release (2.2.0) as phase 1b, since it is small and the owner wants it; it stays off unless turned on.
+The owner accepted every recommendation and asked for scheduling options for automated pipelines (Q8, and
+"Scheduling" under `publish-post`).
+
+- **Q1.** `create-draft` is on by default, with an off switch: `SPOKO_CONTENT_MCP_CREATE_DRAFTS` (`false`) and
+  the filter `spoko_content_mcp_create_drafts`.
+- **Q2.** Option A: the agent converts Markdown to blocks, the plugin validates. No parser in the plugin.
+- **Q3.** Unknown tags and categories are refused with `unknown_term`, listing the names; creating terms ships
+  with the terms Roadmap item.
+- **Q4.** `lang` in phase 1; Polylang pairing (`translation_of`) in phase 2, behind `edit_post` on the original.
+- **Q5.** `create-draft` creates `draft` only; no `pending`.
+- **Q6.** "Moving them to the trash" is dropped from the README Roadmap. If automation ever needs it, it gets its
+  own opt-in ability the way `publish-post` does.
+- **Q7.** `update-draft` (title, slug, excerpt, terms, featured image of a post still in `draft`) is a separate,
+  small spec after this one ships.
+- **Q8.** `publish-post` publishes and schedules `draft` and `pending` posts, and manages posts that are scheduled
+  but not live yet (`future`): reschedule, publish now, or take back to draft. Unpublishing a live post stays out
+  (#9's territory).
+- **Q9.** `publish-post` carries `destructiveHint`, so clients that confirm destructive tools ask before it.
+- **Q10.** `publish-post` ships in the same release as `create-draft` (2.2.0), as phase 1b, off unless turned on.
+
+Added after a second note from the owner: "we need some kind of review, and with consent the option to publish
+not only drafts; e.g. a question to the user for approval, and after that question and consent, publishing".
+The section "Review, approval and publishing" answers it. These points follow from it and are open for the
+owner to confirm:
+
+- **Q11.** Consent is given in WordPress (review page, a logged-in person with `publish_post`), not by the agent
+  saying the user agreed. The agent asks the question in the chat and hands over the link. Proposed: yes; MCP
+  elicitation (asking in the chat itself) only once the adapter is shown to support it.
+- **Q12.** `approval` mode is the default, so `request-publish` and the review page come with the update. Proposed:
+  yes, because nothing goes live without a person's click. Alternative: `off` by default.
+- **Q13.** The review page is also where #9's held edits to live posts get approved, but holding those edits
+  stays in #9. Proposed: yes, build the page and request record here so #9 reuses them.
 
 ## 📝 Problem Statement
 
@@ -77,10 +90,12 @@ a person decides what goes live. A create tool that can only make drafts keeps t
 WordPress user can be a Contributor, who cannot publish even through the REST API, so the limit is enforced
 twice: by the tool, which has no status input, and by the role.
 
-The owner also wants the option of a fully automated pipeline (write, convert, publish) on sites where that is
-the point. The difference from the tools above is then the default and the shape, not whether publishing is
-possible at all: publishing is a separate tool that does not exist on a site until its owner turns it on, needs
-the agent user's own `publish_posts`, and goes through the same hash check, lock and dry run as every write.
+The owner also wants publishing to happen after a review, with consent, and, on sites where that is the
+point, a fully automated pipeline (write, convert, schedule, publish). The difference from the tools above is
+then the default and the shape, not whether publishing is possible at all: by default the agent can only ask,
+a person approves in WordPress, and direct publishing is a separate tool that does not exist on a site until
+its owner turns it on, needs the agent user's own `publish_posts`, and goes through the same hash check, lock
+and dry run as every write.
 
 ## 📝 Proposed Solution
 
@@ -256,77 +271,137 @@ agent's drafts and a later `find-posts` filter can list them.
 | `assign_terms` of each taxonomy | execute, before insert | Same rule as `tax_input`. |
 | `read_post` on `featured_media` | execute | As `find-media`. |
 | `edit_post` on `translation_of` | execute, phase 2 | Pairing changes that post's group. |
-| `publish_posts` | **never checked, never needed by `create-draft`** | Status is hard-coded to `draft`. Only the opt-in `publish-post` checks it (`publish_post` meta capability). |
+| `publish_posts` | **never needed by `create-draft` or `request-publish`** | Status is hard-coded to `draft` / `pending`. The review page checks the approving person's `publish_post`; only the opt-in `publish-post` checks the agent user's. |
 
 After the insert the plugin reads the status back. A plugin hooked on `wp_insert_post_data` could change it;
 then the response carries the real `status` and a `status_changed` warning. The tool does not try to undo it.
 
-### Opt-in publishing: `publish-post`
+### Review, approval and publishing
 
-**Switch.** Not registered unless the site turns it on; the default is `false`:
+The owner's requirements: a review step, and publishing beyond drafts **after the person has been asked and said
+yes**, plus scheduling for automated pipelines. The plugin cannot know that the agent really asked the person.
+An agent can claim "the user approved" whether or not it did, and so can text planted in content it read. So the
+consent is given **in WordPress, by a logged-in person with the right to publish**, never in a tool argument.
+Three modes, set per site:
 
 ```php
-define( 'SPOKO_CONTENT_MCP_ALLOW_PUBLISH', true );
-// or, e.g. per user or per post type:
-add_filter( 'spoko_content_mcp_allow_publish', '__return_true' );
+define( 'SPOKO_CONTENT_MCP_PUBLISH', 'approval' ); // 'off' | 'approval' (default) | 'direct'
+add_filter( 'spoko_content_mcp_publish_mode', fn ( string $mode, ?WP_Post $post ) => $mode, 10, 2 );
 ```
 
-The filter (`$allow, $post`) runs twice: at registration with `$post = null`, which decides whether the tool is
-listed at all, and again inside `execute` with the post, so a site can allow publishing for some posts or post
-types only. Turning it on changes nothing for an agent user without
-`publish_posts`: the permission check refuses, as it would in wp-admin. A site that wants drafts-only for one
-agent and publishing for another gives them two WordPress users, a Contributor and an Author.
+The filter runs at registration (`$post = null`, decides which tools are listed) and again per post in
+`execute`, so a site can use `direct` for one post type and `approval` for another.
 
-**Input:** `post_id`, `expected_hash` (from the latest read, as for every write), optional `date` (ISO 8601
-with a time zone offset; a future date schedules the post as `future`, no date publishes now, a past date is
-refused with `bad_date` because backdating is not what an automated pipeline needs), `dry_run`.
+| Mode | Tools listed | Who makes the post live | Agent user needs |
+|---|---|---|---|
+| `off` | `create-draft` only | a person in wp-admin, as today | `create_posts` |
+| `approval` (default) | + `request-publish` | the person who approves the request, at the moment they click | `edit_post` (a Contributor is enough) |
+| `direct` (opt-in) | + `request-publish`, `publish-post` | the agent | its own `publish_post` |
 
+`approval` is the default because it adds no power: nothing goes live without a click by a person who could
+publish the post anyway.
+
+#### The approval flow (`request-publish`)
+
+1. The agent prepares the post (`create-draft`, block tools) and calls `request-publish` with `post_id`,
+   `expected_hash`, an optional `date` (see Scheduling), an optional `note` for the reviewer (plain text, up to
+   1,000 characters: what changed, the source file) and `dry_run`.
+2. The plugin validates the post as `publish-post` would (structure, title, status), sets it to `pending`
+   (WordPress's own "Pending Review", so it shows up in the posts list's Pending view), stores the request in
+   post meta `_spoko_content_mcp_publish_request` (requesting user, time, date, note, a one-time request ID) and
+   returns `review_url` plus `preview_link`.
+3. **The agent asks the person**, in the conversation: "Ready to publish 'X' on 3 Dec at 9:00. Review and approve
+   here: <review_url>". This is the question the owner asked for; the tool description tells the agent to ask
+   it and to pass the link on, never to open it itself.
+4. The person opens `review_url` (`wp-admin/admin.php?page=spoko-content-review&post=123`). The page needs a
+   login and `publish_post` on that post. It shows what goes live: title, slug, excerpt, categories and tags,
+   featured image, the date (editable), the agent's note, the validation result, a link to the preview and to
+   the editor, and the diff against the last published revision when the post was live before. Buttons:
+   **Approve and publish** (or **Approve and schedule**) and **Send back** with a comment.
+5. Approve publishes or schedules the post right away, **under the approving person's own capabilities**, so the
+   agent user never needs `publish_posts`. The form carries a fingerprint of what the page showed (title, slug,
+   excerpt, content, terms, featured image, date); if the post changed between loading the page and the click,
+   the approval is refused and the page reloads with the new state. A person cannot approve what they did not see.
+6. Send back returns the post to `draft` and stores the comment. The agent reads the outcome with `find-posts`,
+   which gains a `review` field (`requested`, `approved`, `sent_back`, with the comment and dates) and a `status`
+   filter (`draft`, `pending`, `future`), so it can also list the review queue and the publishing schedule.
+
+A request expires after 7 days (`spoko_content_mcp_review_ttl`), one open request per post; a new request
+replaces the old one. The page is plain server-rendered admin (a hidden admin page, a nonce in the form,
+`check_admin_referer()`), no JavaScript build. A row action "Review agent request" in the posts list leads to it too.
+
+**Not only drafts.** `request-publish` takes a `draft`, a `pending` or a `future` post, and the same page
+approves rescheduling or unscheduling a post that is scheduled but not live. Edits to posts already live are #9:
+the change is held as a copy instead of being saved, and approving it on this same page applies it. This spec
+builds the page and the request record so #9 reuses them; holding the edit itself stays in #9.
+
+**Asking in the chat instead of a link.** MCP has a mechanism for a server to ask the person directly through the
+client (elicitation), which the agent cannot answer for them. Whether the WordPress MCP Adapter and the remote
+proxy pass it through is not established; if they do, a later version can offer "approve in the chat" as a
+second channel. The wp-admin page stays the one that works with every client.
+
+#### Direct publishing (`publish-post`, opt-in)
+
+For fully automated sites (`direct` mode only). **Input:** `post_id`, `expected_hash`, optional `date`, optional
+`action` (`publish`, the default, or `unschedule`, which takes a `future` post back to `draft`), `dry_run`.
 **Permission:** `current_user_can( 'publish_post', $post_id )`, the meta capability WordPress maps to the post
-type's `publish_posts` (and to `edit_others_posts` for someone else's post), plus `edit_post`.
+type's `publish_posts` (and `edit_others_posts` for someone else's post), plus `edit_post`. Runs under
+`locked_write()`, so the hash check and the lock from 2.1.0 apply: a person's edit after the agent's read gives
+`stale_hash`. Takes `draft`, `pending` and `future` posts (a `future` post is rescheduled or published now);
+anything else is `not_a_draft` with its status. Refuses content `find_problems()` rejects (`invalid_result`) and
+an empty title (`no_title`). Then `wp_update_post()` with the new status, and for a date `post_date`,
+`post_date_gmt`, `edit_date => true`. The content is not touched, so WordPress saves no revision; the response
+returns `previous_status`. Annotated `destructiveHint` (Q9), so clients that confirm destructive tools ask
+first. **Output:** `saved`, `post_id`, `status`, `previous_status`, `date_gmt`, `permalink`, `content_hash`.
 
-**What it does.** Runs under `locked_write()`, so the hash check and the lock from 2.1.0 apply: if a person
-changed the draft after the agent read it, publishing is refused with `stale_hash`. It refuses a post whose
-status is not `draft` or `pending` (`not_a_draft`, with the current status), and content that `find_problems()`
-rejects (`invalid_result`) or that has an empty title (`no_title`). Then `wp_update_post()` with `post_status`
-`publish` or `future`, and for a date `post_date`, `post_date_gmt` and `edit_date => true`. The content is not
-touched, so WordPress saves no new revision; the latest content revision stays the way back, and the response
-returns `previous_status` so a person (or a later unpublish tool, Q8) can put it back.
+Why a separate tool and not `create-draft` with `publish: true`: a site that is not in `direct` mode has no
+publishing tool for an agent to be talked into using, and clients approve tools one by one, so an owner can
+auto-approve `create-draft` and `request-publish` and confirm every `publish-post`.
 
-**Dry run** does every check and returns the status and date the post would get and its permalink, without
-saving or locking.
+#### Scheduling
 
-**Output:** `saved`, `post_id`, `status` (`publish` or `future`), `previous_status`, `date_gmt`, `permalink`,
-`content_hash`. Error codes: `not_a_draft`, `bad_date`, `no_title`, plus the shared `stale_hash`, `post_busy`,
-`lock_lost`, `invalid_result`.
+Both `request-publish` and `publish-post` take the same scheduling input:
 
-**Why a separate tool, not `create-draft` with `publish: true`.** The switch can remove it from the tool list,
-so a drafts-only site has no publishing tool for an agent to be talked into using; MCP clients approve tools one
-by one, so an owner can auto-approve `create-draft` and confirm every `publish-post`; and the agent publishes a
-post that already exists, which a person may have opened and changed in between, which the hash check catches.
+- `date`: ISO 8601. With an offset it is taken as given; without one, in the site's time zone (`wp_timezone()`),
+  which is how people write dates in front matter. A future date schedules (`future`); no date, or a date less
+  than a minute ahead, publishes now. A past date is `bad_date` (no backdating).
+- `queue: true` instead of a date: the first free slot of the site's publishing plan, from the filter
+  `spoko_content_mcp_schedule_slots` (e.g. weekdays at 09:00 site time); a slot is free when no post of that type
+  is scheduled within it. Without a plan, `no_slots`. This lets a pipeline drop articles into a queue without
+  tracking dates itself.
+- Rescheduling: a new `date` on a `future` post. Unscheduling: `action: "unschedule"`.
+- `find-posts` with `status: "future"` lists the queue with dates, so the agent can see what is planned.
 
-**Against the "least access" argument.** The default install is unchanged: drafts only, nothing can go live.
-Publishing needs two decisions by the site, not by the agent: the switch and a user with `publish_posts`.
-The case study's wording changes from "it cannot publish" to "it cannot publish unless the site owner turns it
-on, and then only through one tool with the same checks as every edit".
+WordPress publishes scheduled posts through WP-Cron, which runs on page visits. On a quiet site or with
+`DISABLE_WP_CRON`, a post can miss its time ("Missed schedule") until a real cron job runs `wp-cron`; the README
+says so. A `future` post past its date can be published now by either tool. For headless sites the `future` →
+`publish` transition fires `transition_post_status` like any publish, so existing rebuild hooks run.
+
+**Against the "least access" argument.** The default install can make drafts and ask for approval, and nothing
+goes live without a person's click in WordPress. Direct publishing needs two decisions by the site, not by the
+agent: `direct` mode and a user with `publish_posts`. The case study's line becomes "least access by default:
+the agent prepares and asks, a person approves; full automation only when the owner turns it on".
 
 ## 📝 Relation to #9 and to the Roadmap
 
 **#9 (hold edits to published posts for approval)** is the same rule for existing posts: an agent proposes, a
 person approves. For new content `create-draft` gets it by construction, since a draft is not live; #9 is
-still needed for edits to published posts and does not block this spec. A site that turns `publish-post` on
-has chosen automation over approval for new posts; #9's hold would then be the remaining guard for edits to
-posts already live, and the two switches are independent. Two pieces are worth sharing when #9 is
-built: the `preview_link` in the response, and the `_spoko_content_mcp_created`-style marker, so a person can
-list "everything the agent prepared".
+still needed for edits to published posts and does not block this spec. This spec builds what #9 needs
+on the approving side: the review page, the request record in post meta, the fingerprint check and the
+`review` field in `find-posts`. #9 then only has to hold an edit to a live post as a copy instead of saving it,
+and the same page approves it (Q13). A site in `direct` mode has chosen automation over approval for new posts;
+#9's hold stays the guard for edits to posts already live.
 
 **README Roadmap** today lists "creating and updating posts and pages, moving them to the trash", "categories
 and tags" and Polylang pairing. After this ships it would read:
 
 - creating drafts — **done** (`create-draft`), moved to the tool table;
-- publishing and scheduling — **done, opt-in** (`publish-post`), with the switch documented under Safety;
+- review and approval of publishing — **done** (`request-publish` and the review page);
+- direct publishing and scheduling — **done, opt-in** (`publish-post`), with the modes documented under Safety;
+- approving edits to live posts — #9, on the same review page;
 - updating a draft's title, slug, excerpt, terms and featured image — `update-draft` (Q7);
 - categories and tags: creating terms;
-- Polylang pairing — phase 2 of this spec, or the existing item if Q4 says later;
+- Polylang pairing — phase 2 of this spec (Q4);
 - moving posts to the trash — dropped (Q6): stays with a person.
 
 `readme.txt` (the WordPress.org page) gets the same tool row, the off switch and the changelog entry.
@@ -350,19 +425,29 @@ and tags" and Polylang pairing. After this ships it would read:
 
 ## 📝 Risks & Impact Review
 
-- **Contract (BACKWARD_COMPATIBILITY.md):** two new tools (one of them off by default), two constants and two
-  filters, new error codes (`draft_exists`, `unknown_term`, `bad_media`, `unknown_language`, `not_a_draft`,
-  `bad_date`, `no_title`) and a new lock row prefix. All additive. Docs that say "eleven abilities" (AGENTS.md,
+- **Contract (BACKWARD_COMPATIBILITY.md):** three new tools (`publish-post` off by default), a new `find-posts`
+  input (`status`) and output field (`review`), the constants `SPOKO_CONTENT_MCP_CREATE_DRAFTS` and
+  `SPOKO_CONTENT_MCP_PUBLISH`, the filters `spoko_content_mcp_create_drafts`, `spoko_content_mcp_publish_mode`,
+  `spoko_content_mcp_review_ttl` and `spoko_content_mcp_schedule_slots`, the review page's URL, new error codes
+  (`draft_exists`, `unknown_term`, `bad_media`, `unknown_language`, `not_a_draft`, `bad_date`, `no_title`,
+  `no_slots`) and a new lock row prefix. All additive. Docs that say "eleven abilities" (AGENTS.md,
   BACKWARD_COMPATIBILITY.md) change to say how many are always on and which are behind a switch. Clients pick
   up new tools after a restart.
-- **Publishing turned on.** An agent acting on instructions planted in content it read could publish a draft.
-  Mitigations: off by default, the user's own `publish_posts`, the destructive hint (Q9) so clients confirm it,
-  the hash check, and HTML filtering of everything the agent wrote. The README says plainly that turning it on
-  means an agent can put content live without a person.
+- **Approval faked or rushed.** The agent cannot approve: approval is a nonce-checked form submitted by a
+  logged-in person with `publish_post`, and the agent user is told never to open the review link. A person who
+  clicks without reading is the residual risk; the page shows the preview link, the diff and the validation
+  result to make reading cheap. The fingerprint stops a change slipped in between loading the page and the click.
+- **Review page as an attack surface.** It renders text the agent wrote (title, excerpt, note): escaped with
+  `esc_html()`, and the content only through the preview link, never inline.
+- **Direct publishing turned on.** An agent acting on instructions planted in content it read could publish a
+  draft. Mitigations: off by default, the user's own `publish_posts`, the destructive hint (Q9) so clients
+  confirm it, the hash check, and HTML filtering of everything the agent wrote. The README says plainly that
+  `direct` mode means an agent can put content live without a person.
 - **Draft clutter.** An agent in a loop can create many drafts. They are not public, carry the marker meta and
   the `source_key`, and a person deletes them in bulk. A per-user rate limit is not proposed for v1.
 - **Positioning.** The README and the case study say the plugin edits existing posts. The release note has to
-  say plainly: it can now create drafts, never publish, and here is the switch.
+  say plainly: it can now create drafts and ask for approval, a person publishes, direct publishing exists only
+  in `direct` mode, and here are the switches.
 - Risk label: `risk-medium` (a new write path, no change to existing ones).
 
 ## 📋 Phasing
@@ -370,9 +455,14 @@ and tags" and Polylang pairing. After this ships it would read:
 1. **create-draft core:** ability, schema, permission, kses/structure validation with the unsaved `WP_Post`,
    terms and featured image resolution, `source_key` dedupe and lock, warnings, dry run, off switch; tests;
    README, readme.txt, AGENTS.md, BACKWARD_COMPATIBILITY.md, changelog. Minor release (2.2.0).
-1b. **publish-post (opt-in):** switch, ability, `publish_post` check, status and date rules, dry run; tests that
-   it is not registered by default, refused without `publish_posts`, refused on a stale hash and on a post that
-   is not a draft, and schedules for a future date. Same release as phase 1 unless Q10 says otherwise.
+1b. **Review and publishing (same release, 2.2.0):** the publish modes; `request-publish`; the review page
+   (approve, schedule, send back, fingerprint check); `find-posts` `status` filter and `review` field;
+   `publish-post` for `direct` mode; the shared scheduling input (`date` with or without offset, `queue`,
+   reschedule, unschedule). Tests: `publish-post` is not registered by default; `request-publish` needs no
+   `publish_posts` and never changes the status to anything but `pending`; the review page refuses a user without
+   `publish_post`, a missing nonce and a changed fingerprint; approval publishes under the approver; dates without
+   offset use the site time zone; `queue` picks the first free slot; `publish-post` is refused without
+   `publish_posts`, on a stale hash and on a live post.
 2. **Polylang:** `lang` (if not already in phase 1) and `translation_of` per Q4.
 3. **Separate specs:** `update-draft` (Q7), `upload-media`, creating terms.
 
