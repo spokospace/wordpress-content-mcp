@@ -5,7 +5,7 @@ Requires at least: 6.9
 Tested up to: 7.1
 Requires PHP: 7.4
 Requires Plugins: mcp-adapter
-Stable tag: 2.2.1
+Stable tag: 2.2.2
 License: MIT
 License URI: https://opensource.org/license/mit
 
@@ -99,8 +99,8 @@ The tools work on block content. Classic (freeform) content is reported as such 
 
 == Changelog ==
 
-= Unreleased =
-* The "View details" popup on the Plugins screen shows the release notes as formatted text instead of raw Markdown.
+= 2.2.2 =
+* GitHub build only: the "View details" popup on the Plugins screen shows the release notes as formatted text instead of raw Markdown. The WordPress.org build has no self-updater and does not change.
 
 = 2.2.1 =
 * Refused calls reach the client with their error code and data as a JSON object (`code`, `message`, `data`) instead of the message alone, so `draft_exists` carries the existing draft's `post_id`.
@@ -137,6 +137,9 @@ The tools work on block content. Classic (freeform) content is reported as such 
 * First public release.
 
 == Upgrade Notice ==
+
+= 2.2.2 =
+The "View details" popup of the GitHub build shows readable release notes.
 
 = 2.2.1 =
 Agents now get error codes and data (e.g. draft_exists with the existing post_id) instead of the message alone.
