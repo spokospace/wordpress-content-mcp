@@ -1,6 +1,6 @@
 # create-draft: an agent prepares a new post as a draft from Markdown
 
-Issue: #27 · Status: Q1–Q10 accepted; Q11–Q13 (review and approval) proposed, waiting for the owner · Plugin version at writing: 2.1.1
+Issue: #27 · Status: accepted (Q1–Q14 decided by the owner, 2026-12-01); ready to implement · Plugin version at writing: 2.1.1
 
 ## 📝 TLDR
 
@@ -64,17 +64,16 @@ The owner accepted every recommendation and asked for scheduling options for aut
 
 Added after a second note from the owner: "we need some kind of review, and with consent the option to publish
 not only drafts; e.g. a question to the user for approval, and after that question and consent, publishing".
-The section "Review, approval and publishing" answers it. These points follow from it and are open for the
-owner to confirm:
+The section "Review, approval and publishing" answers it. The owner accepted these points too:
 
 - **Q11.** Consent is given in WordPress (review page, a logged-in person with `publish_post`), not by the agent
-  saying the user agreed. The agent asks the question in the chat and hands over the link. Proposed: yes; MCP
-  elicitation (asking in the chat itself) only once the adapter is shown to support it.
-- **Q12.** `approval` mode is the default, so `request-publish` and the review page come with the update. Proposed:
-  yes, because nothing goes live without a person's click. Alternative: `off` by default.
+  saying the user agreed. The agent asks the question in the chat and hands over the link. MCP elicitation
+  (asking in the chat itself) comes only once the adapter is shown to support it.
+- **Q12.** `approval` mode is the default, so `request-publish` and the review page come with the update,
+  because nothing goes live without a person's click.
 - **Q13.** The review page is also where #9's held edits to live posts get approved, but holding those edits
-  stays in #9. Proposed: yes, build the page and request record here so #9 reuses them.
-- **Q14 (decided).** A link and image check for one post goes into this spec: internal and external links, the
+  stays in #9. The page and the request record are built here so #9 reuses them.
+- **Q14.** A link and image check for one post goes into this spec: internal and external links, the
   tool `check-links` and the same check in the draft, review and publish steps (section "Link and image check").
   Site-wide periodic reports stay with the existing tools (the broken-link plugin on blog.polo.blue, the
   broken-images page in panel.polo.blue).
