@@ -42,6 +42,11 @@ final class Spoko_Content_MCP {
 	const LOCK_TTL = 60;
 
 	/**
+	 * Refused lock inserts in a row after which the database counts as failing (lock_failed), not contended.
+	 */
+	const LOCK_MAX_REFUSALS = 5;
+
+	/**
 	 * Seconds a write waits for another write to the same post to finish.
 	 *
 	 * @var float
@@ -1089,7 +1094,8 @@ final class Spoko_Content_MCP {
 	 * option_name is a unique key (INSERT IGNORE inserts nothing when the row exists). The value is
 	 * "<unix time>:<uuid>", so only the owner releases it, and a lock older than LOCK_TTL (left by a request
 	 * that died) is taken over. Waits up to $lock_wait seconds for another write to finish, and retries an insert
-	 * the database refused (InnoDB can roll back one of two concurrent inserts of the same key as a deadlock).
+	 * the database refused (InnoDB can roll back one of two concurrent inserts of the same key as a deadlock), up to
+	 * LOCK_MAX_REFUSALS in a row; a database that keeps refusing gets lock_failed at once rather than after the wait.
 	 *
 	 * @return string|WP_Error The lock token, or post_busy / lock_failed.
 	 */
@@ -1098,7 +1104,25 @@ final class Spoko_Content_MCP {
 		$name     = self::LOCK_PREFIX . $post_id;
 		$owner    = wp_generate_uuid4();
 		$deadline = microtime( true ) + self::$lock_wait;
-		$failed   = false;
+		$refused  = 0;
+		// A refused insert under contention is expected: keep wpdb from logging it, or printing it into the REST
+		// response when WP_DEBUG_DISPLAY is on.
+		$suppress = $wpdb->suppress_errors( true );
+		try {
+			return self::try_lock( $name, $owner, $deadline, $refused );
+		} finally {
+			$wpdb->suppress_errors( $suppress );
+		}
+	}
+
+	/**
+	 * The attempts of acquire_lock(): insert the lock row until it is ours, the database keeps refusing, or the
+	 * deadline passes.
+	 *
+	 * @return string|WP_Error The lock token, or post_busy / lock_failed.
+	 */
+	private static function try_lock( string $name, string $owner, float $deadline, int $refused ) {
+		global $wpdb;
 		do {
 			// The time is taken at each attempt, so a lock that was waited for still gets its full LOCK_TTL.
 			$token = time() . ':' . $owner;
@@ -1107,26 +1131,29 @@ final class Spoko_Content_MCP {
 			if ( 1 === $inserted ) {
 				return $token;
 			}
-			// A refused insert under contention (a deadlock between two inserts of the same key) is not an error:
-			// try again. Only a database that keeps refusing until the deadline ends in lock_failed.
-			$failed = false === $inserted;
-			if ( $failed ) {
+			// A refused insert under contention (a deadlock between two inserts of the same key) is not an error: try
+			// again. Only refusals in a row mean the database itself is failing.
+			if ( false === $inserted ) {
+				if ( ++$refused >= self::LOCK_MAX_REFUSALS ) {
+					return new WP_Error( 'lock_failed', 'Could not take the write lock for this post.' );
+				}
 				usleep( 50000 );
 				continue;
 			}
+			$refused = 0;
 			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- reads the lock row itself, never cached.
 			$held = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $name ) );
 			if ( null !== $held && (int) $held < time() - self::LOCK_TTL ) {
 				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- removes exactly the stale row that was read.
-				$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value = %s", $name, $held ) );
+				$deleted = $wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value = %s", $name, $held ) );
+				if ( 1 !== $deleted ) {
+					usleep( 100000 ); // Someone else removed or replaced it first: do not spin.
+				}
 				continue;
 			}
 			usleep( 100000 );
 		} while ( microtime( true ) < $deadline );
 
-		if ( $failed ) {
-			return new WP_Error( 'lock_failed', 'Could not take the write lock for this post.' );
-		}
 		return new WP_Error( 'post_busy', 'Another write to this post is still running. Read the post again and retry.' );
 	}
 

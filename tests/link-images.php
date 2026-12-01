@@ -74,6 +74,7 @@ $GLOBALS['wpdb'] = new class() {
 		return 1;
 	}
 	public function get_var() { return $this->token; }
+	public function suppress_errors( $on = true ) { return false; }
 };
 // Attachment URLs as the media library returns them: the -scaled original under the uploads base URL.
 function wp_get_attachment_url( $id ) { return 24399 === $id ? false : "https://cms.example.com/images/2021/06/att-$id-scaled.jpg"; }

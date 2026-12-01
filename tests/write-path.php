@@ -107,6 +107,12 @@ class Fake_WPDB {
 	public $log     = array();
 	// How many of the next lock inserts the database refuses (as InnoDB does when it rolls back a deadlock).
 	public $fail_inserts = 0;
+	// Refuse every n-th lock insert (0 = never), for intermittent deadlocks while another request holds the lock.
+	public $fail_every = 0;
+	private $inserts   = 0;
+	public $suppressed = false;
+	public $suppressed_at_insert = array();
+	public function suppress_errors( $on = true ) { $was = $this->suppressed; $this->suppressed = $on; return $was; }
 	public function prepare( $query, ...$args ) {
 		$i = 0;
 		return preg_replace_callback(
@@ -121,8 +127,10 @@ class Fake_WPDB {
 	public function query( $sql ) {
 		$this->log[] = $sql;
 		if ( preg_match( "/^INSERT IGNORE INTO wp_options \\(option_name, option_value, autoload\\) VALUES \\('([^']*)', '([^']*)', 'off'\\)$/", $sql, $m ) ) {
-			if ( $this->fail_inserts > 0 ) {
-				--$this->fail_inserts;
+			++$this->inserts;
+			$this->suppressed_at_insert[] = $this->suppressed;
+			if ( $this->fail_inserts > 0 || ( $this->fail_every && 0 === $this->inserts % $this->fail_every ) ) {
+				$this->fail_inserts = max( 0, $this->fail_inserts - 1 );
 				return false;
 			}
 			if ( isset( $this->rows[ $m[1] ] ) ) {
@@ -354,11 +362,26 @@ $r                = Spoko_Content_MCP::replace_block( array( 'post_id' => 2, 'pa
 check( 'refused lock insert (deadlock) retried, write saved', ! is_wp_error( $r ) && true === $r['saved'] && array() === $db->rows );
 $hash = make_post( 2, array( para( 'One' ) ) );
 
-// A database that keeps refusing the insert ends in lock_failed after the wait, and nothing is saved.
-$db->fail_inserts = 1000;
+// A database that keeps refusing the insert gets lock_failed at once (not after the whole wait), nothing saved,
+// with wpdb's error output suppressed during the attempts and restored afterwards.
+$wait->setValue( null, 5.0 );
+$db->fail_inserts         = 1000;
+$db->suppressed_at_insert = array();
+$t0               = microtime( true );
 $r                = Spoko_Content_MCP::replace_block( array( 'post_id' => 2, 'path' => '0', 'markup' => para( 'Never' ), 'expected_hash' => $hash ) );
+$elapsed          = microtime( true ) - $t0;
 $db->fail_inserts = 0;
-check( 'database keeps refusing -> lock_failed, nothing saved', is_wp_error( $r ) && 'lock_failed' === $r->code && texts( 2 ) === array( 'One' ) );
+$wait->setValue( null, 0.3 );
+check( 'database keeps refusing -> lock_failed within a second, nothing saved', is_wp_error( $r ) && 'lock_failed' === $r->code && $elapsed < 1.0 && texts( 2 ) === array( 'One' ) );
+check( 'wpdb errors suppressed during the lock attempts, restored after', array( true ) === array_unique( $db->suppressed_at_insert ) && false === $db->suppressed );
+
+// Another request holds the lock while every other insert is refused: still post_busy (retry), not lock_failed.
+$db->rows[ $lock ] = time() . ':other-request';
+$db->fail_every    = 2;
+$r                 = Spoko_Content_MCP::replace_block( array( 'post_id' => 2, 'path' => '0', 'markup' => para( 'Busy' ), 'expected_hash' => $hash ) );
+$db->fail_every    = 0;
+unset( $db->rows[ $lock ] );
+check( 'held lock with intermittent refusals -> post_busy', is_wp_error( $r ) && 'post_busy' === $r->code && texts( 2 ) === array( 'One' ) );
 
 // A lock left behind by a request that died is taken over.
 $db->rows[ $lock ] = ( time() - 3600 ) . ':dead-request';
