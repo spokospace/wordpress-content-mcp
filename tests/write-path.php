@@ -57,7 +57,7 @@ function current_user_can( $cap, ...$args ) {
 	return ! ( 'read_post' === $cap && in_array( $args[0] ?? 0, $GLOBALS['unreadable'], true ) );
 }
 $GLOBALS['unreadable'] = array();
-class WP_Error { public $code; public $message; function __construct( $c = '', $m = '' ) { $this->code = $c; $this->message = $m; } function get_error_code() { return $this->code; } }
+class WP_Error { public $code; public $message; public $data; function __construct( $c = '', $m = '', $d = '' ) { $this->code = $c; $this->message = $m; $this->data = $d; } function get_error_code() { return $this->code; } }
 class WP_Post { public $ID; public $post_type = 'post'; public $post_content; public $post_title = ''; public $post_parent = 0; public $post_mime_type = ''; }
 
 // kses: WordPress filters every save of a user without unfiltered_html (wp_update_post() below removes <script>
@@ -109,7 +109,11 @@ class Fake_WPDB {
 	public $fail_inserts = 0;
 	// Refuse every n-th lock insert (0 = never), for intermittent deadlocks while another request holds the lock.
 	public $fail_every = 0;
-	private $inserts   = 0;
+	public $inserts    = 0;
+	// Refuse every insert once this many seconds have passed since $case_start (refusals near the deadline only).
+	public $refuse_after = null;
+	public $case_start   = 0.0;
+	public $last_error   = '';
 	public $suppressed = false;
 	public $suppressed_at_insert = array();
 	public function suppress_errors( $on = true ) { $was = $this->suppressed; $this->suppressed = $on; return $was; }
@@ -129,8 +133,10 @@ class Fake_WPDB {
 		if ( preg_match( "/^INSERT IGNORE INTO wp_options \\(option_name, option_value, autoload\\) VALUES \\('([^']*)', '([^']*)', 'off'\\)$/", $sql, $m ) ) {
 			++$this->inserts;
 			$this->suppressed_at_insert[] = $this->suppressed;
-			if ( $this->fail_inserts > 0 || ( $this->fail_every && 0 === $this->inserts % $this->fail_every ) ) {
+			$late = null !== $this->refuse_after && microtime( true ) - $this->case_start > $this->refuse_after;
+			if ( $this->fail_inserts > 0 || $late || ( $this->fail_every && 0 === $this->inserts % $this->fail_every ) ) {
 				$this->fail_inserts = max( 0, $this->fail_inserts - 1 );
+				$this->last_error   = 'Deadlock found when trying to get lock; try restarting transaction';
 				return false;
 			}
 			if ( isset( $this->rows[ $m[1] ] ) ) {
@@ -373,15 +379,29 @@ $elapsed          = microtime( true ) - $t0;
 $db->fail_inserts = 0;
 $wait->setValue( null, 0.3 );
 check( 'database keeps refusing -> lock_failed within a second, nothing saved', is_wp_error( $r ) && 'lock_failed' === $r->code && $elapsed < 1.0 && texts( 2 ) === array( 'One' ) );
+check( 'lock_failed carries the database error for the log', is_wp_error( $r ) && isset( $r->data['db_error'] ) && false !== strpos( $r->data['db_error'], 'Deadlock' ) );
 check( 'wpdb errors suppressed during the lock attempts, restored after', array( true ) === array_unique( $db->suppressed_at_insert ) && false === $db->suppressed );
 
-// Another request holds the lock while every other insert is refused: still post_busy (retry), not lock_failed.
+// Another request holds the lock while every other insert is refused, long enough for more than
+// LOCK_MAX_REFUSALS refusals in total (never that many in a row): still post_busy (retry), not lock_failed.
+$wait->setValue( null, 1.5 );
 $db->rows[ $lock ] = time() . ':other-request';
+$db->inserts       = 0;
 $db->fail_every    = 2;
 $r                 = Spoko_Content_MCP::replace_block( array( 'post_id' => 2, 'path' => '0', 'markup' => para( 'Busy' ), 'expected_hash' => $hash ) );
 $db->fail_every    = 0;
+check( 'held lock, every other insert refused -> post_busy', is_wp_error( $r ) && 'post_busy' === $r->code && texts( 2 ) === array( 'One' ) );
+
+// Held lock, and only the attempts right before the deadline are refused: the wait ran out, so post_busy.
+$wait->setValue( null, 0.6 );
+$db->inserts      = 0;
+$db->case_start   = microtime( true );
+$db->refuse_after = 0.45;
+$r                = Spoko_Content_MCP::replace_block( array( 'post_id' => 2, 'path' => '0', 'markup' => para( 'Busy' ), 'expected_hash' => $hash ) );
+$db->refuse_after = null;
 unset( $db->rows[ $lock ] );
-check( 'held lock with intermittent refusals -> post_busy', is_wp_error( $r ) && 'post_busy' === $r->code && texts( 2 ) === array( 'One' ) );
+$wait->setValue( null, 0.3 );
+check( 'held lock, refusals only near the deadline -> post_busy', is_wp_error( $r ) && 'post_busy' === $r->code && texts( 2 ) === array( 'One' ) );
 
 // A lock left behind by a request that died is taken over.
 $db->rows[ $lock ] = ( time() - 3600 ) . ':dead-request';

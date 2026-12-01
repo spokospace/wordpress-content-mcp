@@ -1104,12 +1104,11 @@ final class Spoko_Content_MCP {
 		$name     = self::LOCK_PREFIX . $post_id;
 		$owner    = wp_generate_uuid4();
 		$deadline = microtime( true ) + self::$lock_wait;
-		$refused  = 0;
 		// A refused insert under contention is expected: keep wpdb from logging it, or printing it into the REST
 		// response when WP_DEBUG_DISPLAY is on.
 		$suppress = $wpdb->suppress_errors( true );
 		try {
-			return self::try_lock( $name, $owner, $deadline, $refused );
+			return self::try_lock( $name, $owner, $deadline );
 		} finally {
 			$wpdb->suppress_errors( $suppress );
 		}
@@ -1121,8 +1120,9 @@ final class Spoko_Content_MCP {
 	 *
 	 * @return string|WP_Error The lock token, or post_busy / lock_failed.
 	 */
-	private static function try_lock( string $name, string $owner, float $deadline, int $refused ) {
+	private static function try_lock( string $name, string $owner, float $deadline ) {
 		global $wpdb;
+		$refused = 0;
 		do {
 			// The time is taken at each attempt, so a lock that was waited for still gets its full LOCK_TTL.
 			$token = time() . ':' . $owner;
@@ -1135,7 +1135,8 @@ final class Spoko_Content_MCP {
 			// again. Only refusals in a row mean the database itself is failing.
 			if ( false === $inserted ) {
 				if ( ++$refused >= self::LOCK_MAX_REFUSALS ) {
-					return new WP_Error( 'lock_failed', 'Could not take the write lock for this post.' );
+					// The database error goes into the error data, which the MCP Adapter logs; errors are suppressed here.
+					return new WP_Error( 'lock_failed', 'Could not take the write lock for this post. Retry in a moment.', array( 'db_error' => $wpdb->last_error ) );
 				}
 				usleep( 50000 );
 				continue;
