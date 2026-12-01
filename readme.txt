@@ -99,6 +99,9 @@ The tools work on block content. Classic (freeform) content is reported as such 
 
 == Changelog ==
 
+= Unreleased =
+* The "View details" popup on the Plugins screen shows the release notes as formatted text instead of raw Markdown.
+
 = 2.2.1 =
 * Refused calls reach the client with their error code and data as a JSON object (`code`, `message`, `data`) instead of the message alone, so `draft_exists` carries the existing draft's `post_id`.
 * `find-posts` gives a never-edited draft its real `modified` date instead of `0000-00-00 00:00:00`.

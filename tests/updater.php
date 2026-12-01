@@ -26,6 +26,7 @@ function set_transient( $k, $v, $ttl ) { $GLOBALS['t']['transients'][ $k ] = $v;
 function delete_transient( $k ) { unset( $GLOBALS['t']['transients'][ $k ] ); return true; }
 function is_wp_error( $x ) { return $x instanceof WP_Error; }
 function esc_html( $s ) { return htmlspecialchars( $s, ENT_QUOTES ); }
+function wp_kses_post( $s ) { return preg_replace( '#<script.*?</script>#s', '', $s ); }
 function wp_remote_get( $url, $args = array() ) {
 	$GLOBALS['t']['requests'][] = array( $url, $args );
 	return call_user_func( $GLOBALS['t']['http'], $url, $args );
@@ -156,6 +157,17 @@ serve( release_json( 'v2.1.0' ) );
 $info = Spoko_Content_MCP_Updater::info( false, 'plugin_information', (object) array( 'slug' => 'spoko-content-mcp' ) );
 check( 'info for our slug', is_object( $info ) && '2.1.0' === $info->version && 'Spoko Content Editor for MCP' === $info->name && false !== strpos( $info->sections['changelog'], '&lt;b&gt;' ) );
 check( 'info for other slug untouched', 'x' === Spoko_Content_MCP_Updater::info( 'x', 'plugin_information', (object) array( 'slug' => 'akismet' ) ) );
+
+// Release notes rendered by GitHub (body_html).
+serve( release_json( 'v2.1.0', array( 'body_html' => "<ul>\n<li><strong>2.1.0</strong>: one<br>\ntwo <code>x</code></li>\n</ul><script>x</script>" ) ) );
+$info = Spoko_Content_MCP_Updater::info( false, 'plugin_information', (object) array( 'slug' => 'spoko-content-mcp' ) );
+$h    = $info->sections['changelog'];
+check( 'notes: body_html used, no <pre>', false === strpos( $h, '<pre>' ) && false !== strpos( $h, '<li><strong>2.1.0</strong>: one two <code>x</code></li>' ) );
+check( 'notes: passed through wp_kses_post', false === strpos( $h, '<script>' ) );
+check( 'notes: asks GitHub for body_html', 'application/vnd.github.full+json' === $GLOBALS['t']['requests'][0][1]['headers']['Accept'] );
+$GLOBALS['t']['transients']['spoko_content_mcp_release'] = array( 'version' => '2.2.1', 'package' => 'p', 'url' => 'u', 'notes' => '- **a** <b>', 'published' => '' );
+$info = Spoko_Content_MCP_Updater::info( false, 'plugin_information', (object) array( 'slug' => 'spoko-content-mcp' ) );
+check( 'notes: release cached by 2.2.1 still shown as text', '<pre>- **a** &lt;b&gt;</pre>' === $info->sections['changelog'] );
 
 // Flush after a plugin update.
 $GLOBALS['t']['transients']['spoko_content_mcp_release'] = array( 'version' => '1' );
