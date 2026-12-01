@@ -77,9 +77,14 @@ final class Spoko_Content_MCP {
 	}
 
 	/**
-	 * Registers the ability category (abilities without a registered category are silently dropped).
+	 * Registers the ability category (abilities without a registered category are silently dropped). Another plugin
+	 * may register the same category (SPOKO Enhanced WP REST API does): whichever runs first registers it, the other
+	 * skips, since registering it twice makes WordPress log a _doing_it_wrong notice on every request.
 	 */
 	public static function register_category(): void {
+		if ( wp_has_ability_category( self::CATEGORY ) ) {
+			return;
+		}
 		wp_register_ability_category(
 			self::CATEGORY,
 			array(
