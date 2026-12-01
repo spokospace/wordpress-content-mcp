@@ -33,8 +33,9 @@ touch, or overwrite an edit someone made a minute ago. This plugin gives it smal
 - WordPress 6.9+ (Abilities API in core), PHP 7.4+
 - The [MCP Adapter](https://github.com/WordPress/mcp-adapter) plugin
 - A WordPress user for the agent (an application password). The tools run with that user's own
-  capabilities: `edit_post` for the post, `upload_files` for `find-media`. Give it the smallest
-  role that works (Author for its own posts, Editor for everyone's), never an administrator account.
+  capabilities: `edit_post` for the post, `upload_files` for `find-media`, `edit_posts` (or
+  `edit_pages`) for `create-draft`. Give it the smallest role that works (Contributor to prepare
+  drafts, Author for its own posts, Editor for everyone's), never an administrator account.
 
 ## Install
 
@@ -80,6 +81,7 @@ tools.
 | `move-blocks` | yes | Move consecutive sibling blocks next to another block, markup unchanged. |
 | `unwrap-block` | yes | Replace a container (e.g. a group) with its inner blocks. |
 | `link-images` | yes | Link every unlinked image of a post to its full-size file. |
+| `create-draft` | yes | Create a new post or page as a draft, e.g. from a Markdown file. Never publishes. |
 
 `replace-block`, `unwrap-block` and `delete-block` are marked destructive (`destructiveHint`), so MCP
 clients that confirm destructive tools ask before running them.
@@ -133,6 +135,43 @@ add_filter( 'spoko_content_mcp_media_aliases', fn ( array $bases ) => [ ...$base
 URLs under the uploads base URL (and under the aliases) are rewritten; other hosts are left as
 they are. Without a media base, links use the URLs WordPress gives.
 
+### create-draft
+
+Puts an article written elsewhere (typically a Markdown file with front matter) into WordPress as a
+**draft**. The status is always `draft` and is not an input, so the tool needs `edit_posts`
+(`edit_pages` for a page) and never `publish_posts`: a Contributor account is enough. A person reviews
+and publishes the draft in WordPress.
+
+The agent converts the Markdown body to block markup itself (`core/paragraph`, `core/heading`,
+`core/list` with `core/list-item`, `core/quote`, `core/code`, `core/table`, `core/image`…), as it
+does for `insert-blocks`, and maps the front matter to the fields:
+
+| Field | Front matter | Notes |
+|---|---|---|
+| `title` (required) | `title` | Plain text. |
+| `markup` (required) | the body | Block markup, filtered like every other write (see [Safety](#safety)). |
+| `post_type` | | `post` (default) or `page`. |
+| `slug` | `slug` | A warning (`slug_taken`) when another post already uses it. |
+| `excerpt` | `excerpt`, `description` | Plain text. |
+| `categories`, `tags` | `categories`, `tags` | Existing terms by name, slug or ID. Unknown ones refuse the call (`unknown_term`); terms are not created. |
+| `featured_media` | `image`, `cover` | An image attachment ID from `find-media` (`bad_media` otherwise). |
+| `lang` | `lang` | Polylang language slug; ignored with a warning without Polylang. |
+| `source_key` | file path | A second call with the same key returns `draft_exists` with the post's ID instead of a second draft. |
+
+Images have to be in the media library already; `warnings` lists images that are not
+(`image_not_in_library`) and blocks the site does not have (`unknown_block`), with their paths. The
+response carries `post_id`, `content_hash` (to keep editing with the block tools), `edit_link` and
+`preview_link`. `dry_run` checks everything and creates nothing. Drafts made by the tool carry the
+post meta `_spoko_content_mcp_created` (and `_spoko_content_mcp_source_key`).
+
+The tool is on by default. A site that wants the agent to edit only existing posts turns it off:
+
+```php
+define( 'SPOKO_CONTENT_MCP_CREATE_DRAFTS', false );
+// or
+add_filter( 'spoko_content_mcp_create_drafts', '__return_false' );
+```
+
 ## Safety
 
 - **HTML filtering.** The agent decides what to write after reading content other people wrote,
@@ -182,6 +221,9 @@ they are. Without a media base, links use the URLs WordPress gives.
   minute off, finds its lock taken over and returns `lock_lost` instead of saving: right before
   the save, one UPDATE confirms the lock and renews it for another minute. Only a save that
   then stalls for over a minute inside `wp_update_post()` (slow hooks) could still overlap.
+- **Drafts only.** `create-draft` cannot publish, schedule or trash anything; its only status is
+  `draft`. Two calls with the same `source_key` take a lock on the key (the same kind of lock row,
+  `_spoko_content_mcp_lock_src_<hash>`), so they make one draft, not two.
 - **Media.** `find-media` lists only files the user may read, as the REST API does.
 - **Limits.** `markup` takes up to 1,000,000 characters, `move-blocks` moves up to 100 blocks.
 - **Updates.** The GitHub build installs updates only from this repository's own releases.
@@ -190,12 +232,19 @@ they are. Without a media base, links use the URLs WordPress gives.
 
 ## Roadmap
 
-Tools for the rest of a content workflow, with the same hash, dry-run and revision rules:
+Tools for the rest of a content workflow, with the same hash, dry-run and revision rules
+(design: [`.ai/specs/2026-12-01-create-draft-from-markdown.md`](.ai/specs/2026-12-01-create-draft-from-markdown.md)):
 
-- creating and updating posts and pages, moving them to the trash;
-- categories and tags;
+- review and approval: the agent asks for a draft to be published, a person approves it in
+  wp-admin, which publishes or schedules it; direct publishing only when a site turns it on;
+- scheduling: dates, a publishing queue, rescheduling;
+- a link and image check for one post, run before it goes live;
+- updating a draft's title, slug, excerpt, terms and featured image;
+- creating categories and tags;
 - [Polylang](https://wordpress.org/plugins/polylang/) translations: pairing posts as translations
   of each other (only when Polylang is active).
+
+Moving posts to the trash stays with a person.
 
 ## Updates and releases
 
@@ -241,6 +290,7 @@ No WordPress install or database needed:
 php tests/link-images.php /path/to/wordpress spoko-content-mcp.php
 php tests/write-path.php /path/to/wordpress spoko-content-mcp.php
 php tests/agent-html.php /path/to/wordpress spoko-content-mcp.php
+php tests/create-draft.php /path/to/wordpress spoko-content-mcp.php
 php tests/updater.php
 ```
 
@@ -248,12 +298,19 @@ php tests/updater.php
 the given WordPress checkout) with stubs for the rest. `write-path.php` does the same for the
 write path: HTML filtering, the per-post write lock, `move-blocks`, tool metadata and `find-media`.
 `agent-html.php` runs WordPress's real kses and HTML API on agent markup: allowed and refused
-iframes, PDF objects and inline SVG.
+iframes, PDF objects and inline SVG. `create-draft.php` covers `create-draft`: the draft-only status,
+permissions, filtering, terms, the featured image, `source_key` duplicates and their lock, warnings.
 `updater.php` checks the updater against stubbed GitHub responses. All exit 0 when everything
 passes.
 
 ## Changelog
 
+- **2.2.0** (not released yet): new tool `create-draft`: an agent puts a new post or page into
+  WordPress as a draft, e.g. from a Markdown file, with title, slug, excerpt, existing categories and
+  tags, featured image and Polylang language. It never publishes and needs no `publish_posts`. The
+  markup is filtered and checked like every other write; `source_key` prevents duplicate drafts.
+  On by default; turn it off with `SPOKO_CONTENT_MCP_CREATE_DRAFTS` or the
+  `spoko_content_mcp_create_drafts` filter. Restart the MCP client to see the new tool.
 - **2.1.1**: inline SVG keeps its camelCase attribute names (`viewBox`, `preserveAspectRatio`,
   `gradientUnits` and the like) on WordPress 7.x, so an unchanged drawing is saved byte for byte
   and is not reported as filtered.

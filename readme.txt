@@ -32,8 +32,19 @@ An agent that rewrites a whole post to change one paragraph can break blocks it 
 * `find-media`: search the media library by title or file name.
 * `replace-block`, `insert-blocks`, `delete-block`, `move-blocks`, `unwrap-block`: edit blocks by path.
 * `link-images`: link every unlinked image of a post to its full-size file, so a lightbox can open it.
+* `create-draft`: create a new post or page as a draft, for example from a Markdown file. It never publishes.
 
-Every tool runs with the capabilities of the WordPress user the agent signs in as (`edit_post` for the post, `upload_files` for the media library, which lists only files the user may read). `replace-block`, `unwrap-block` and `delete-block` are marked destructive, so MCP clients that confirm destructive tools ask before running them. The plugin adds no settings screen. Its only data is a short-lived lock row per post in the options table while a write runs.
+Every tool runs with the capabilities of the WordPress user the agent signs in as (`edit_post` for the post, `upload_files` for the media library, which lists only files the user may read, `edit_posts` or `edit_pages` for `create-draft`). `replace-block`, `unwrap-block` and `delete-block` are marked destructive, so MCP clients that confirm destructive tools ask before running them. The plugin adds no settings screen. Its only data is a short-lived lock row in the options table while a write runs, and two post meta fields on the drafts `create-draft` makes.
+
+= Drafts from Markdown =
+
+`create-draft` puts an article written elsewhere into WordPress as a draft. The agent converts the Markdown to blocks and maps the front matter to the tool's fields: title, slug, excerpt, existing categories and tags, a featured image from the media library and, with Polylang, the language. The status is always draft, so the agent's user needs `edit_posts` and never `publish_posts`; a Contributor account is enough, and a person publishes. The markup is filtered and checked like every other write, `dry_run` creates nothing, and a `source_key` (for example the file path) keeps a retried call from making a second draft.
+
+A site that wants the agent to edit only existing posts turns it off:
+
+`define( 'SPOKO_CONTENT_MCP_CREATE_DRAFTS', false );`
+
+or with the `spoko_content_mcp_create_drafts` filter.
 
 = HTML filtering =
 
@@ -74,6 +85,10 @@ Any client that can reach a WordPress MCP Adapter server, for example Claude (de
 
 No more than the WordPress user it signs in as. Give that user the smallest role that works, for example Author for its own posts or Editor for everyone's, and never an administrator account. Its HTML is filtered either way (see HTML filtering).
 
+= Can the agent publish? =
+
+No. `create-draft` makes drafts only, and the editing tools change content, not the status. A person publishes in WordPress.
+
 = How do I undo a change? =
 
 Every save creates a normal revision. Restore it from the block editor (Revisions), or note the `revision_id` the tool returns.
@@ -83,6 +98,9 @@ Every save creates a normal revision. Restore it from the block editor (Revision
 The tools work on block content. Classic (freeform) content is reported as such and left alone.
 
 == Changelog ==
+
+= 2.2.0 (not released yet) =
+* New tool `create-draft`: an agent creates a new post or page as a draft, for example from a Markdown file, with title, slug, excerpt, existing categories and tags, featured image and Polylang language. It never publishes and needs no `publish_posts`. Turn it off with `SPOKO_CONTENT_MCP_CREATE_DRAFTS` or the `spoko_content_mcp_create_drafts` filter.
 
 = 2.1.1 =
 * Inline SVG keeps its camelCase attribute names (`viewBox`, `preserveAspectRatio`, `gradientUnits` and the like) on WordPress 7.x, so an unchanged drawing is saved byte for byte and is not reported as filtered.
