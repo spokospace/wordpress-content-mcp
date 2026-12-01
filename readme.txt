@@ -66,7 +66,7 @@ If your frontend serves the uploads under its own address, `link-images` can lin
 
 or with the `spoko_content_mcp_media_base` filter. Older media hosts to rewrite as well can be added with the `spoko_content_mcp_media_aliases` filter.
 
-Development happens on [GitHub](https://github.com/spokospace/wordpress-content-mcp). Made by [spoko.space](https://spoko.space).
+More about the plugin, with examples: [spoko.space/wordpress-content-editor-mcp](https://spoko.space/wordpress-content-editor-mcp/). Development happens on [GitHub](https://github.com/spokospace/wordpress-content-mcp). Made by [spoko.space](https://spoko.space).
 
 == Installation ==
 
@@ -96,6 +96,14 @@ Every save creates a normal revision. Restore it from the block editor (Revision
 = Does it work with the classic editor? =
 
 The tools work on block content. Classic (freeform) content is reported as such and left alone.
+
+== Screenshots ==
+
+1. An MCP client calls `get-outline`: the post's blocks as paths with names and text previews, plus the `content_hash` every write needs.
+2. `replace-block` with `dry_run: true` changes one paragraph by its path, checks the result and saves nothing. Tools that can remove content are marked destructive.
+3. Every save is a normal revision. Here wp-admin compares the agent's edit with the version before it, so a person can review it and restore the old text.
+4. `create-draft` turns an article (for example a Markdown file the agent converted to blocks) into a new post with existing categories and tags. The status is always `draft`.
+5. The new draft waits in wp-admin, written by the agent's own Editor account, until a person publishes it.
 
 == Changelog ==
 
