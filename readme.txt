@@ -5,7 +5,7 @@ Requires at least: 6.9
 Tested up to: 7.1
 Requires PHP: 7.4
 Requires Plugins: mcp-adapter
-Stable tag: 2.2.0
+Stable tag: 2.2.1
 License: MIT
 License URI: https://opensource.org/license/mit
 
@@ -99,7 +99,7 @@ The tools work on block content. Classic (freeform) content is reported as such 
 
 == Changelog ==
 
-= Unreleased =
+= 2.2.1 =
 * Refused calls reach the client with their error code and data as a JSON object (`code`, `message`, `data`) instead of the message alone, so `draft_exists` carries the existing draft's `post_id`.
 * `find-posts` gives a never-edited draft its real `modified` date instead of `0000-00-00 00:00:00`.
 
@@ -134,6 +134,9 @@ The tools work on block content. Classic (freeform) content is reported as such 
 * First public release.
 
 == Upgrade Notice ==
+
+= 2.2.1 =
+Agents now get error codes and data (e.g. draft_exists with the existing post_id) instead of the message alone.
 
 = 2.2.0 =
 New tool create-draft: agents can create posts and pages as drafts (never published). Turn it off with SPOKO_CONTENT_MCP_CREATE_DRAFTS.
