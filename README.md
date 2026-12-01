@@ -96,6 +96,16 @@ Typical edit:
 2. The write tool with `expected_hash` and `dry_run: true` → check the result.
 3. The same call without `dry_run` → saved; `revision_id` is the backup.
 
+A call the tool refuses comes back as an MCP error (`isError: true`) whose text is a JSON object
+with the error `code`, a `message` and, where there is any, `data`:
+
+```json
+{"code":"draft_exists","message":"Post 123 (status draft) was already created from this source_key. Edit it with the block tools instead.","data":{"post_id":123,"status":"draft"}}
+```
+
+(The MCP Adapter on its own would send only the message.) A call refused before the tool runs, such
+as one without permission for the post, still comes back as the adapter's plain-text message.
+
 ### link-images
 
 Lightboxes usually open only images that have a link (`<a href>` around the `<img>`). Images
@@ -308,6 +318,10 @@ passes.
 
 ## Changelog
 
+- **Unreleased**: refused calls reach the client with their error code and data as a JSON object
+  (`{"code", "message", "data"}`) instead of the message alone, so `draft_exists` carries the
+  existing draft's `post_id` and `stale_hash`, `post_busy` and the rest can be told apart.
+  `find-posts` gives a never-edited draft its real `modified` date instead of `0000-00-00 00:00:00`.
 - **2.2.0**: new tool `create-draft`: an agent puts a new post or page into
   WordPress as a draft, e.g. from a Markdown file, with title, slug, excerpt, existing categories and
   tags, featured image and Polylang language. It never publishes and needs no `publish_posts`. The

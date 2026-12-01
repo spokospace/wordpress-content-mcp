@@ -38,6 +38,8 @@ function set_post_thumbnail( $post_id, $id ) {
 	return true;
 }
 function home_url( $path = '' ) { return 'https://cms.example.com' . $path; }
+// The site runs at UTC+1.
+function get_gmt_from_date( $date ) { return gmdate( 'Y-m-d H:i:s', strtotime( $date . ' UTC' ) - 3600 ); }
 
 // Capabilities of the current user; read_post is refused for the IDs in $GLOBALS['unreadable'], edit_post for
 // those in $GLOBALS['uneditable'].
@@ -61,10 +63,11 @@ function get_post_type_object( $type ) {
 	return isset( $caps[ $type ] ) ? (object) array( 'cap' => (object) array( 'create_posts' => $caps[ $type ] ) ) : null;
 }
 
-class WP_Error { public $code; public $message; public $data; function __construct( $c = '', $m = '', $d = '' ) { $this->code = $c; $this->message = $m; $this->data = $d; } function get_error_code() { return $this->code; } }
+class WP_Error { public $code; public $message; public $data; function __construct( $c = '', $m = '', $d = '' ) { $this->code = $c; $this->message = $m; $this->data = $d; } function get_error_code() { return $this->code; } function get_error_message() { return $this->message; } function get_error_data() { return $this->data; } }
 class WP_Post {
 	public $ID = 0; public $post_type = 'post'; public $post_status = 'draft'; public $post_content = ''; public $post_title = '';
 	public $post_parent = 0; public $post_mime_type = ''; public $post_name = ''; public $post_author = 0; public $meta = array(); public $filter = '';
+	public $post_modified = '0000-00-00 00:00:00'; public $post_modified_gmt = '0000-00-00 00:00:00';
 	public function __construct( $post = null ) { foreach ( $post ? get_object_vars( $post ) : array() as $k => $v ) { $this->$k = $v; } }
 }
 // Block types this "site" has registered.
@@ -492,6 +495,23 @@ $r      = create( array( 'lang' => 'pl', 'tags' => array( '2024' ) ) );
 check( 'a tag with no translation in that language is unknown', is_wp_error( $r ) && 'unknown_term' === $r->code && $before === inserted_count() );
 $r = create( array( 'lang' => 'pl' ) );
 check( 'the language is set on the draft', 'pl' === ( $GLOBALS['languages'][ $r['post_id'] ] ?? null ) && 'pl' === $r['lang'] && array() === $r['warnings'] );
+
+// ---------------------------------------------------------------------------------------------------------
+// Errors as an MCP client gets them (the adapter sends only the message) and find-posts dates
+// ---------------------------------------------------------------------------------------------------------
+
+$e = Spoko_Content_MCP::error_for_client( new WP_Error( 'draft_exists', 'Post 5 exists.', array( 'post_id' => 5, 'status' => 'draft' ) ), array(), 'spoko-content-create-draft' );
+check( 'an error reaches the client as JSON with its code and data', is_wp_error( $e ) && array( 'code' => 'draft_exists', 'message' => 'Post 5 exists.', 'data' => array( 'post_id' => 5, 'status' => 'draft' ) ) === json_decode( $e->message, true ) && 'draft_exists' === $e->code );
+$e = Spoko_Content_MCP::error_for_client( new WP_Error( 'stale_hash', 'Read the post again.' ), array(), 'spoko-content-replace-block' );
+check( 'no data, no data key', array( 'code' => 'stale_hash', 'message' => 'Read the post again.' ) === json_decode( $e->message, true ) );
+$other = new WP_Error( 'x', 'Other plugin.' );
+check( "another server's tools are left alone", $other === Spoko_Content_MCP::error_for_client( $other, array(), 'acme-tool' ) );
+check( 'a result that is not an error is left alone', array( 'saved' => true ) === Spoko_Content_MCP::error_for_client( array( 'saved' => true ), array(), 'spoko-content-create-draft' ) );
+
+$draft = new WP_Post( (object) array( 'post_modified' => '2026-12-01 13:05:00', 'post_modified_gmt' => '0000-00-00 00:00:00' ) );
+check( 'a never-edited draft gets its modified date from local time', '2026-12-01 12:05:00' === private_call( 'modified_gmt', $draft ) );
+$edited = new WP_Post( (object) array( 'post_modified' => '2026-12-01 13:05:00', 'post_modified_gmt' => '2026-12-01 12:05:00' ) );
+check( 'a GMT date that is set is kept', '2026-12-01 12:05:00' === private_call( 'modified_gmt', $edited ) );
 
 // ---------------------------------------------------------------------------------------------------------
 // The constant turns it off (defined last: a constant cannot be undefined again).
