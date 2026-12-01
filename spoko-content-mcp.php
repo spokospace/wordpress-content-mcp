@@ -32,9 +32,25 @@ final class Spoko_Content_MCP {
 	const VERSION = '2.1.1';
 
 	/**
-	 * Option name prefix of the per-post write lock rows (the post ID follows).
+	 * Option name prefix of the write lock rows: the post ID follows, or "src_" and a hash of the source key for
+	 * create-draft.
 	 */
 	const LOCK_PREFIX = '_spoko_content_mcp_lock_';
+
+	/**
+	 * Post meta: the caller's source_key of a draft made by create-draft (e.g. the Markdown file's path).
+	 */
+	const SOURCE_KEY_META = '_spoko_content_mcp_source_key';
+
+	/**
+	 * Post meta: Unix time at which create-draft made the post.
+	 */
+	const CREATED_META = '_spoko_content_mcp_created';
+
+	/**
+	 * Post types the tools work on.
+	 */
+	const POST_TYPES = array( 'post', 'page' );
 
 	/**
 	 * Seconds after which a write lock counts as left behind by a request that died.
@@ -54,7 +70,8 @@ final class Spoko_Content_MCP {
 	private static $lock_wait = 10.0;
 
 	/**
-	 * The write lock this request holds while a write runs: array( post ID, token ), or null.
+	 * The write lock this request holds while a write runs: array( lock key, token ), or null. The key is the post
+	 * ID (as a string) or "src_<hash>" for create-draft.
 	 *
 	 * @var array|null
 	 */
@@ -154,7 +171,7 @@ final class Spoko_Content_MCP {
 			'description' => 'Validate and return the result without saving.',
 		);
 
-		return array(
+		$abilities = array(
 			'spoko-content/find-posts'    => array(
 				'label'               => 'Find posts',
 				'description'         => 'Search posts and pages by title text, slug or ID. Returns IDs, titles, status and links.',
@@ -167,7 +184,7 @@ final class Spoko_Content_MCP {
 						),
 						'post_type' => array(
 							'type' => 'string',
-							'enum' => array( 'post', 'page', 'any' ),
+							'enum' => array_merge( self::POST_TYPES, array( 'any' ) ),
 						),
 						'limit'     => array(
 							'type'    => 'integer',
@@ -380,6 +397,79 @@ final class Spoko_Content_MCP {
 				'meta'                => array( 'annotations' => self::read_only() ),
 			),
 		);
+
+		if ( self::create_drafts_enabled() ) {
+			$terms                                   = array(
+				'type'     => 'array',
+				'items'    => array( 'type' => array( 'string', 'integer' ) ),
+				'maxItems' => 50,
+			);
+			$abilities['spoko-content/create-draft'] = array(
+				'label'               => 'Create draft',
+				'description'         => 'Create a new post or page as a DRAFT from block markup. It never publishes: a person reviews and publishes the draft in WordPress. To turn a Markdown file into a draft, convert the body to block markup first (core/paragraph, core/heading, core/list with core/list-item inner blocks, core/quote, core/code with escaped content, core/table, core/image, core/separator) and map the front matter to the fields: title, slug, excerpt (or description), categories, tags, featured_media (an attachment ID from find-media), lang. Front matter keys such as date, draft, author or layout have no field and are ignored. Images must already be in the media library (find-media). Send source_key (e.g. the file path) so a retried call does not create a second draft. The response has content_hash for further edits with the block tools, and edit_link and preview_link for the person.',
+				'input_schema'        => array(
+					'type'                 => 'object',
+					'properties'           => array(
+						'post_type'      => array(
+							'type' => 'string',
+							'enum' => self::POST_TYPES,
+						),
+						'title'          => array(
+							'type'      => 'string',
+							'minLength' => 1,
+							'maxLength' => 300,
+						),
+						'markup'         => $markup,
+						'slug'           => array(
+							'type'      => 'string',
+							'maxLength' => 200,
+						),
+						'excerpt'        => array(
+							'type'      => 'string',
+							'maxLength' => 1000,
+						),
+						'categories'     => array_merge( $terms, array( 'description' => 'Existing categories by name, slug or ID. Posts only.' ) ),
+						'tags'           => array_merge( $terms, array( 'description' => 'Existing tags by name, slug or ID. Posts only.' ) ),
+						'featured_media' => array(
+							'type'        => 'integer',
+							'description' => 'Attachment ID of an image from the media library.',
+							'minimum'     => 1,
+						),
+						'lang'           => array(
+							'type'        => 'string',
+							'description' => 'Polylang language slug, e.g. "pl". Ignored when Polylang is not active.',
+							'maxLength'   => 20,
+						),
+						'source_key'     => array(
+							'type'        => 'string',
+							'description' => 'Stable identifier of the source, e.g. the Markdown file path. A second create with the same key returns draft_exists with the existing post_id.',
+							'minLength'   => 1,
+							'maxLength'   => 191,
+						),
+						'dry_run'        => $dry_run,
+					),
+					'required'             => array( 'title', 'markup' ),
+					// No status, date or author: the draft status is fixed and the author is the current user.
+					'additionalProperties' => false,
+				),
+				'execute_callback'    => array( __CLASS__, 'create_draft' ),
+				'permission_callback' => array( __CLASS__, 'can_create_input_post' ),
+				'meta'                => array( 'annotations' => self::write( false ) ),
+			);
+		}
+
+		return $abilities;
+	}
+
+	/**
+	 * Whether create-draft is registered. On by default; a site turns it off with the constant
+	 * SPOKO_CONTENT_MCP_CREATE_DRAFTS (false) or the filter spoko_content_mcp_create_drafts. It is read when the
+	 * abilities and the MCP server are registered, which can happen before the user is known, so the filter must
+	 * not depend on the current user (use roles and capabilities for that).
+	 */
+	private static function create_drafts_enabled(): bool {
+		$enabled = ! defined( 'SPOKO_CONTENT_MCP_CREATE_DRAFTS' ) || SPOKO_CONTENT_MCP_CREATE_DRAFTS;
+		return (bool) apply_filters( 'spoko_content_mcp_create_drafts', $enabled );
 	}
 
 	/* ---------------------------------------------------------------------
@@ -413,6 +503,19 @@ final class Spoko_Content_MCP {
 		return $post_id > 0 && current_user_can( 'edit_post', $post_id );
 	}
 
+	/**
+	 * Permission check for create-draft: the post type's create_posts capability (edit_posts for posts,
+	 * edit_pages for pages). publish_posts is never needed, since the status is always draft.
+	 *
+	 * @param array $input Ability input.
+	 * @return bool
+	 */
+	public static function can_create_input_post( $input = array() ): bool {
+		$type   = isset( $input['post_type'] ) ? (string) $input['post_type'] : 'post';
+		$object = in_array( $type, self::POST_TYPES, true ) ? get_post_type_object( $type ) : null;
+		return $object && current_user_can( $object->cap->create_posts );
+	}
+
 	/* ---------------------------------------------------------------------
 	 * Read abilities
 	 * ------------------------------------------------------------------- */
@@ -423,7 +526,7 @@ final class Spoko_Content_MCP {
 	 */
 	public static function find_posts( $input = array() ): array {
 		$search = trim( (string) $input['search'] );
-		$type   = isset( $input['post_type'] ) && 'any' !== $input['post_type'] ? $input['post_type'] : array( 'post', 'page' );
+		$type   = isset( $input['post_type'] ) && 'any' !== $input['post_type'] ? $input['post_type'] : self::POST_TYPES;
 		$limit  = isset( $input['limit'] ) ? (int) $input['limit'] : 10;
 		$args   = array(
 			'post_type'      => $type,
@@ -558,9 +661,8 @@ final class Spoko_Content_MCP {
 
 		$results = array();
 		foreach ( get_posts( $args ) as $attachment ) {
-			// As the REST API: a file is listed when the user can read it or the post it belongs to, so the files of
-			// other users' drafts and private posts stay hidden.
-			if ( ! current_user_can( 'read_post', $attachment->ID ) && ! ( $attachment->post_parent && current_user_can( 'read_post', $attachment->post_parent ) ) ) {
+			// The files of other users' drafts and private posts stay hidden.
+			if ( ! self::can_read_attachment( $attachment ) ) {
 				continue;
 			}
 			$item = array(
@@ -998,6 +1100,445 @@ final class Spoko_Content_MCP {
 	}
 
 	/**
+	 * create-draft: inserts a new post or page with status draft from block markup the agent wrote (e.g. converted
+	 * from Markdown). Everything is checked before the insert, so a refused call leaves nothing behind. The status
+	 * is not an input: publishing stays with a person.
+	 *
+	 * @param array $input Ability input.
+	 * @return array|WP_Error
+	 */
+	public static function create_draft( $input = array() ) {
+		$type       = isset( $input['post_type'] ) ? (string) $input['post_type'] : 'post';
+		$dry_run    = ! empty( $input['dry_run'] );
+		$source_key = isset( $input['source_key'] ) ? (string) $input['source_key'] : '';
+
+		// A retried call is what source_key is for: answer it before any other work. Checked again under the lock.
+		$exists = self::source_key_taken( $type, $source_key );
+		if ( $exists ) {
+			return $exists;
+		}
+
+		$title = trim( wp_strip_all_tags( (string) $input['title'] ) );
+		if ( '' === $title ) {
+			return new WP_Error( 'no_title', 'The title is empty.' );
+		}
+
+		// The post as it will be, for the HTML filter and its filters, which take a WP_Post.
+		$draft    = new WP_Post(
+			(object) array(
+				'ID'          => 0,
+				'post_type'   => $type,
+				'post_status' => 'draft',
+				'post_author' => get_current_user_id(),
+				'filter'      => 'raw',
+			)
+		);
+		$prepared = self::prepare_agent_markup( (string) $input['markup'], $draft );
+		if ( is_wp_error( $prepared ) ) {
+			return $prepared;
+		}
+		list( $blocks, $markup_filtered ) = $prepared;
+		// A blank line between top-level blocks, as the editor saves them, so get-outline paths count as for any post.
+		$content  = implode( "\n\n", array_map( 'serialize_block', $blocks ) );
+		$tree     = parse_blocks( $content );
+		$problems = self::find_problems( $content, $tree );
+		if ( $problems ) {
+			return new WP_Error( 'invalid_result', 'The markup has broken block structure: ' . implode( ' | ', $problems ) );
+		}
+
+		$warnings = array();
+		$lang     = isset( $input['lang'] ) ? trim( (string) $input['lang'] ) : '';
+		if ( '' !== $lang ) {
+			if ( ! function_exists( 'pll_set_post_language' ) ) {
+				$warnings[] = array(
+					'code'    => 'polylang_inactive',
+					'message' => 'Polylang is not active, so lang was ignored.',
+				);
+				$lang       = '';
+			} else {
+				$languages = (array) pll_languages_list( array( 'fields' => 'slug' ) );
+				if ( ! in_array( $lang, $languages, true ) ) {
+					return new WP_Error( 'unknown_language', sprintf( 'Unknown language "%s". Use one of: %s.', $lang, implode( ', ', $languages ) ) );
+				}
+			}
+		}
+
+		// After lang: on a Polylang site the terms are taken in the draft's language.
+		$terms = self::resolve_draft_terms( $type, $input, $lang );
+		if ( is_wp_error( $terms ) ) {
+			return $terms;
+		}
+
+		$featured = isset( $input['featured_media'] ) ? (int) $input['featured_media'] : 0;
+		if ( $featured ) {
+			$bad = self::check_featured_media( $featured, $type );
+			if ( $bad ) {
+				return $bad;
+			}
+		}
+
+		$slug = isset( $input['slug'] ) ? sanitize_title( (string) $input['slug'] ) : '';
+		if ( '' === $slug && isset( $input['slug'] ) && '' !== trim( (string) $input['slug'] ) ) {
+			return new WP_Error( 'bad_slug', 'The slug has no characters a URL can use. Send letters, digits or hyphens, or leave it out.' );
+		}
+		if ( '' !== $slug ) {
+			// WordPress makes a draft's slug unique only when it is published (the second one gets "-2"): say so now.
+			$taken = self::find_one_post(
+				array(
+					'name'      => $slug,
+					'post_type' => $type,
+					'fields'    => 'ids',
+				)
+			);
+			if ( $taken ) {
+				$warnings[] = array(
+					'code'    => 'slug_taken',
+					'post_id' => (int) $taken,
+					'message' => sprintf( 'Post %d already uses this slug; WordPress adds a suffix when the draft is published.', (int) $taken ),
+				);
+			}
+		}
+
+		self::collect_block_warnings( $tree, array(), $warnings );
+
+		$meta = array( self::CREATED_META => time() );
+		if ( '' !== $source_key ) {
+			$meta[ self::SOURCE_KEY_META ] = $source_key;
+		}
+		$postarr = array(
+			'post_type'    => $type,
+			'post_status'  => 'draft',
+			'post_author'  => get_current_user_id(),
+			'post_title'   => $title,
+			'post_content' => $content,
+			'post_excerpt' => isset( $input['excerpt'] ) ? trim( wp_strip_all_tags( (string) $input['excerpt'] ) ) : '',
+			'meta_input'   => $meta,
+		);
+		if ( '' !== $slug ) {
+			$postarr['post_name'] = $slug;
+		}
+		if ( ! empty( $terms['category'] ) ) {
+			$postarr['post_category'] = $terms['category'];
+		}
+		if ( ! empty( $terms['post_tag'] ) ) {
+			// Term IDs, not names: names would create missing tags.
+			$postarr['tags_input'] = $terms['post_tag'];
+		}
+
+		$result = array(
+			'post_type'                => $type,
+			'title'                    => $title,
+			'slug'                     => '' === $slug ? null : $slug,
+			'categories'               => $terms['category'] ?? array(),
+			'tags'                     => $terms['post_tag'] ?? array(),
+			'featured_media'           => $featured ? $featured : null,
+			'lang'                     => '' === $lang ? null : $lang,
+			'content_hash'             => self::hash( $content ),
+			'content_filtered_on_save' => $markup_filtered,
+			'warnings'                 => $warnings,
+		);
+
+		// Two creates with one source_key must not both pass the duplicate check: they take a lock on the key. A dry
+		// run saves nothing and takes none.
+		return self::with_lock(
+			'' === $source_key || $dry_run ? null : self::source_lock_key( $type, $source_key ),
+			static function () use ( $type, $source_key, $dry_run, $postarr, $featured, $lang, $result ) {
+				$exists = self::source_key_taken( $type, $source_key );
+				if ( $exists ) {
+					return $exists;
+				}
+				if ( $dry_run ) {
+					return array(
+						'dry_run' => true,
+						'saved'   => false,
+					) + $result;
+				}
+
+				$lost = self::check_lock();
+				if ( $lost ) {
+					return $lost;
+				}
+				$post_id = wp_insert_post( wp_slash( $postarr ), true );
+				if ( is_wp_error( $post_id ) ) {
+					return $post_id;
+				}
+				if ( $featured && ! set_post_thumbnail( $post_id, $featured ) ) {
+					$result['featured_media'] = null;
+					$result['warnings'][]     = array(
+						'code'    => 'featured_media_not_set',
+						'message' => sprintf( 'WordPress did not set attachment %d as the featured image.', $featured ),
+					);
+				}
+				if ( '' !== $lang ) {
+					pll_set_post_language( $post_id, $lang );
+				}
+
+				$saved = get_post( $post_id );
+				$hash  = self::hash( $saved->post_content );
+				if ( 'draft' !== $saved->post_status ) {
+					// A plugin hooked on wp_insert_post_data changed it. Report it; undoing it is the person's call.
+					$result['warnings'][] = array(
+						'code'    => 'status_changed',
+						'message' => sprintf( 'Another plugin changed the status to "%s" on save.', $saved->post_status ),
+					);
+				}
+				// True when HTML filtering changed what the agent sent, or WordPress changed the content on save.
+				$result['content_filtered_on_save'] = $result['content_filtered_on_save'] || $hash !== $result['content_hash'];
+				$result['content_hash']             = $hash;
+
+				return array(
+					'saved'        => true,
+					'post_id'      => $post_id,
+					'status'       => $saved->post_status,
+					'edit_link'    => get_edit_post_link( $post_id, 'raw' ),
+					'preview_link' => get_preview_post_link( $saved ),
+				) + $result;
+			}
+		);
+	}
+
+	/**
+	 * Whether a lock row name belongs to a create-draft source_key rather than a post.
+	 */
+	private static function is_source_lock( string $name ): bool {
+		return 0 === strpos( $name, self::LOCK_PREFIX . 'src_' );
+	}
+
+	/**
+	 * Lock key of a create-draft source_key, per post type.
+	 */
+	private static function source_lock_key( string $type, string $source_key ): string {
+		return 'src_' . md5( $type . ':' . $source_key );
+	}
+
+	/**
+	 * draft_exists when create-draft already made a post (in any status but trash) from this source_key.
+	 *
+	 * @return WP_Error|null
+	 */
+	private static function source_key_taken( string $type, string $source_key ) {
+		if ( '' === $source_key ) {
+			return null;
+		}
+		$existing = self::find_one_post(
+			array(
+				'post_type'              => $type,
+				'update_post_meta_cache' => false,
+				'update_post_term_cache' => false,
+				// phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query -- one meta_key lookup per create.
+				'meta_query'             => array(
+					array(
+						'key'   => self::SOURCE_KEY_META,
+						'value' => $source_key,
+					),
+				),
+			)
+		);
+		if ( ! $existing ) {
+			return null;
+		}
+		if ( ! current_user_can( 'edit_post', $existing->ID ) ) {
+			// Someone else's post: refuse without telling its ID or status.
+			return new WP_Error( 'draft_exists', 'Another user already created a post from this source_key. Use a different source_key.' );
+		}
+		return new WP_Error(
+			'draft_exists',
+			sprintf( 'Post %d (status %s) was already created from this source_key. Edit it with the block tools instead.', $existing->ID, $existing->post_status ),
+			array(
+				'post_id' => $existing->ID,
+				'status'  => $existing->post_status,
+			)
+		);
+	}
+
+	/**
+	 * The first post matching $args in any status but trash and in every Polylang language.
+	 *
+	 * @return WP_Post|int|null A post, or an ID with 'fields' => 'ids'.
+	 */
+	private static function find_one_post( array $args ) {
+		$found = get_posts(
+			$args + array(
+				'post_status'    => 'any',
+				'posts_per_page' => 1,
+				'lang'           => '', // Polylang: every language, not only the current one.
+			)
+		);
+		return $found ? $found[0] : null;
+	}
+
+	/**
+	 * Resolves create-draft's categories and tags to the IDs of existing terms. Terms are never created here. With
+	 * Polylang and a lang, a translated term counts only through its translation in that language.
+	 *
+	 * @return array<string, int[]>|WP_Error Term IDs per taxonomy, or unknown_term / cannot_assign_terms.
+	 */
+	private static function resolve_draft_terms( string $type, array $input, string $lang = '' ) {
+		$resolved = array();
+		$unknown  = array();
+		foreach ( array(
+			'categories' => 'category',
+			'tags'       => 'post_tag',
+		) as $field => $taxonomy ) {
+			if ( empty( $input[ $field ] ) ) {
+				continue;
+			}
+			$object = get_taxonomy( $taxonomy );
+			if ( ! $object || ! is_object_in_taxonomy( $type, $taxonomy ) ) {
+				$unknown[ $field ] = array_map( 'strval', $input[ $field ] );
+				continue;
+			}
+			// The same rule wp_insert_post() applies to tax_input.
+			if ( ! current_user_can( $object->cap->assign_terms ) ) {
+				return new WP_Error( 'cannot_assign_terms', sprintf( 'You are not allowed to assign %s.', $field ) );
+			}
+			foreach ( $input[ $field ] as $entry ) {
+				$term_id = self::find_term_id( $entry, $taxonomy );
+				if ( $term_id && '' !== $lang && function_exists( 'pll_get_term' ) && pll_get_term_language( $term_id ) ) {
+					// A translated term: use its translation in the draft's language, or none, never another language's.
+					$term_id = (int) pll_get_term( $term_id, $lang );
+				}
+				if ( $term_id ) {
+					$resolved[ $taxonomy ][ $term_id ] = $term_id;
+				} else {
+					$unknown[ $field ][] = (string) $entry;
+				}
+			}
+		}
+		if ( $unknown ) {
+			$list = array();
+			foreach ( $unknown as $field => $entries ) {
+				$list[] = $field . ': ' . implode( ', ', $entries );
+			}
+			return new WP_Error( 'unknown_term', 'These terms do not exist, and this tool does not create terms. ' . implode( '; ', $list ) . '.', array( 'unknown' => $unknown ) );
+		}
+		return array_map( 'array_values', $resolved );
+	}
+
+	/**
+	 * An existing term: by ID for an integer; by slug, then name, then ID for a string (a tag may be called "2024").
+	 *
+	 * @param int|string $entry    Term ID, slug or name.
+	 * @param string     $taxonomy Taxonomy.
+	 * @return int Term ID, or 0.
+	 */
+	private static function find_term_id( $entry, string $taxonomy ): int {
+		$entry = is_int( $entry ) ? $entry : trim( (string) $entry );
+		$term  = '' === $entry ? null : term_exists( $entry, $taxonomy );
+		if ( ! $term && is_string( $entry ) && ctype_digit( $entry ) ) {
+			$term = term_exists( (int) $entry, $taxonomy );
+		}
+		return $term ? (int) $term['term_id'] : 0;
+	}
+
+	/**
+	 * create-draft's featured image: an image in the media library that the user may read, for a post type with
+	 * featured images.
+	 *
+	 * @return WP_Error|null
+	 */
+	private static function check_featured_media( int $id, string $type ) {
+		$attachment = get_post( $id );
+		// One message for missing and unreadable files, so the error does not tell which IDs exist.
+		if ( ! $attachment || 'attachment' !== $attachment->post_type || ! wp_attachment_is_image( $id ) || ! self::can_read_attachment( $attachment ) ) {
+			return new WP_Error( 'bad_media', sprintf( 'Attachment %d is not an image in the media library you can use. Find one with find-media.', $id ) );
+		}
+		if ( ! post_type_supports( $type, 'thumbnail' ) ) {
+			return new WP_Error( 'bad_media', sprintf( 'The post type "%s" has no featured image.', $type ) );
+		}
+		return null;
+	}
+
+	/**
+	 * As the REST API: a file is readable when the user can read it or the post it belongs to.
+	 *
+	 * @param WP_Post $attachment Attachment.
+	 */
+	private static function can_read_attachment( $attachment ): bool {
+		return current_user_can( 'read_post', $attachment->ID ) || ( $attachment->post_parent && current_user_can( 'read_post', $attachment->post_parent ) );
+	}
+
+	/**
+	 * Warnings about new content that the structure check lets through: blocks this site does not know (the editor
+	 * would show them as unsupported) and images outside the media library.
+	 *
+	 * @param array $blocks   Parsed blocks.
+	 * @param int[] $prefix   Path of the parent.
+	 * @param array $warnings Collected warnings.
+	 */
+	private static function collect_block_warnings( array $blocks, array $prefix, array &$warnings ): void {
+		$registry = WP_Block_Type_Registry::get_instance();
+		foreach ( $blocks as $i => $block ) {
+			$path = array_merge( $prefix, array( $i ) );
+			$name = $block['blockName'];
+			if ( $name && ! $registry->is_registered( $name ) ) {
+				$warnings[] = array(
+					'code'    => 'unknown_block',
+					'path'    => implode( '.', $path ),
+					'block'   => $name,
+					'message' => sprintf( 'This site has no block type "%s"; the editor will show it as unsupported.', $name ),
+				);
+			}
+			if ( 'core/image' === $name ) {
+				$id = isset( $block['attrs']['id'] ) ? (int) $block['attrs']['id'] : 0;
+				// The same src rule as link-images.
+				$src = preg_match( '/<img\b[^>]*\bsrc="([^"]+)"/i', $block['innerHTML'], $m ) ? html_entity_decode( $m[1] ) : '';
+				if ( $id ) {
+					$in_library = 'attachment' === get_post_type( $id );
+				} else {
+					$in_library = '' === $src || self::is_library_url( $src );
+				}
+				if ( ! $in_library ) {
+					$warnings[] = array(
+						'code'    => 'image_not_in_library',
+						'path'    => implode( '.', $path ),
+						'url'     => $src,
+						'message' => $id ? sprintf( 'Image %d is not in the media library.', $id ) : 'This image is not in the media library.',
+					);
+				}
+			}
+			self::collect_block_warnings( $block['innerBlocks'], $path, $warnings );
+		}
+	}
+
+	/**
+	 * Whether a URL points into the media library: under the uploads base, a media alias or the public media base
+	 * (the address link-images writes on headless sites), also as a root-relative path.
+	 */
+	private static function is_library_url( string $url ): bool {
+		if ( '/' === substr( $url, 0, 1 ) && '//' !== substr( $url, 0, 2 ) ) {
+			$url = home_url( $url );
+		}
+		if ( null !== self::media_path( $url ) ) {
+			return true;
+		}
+		$public = preg_replace( '#^https?:#i', '', self::public_media_base() );
+		return '' !== $public && 0 === stripos( preg_replace( '#^https?:#i', '', $url ), $public . '/' );
+	}
+
+	/**
+	 * The agent's markup, ready to use: HTML-filtered unless the site allows unfiltered HTML (the agent's markup is
+	 * untrusted, and only what it sends is filtered), then parsed, refusing HTML outside block comments.
+	 *
+	 * @param string  $markup Markup the agent sent.
+	 * @param WP_Post $post   Post it is for (an unsaved one for create-draft).
+	 * @return array|WP_Error array( blocks, whether the filter changed the markup ).
+	 */
+	private static function prepare_agent_markup( string $markup, $post ) {
+		$filtered = false;
+		if ( ! self::allow_unfiltered_html( $post ) ) {
+			// Filtered the way WordPress filters authors without unfiltered_html, plus the embeds and drawings that
+			// cannot run scripts (agent_html()). The rest of the post, the title and the excerpt stay as they are, so
+			// HTML a trusted user put elsewhere in the post is not touched.
+			$clean    = self::filter_agent_markup( $markup, $post );
+			$filtered = $clean !== $markup;
+			$markup   = $clean;
+		}
+		$blocks = self::parse_markup( $markup );
+		return is_wp_error( $blocks ) ? $blocks : array( $blocks, $filtered );
+	}
+
+	/**
 	 * Shared write flow: load, check hash, parse new markup, apply, validate, save.
 	 *
 	 * @param array    $input        Ability input.
@@ -1020,20 +1561,11 @@ final class Spoko_Content_MCP {
 				$new_blocks      = array();
 				$markup_filtered = false;
 				if ( $needs_markup ) {
-					$markup = (string) $input['markup'];
-					if ( ! self::allow_unfiltered_html( $post ) ) {
-						// The agent's markup is untrusted HTML: filter it the way WordPress filters authors without
-						// unfiltered_html, plus the embeds and drawings that cannot run scripts (agent_html()). Only
-						// what the agent sends: the rest of the post, the title and the excerpt stay as they are, so
-						// HTML a trusted user put elsewhere in the post is not touched.
-						$filtered        = self::filter_agent_markup( $markup, $post );
-						$markup_filtered = $filtered !== $markup;
-						$markup          = $filtered;
+					$prepared = self::prepare_agent_markup( (string) $input['markup'], $post );
+					if ( is_wp_error( $prepared ) ) {
+						return $prepared;
 					}
-					$new_blocks = self::parse_markup( $markup );
-					if ( is_wp_error( $new_blocks ) ) {
-						return $new_blocks;
-					}
+					list( $new_blocks, $markup_filtered ) = $prepared;
 				}
 
 				$blocks = $apply( $blocks, $indexes, $new_blocks );
@@ -1059,31 +1591,48 @@ final class Spoko_Content_MCP {
 	private static function locked_write( array $input, callable $write ) {
 		$post_id = (int) $input['post_id'];
 		// A dry run saves nothing, so it takes no lock and never waits for one.
-		$token = empty( $input['dry_run'] ) ? self::acquire_lock( $post_id ) : null;
+		return self::with_lock(
+			empty( $input['dry_run'] ) ? (string) $post_id : null,
+			static function () use ( $input, $post_id, $write ) {
+				// Read the content as it is in the database now, not a copy cached before the lock.
+				wp_cache_delete( $post_id, 'posts' );
+				$post = self::load_post( $input );
+				if ( is_wp_error( $post ) ) {
+					return $post;
+				}
+				$stale = self::check_hash( $post, $input );
+				if ( $stale ) {
+					return $stale;
+				}
+				return $write( $post );
+			}
+		);
+	}
+
+	/**
+	 * Runs $work while holding the write lock $key (a post ID, or "src_<hash>" for create-draft), then releases it.
+	 * A null key runs $work without a lock.
+	 *
+	 * @param string|null $key  Lock key, or null for no lock.
+	 * @param callable    $work Returns the result array or a WP_Error.
+	 * @return array|WP_Error
+	 */
+	private static function with_lock( $key, callable $work ) {
+		$token = null === $key ? null : self::acquire_lock( $key );
 		if ( is_wp_error( $token ) ) {
 			return $token;
 		}
 		// A write can run inside another write's save (a save_post hook calling a tool on another post): keep the
 		// outer write's lock state and put it back afterwards.
 		$outer      = self::$lock;
-		self::$lock = null === $token ? null : array( $post_id, $token );
+		self::$lock = null === $token ? null : array( $key, $token );
 		try {
-			// Read the content as it is in the database now, not a copy cached before the lock.
-			wp_cache_delete( $post_id, 'posts' );
-			$post = self::load_post( $input );
-			if ( is_wp_error( $post ) ) {
-				return $post;
-			}
-			$stale = self::check_hash( $post, $input );
-			if ( $stale ) {
-				return $stale;
-			}
-			return $write( $post );
+			return $work();
 		} finally {
 			if ( null !== self::$lock ) {
 				// The token check_lock() renewed, when it did.
-				list( $locked_post, $current_token ) = self::$lock;
-				self::release_lock( $locked_post, $current_token );
+				list( $locked_key, $current_token ) = self::$lock;
+				self::release_lock( $locked_key, $current_token );
 			}
 			self::$lock = $outer;
 		}
@@ -1099,9 +1648,9 @@ final class Spoko_Content_MCP {
 	 *
 	 * @return string|WP_Error The lock token, or post_busy / lock_failed.
 	 */
-	private static function acquire_lock( int $post_id ) {
+	private static function acquire_lock( string $key ) {
 		global $wpdb;
-		$name     = self::LOCK_PREFIX . $post_id;
+		$name     = self::LOCK_PREFIX . $key;
 		$owner    = wp_generate_uuid4();
 		$deadline = microtime( true ) + self::$lock_wait;
 		// A refused insert under contention is expected: keep wpdb from logging it, or printing it into the REST
@@ -1136,7 +1685,7 @@ final class Spoko_Content_MCP {
 			if ( false === $inserted ) {
 				if ( ++$refused >= self::LOCK_MAX_REFUSALS ) {
 					// The database error goes into the error data, which the MCP Adapter logs; errors are suppressed here.
-					return new WP_Error( 'lock_failed', 'Could not take the write lock for this post. Retry in a moment.', array( 'db_error' => $wpdb->last_error ) );
+					return new WP_Error( 'lock_failed', 'Could not take the write lock. Retry in a moment.', array( 'db_error' => $wpdb->last_error ) );
 				}
 				usleep( 50000 );
 				continue;
@@ -1155,6 +1704,9 @@ final class Spoko_Content_MCP {
 			usleep( 100000 );
 		} while ( microtime( true ) < $deadline );
 
+		if ( self::is_source_lock( $name ) ) {
+			return new WP_Error( 'post_busy', 'Another create-draft call with this source_key is still running. Retry in a moment.' );
+		}
 		return new WP_Error( 'post_busy', 'Another write to this post is still running. Read the post again and retry.' );
 	}
 
@@ -1171,8 +1723,8 @@ final class Spoko_Content_MCP {
 			return null;
 		}
 		global $wpdb;
-		list( $post_id, $token ) = self::$lock;
-		$name    = self::LOCK_PREFIX . $post_id;
+		list( $key, $token ) = self::$lock;
+		$name    = self::LOCK_PREFIX . $key;
 		$renewed = time() . ':' . substr( $token, strpos( $token, ':' ) + 1 );
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- compare-and-renew of this request's own lock row.
 		$updated = $wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND option_value = %s", $renewed, $name, $token ) );
@@ -1181,20 +1733,23 @@ final class Spoko_Content_MCP {
 			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- reads the lock row itself, never cached.
 			$held = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $name ) );
 			if ( $held !== $renewed ) {
+				if ( self::is_source_lock( $name ) ) {
+					return new WP_Error( 'lock_lost', 'This create-draft call took too long and another call took over its source_key. Retry; draft_exists tells whether the other call made the draft.' );
+				}
 				return new WP_Error( 'lock_lost', 'This write took too long and another write took over the post. Read the post again and retry.' );
 			}
 		}
-		self::$lock = array( $post_id, $renewed );
+		self::$lock = array( $key, $renewed );
 		return null;
 	}
 
 	/**
-	 * Releases the post's write lock, only when this request still holds it.
+	 * Releases a write lock, only when this request still holds it.
 	 */
-	private static function release_lock( int $post_id, string $token ): void {
+	private static function release_lock( string $key, string $token ): void {
 		global $wpdb;
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- deletes this request's own lock row.
-		$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value = %s", self::LOCK_PREFIX . $post_id, $token ) );
+		$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value = %s", self::LOCK_PREFIX . $key, $token ) );
 	}
 
 	/**
@@ -1674,7 +2229,7 @@ final class Spoko_Content_MCP {
 	 *
 	 * @return string[]
 	 */
-	private static function find_problems( string $content ): array {
+	private static function find_problems( string $content, ?array $blocks = null ): array {
 		$problems = array();
 
 		// Same delimiter pattern as WP_Block_Parser: group 1 marks a closer, group 6 a self-closing (void) block.
@@ -1694,7 +2249,8 @@ final class Spoko_Content_MCP {
 			$problems[] = sprintf( 'Unbalanced block comments: %d opening, %d closing.', $opening, $closing );
 		}
 
-		self::collect_freeform( parse_blocks( $content ), array(), $problems );
+		// The caller's parse of $content, when it has one already.
+		self::collect_freeform( $blocks ?? parse_blocks( $content ), array(), $problems );
 
 		return $problems;
 	}
@@ -1718,7 +2274,7 @@ final class Spoko_Content_MCP {
 	 */
 	private static function load_post( array $input ) {
 		$post = get_post( (int) $input['post_id'] );
-		if ( ! $post || ! in_array( $post->post_type, array( 'post', 'page' ), true ) ) {
+		if ( ! $post || ! in_array( $post->post_type, self::POST_TYPES, true ) ) {
 			return new WP_Error( 'not_found', 'Post not found.' );
 		}
 		return $post;

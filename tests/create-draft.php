@@ -1,0 +1,505 @@
+<?php
+/**
+ * Tests for create-draft with WordPress's real block parser and serializer and stubs for the rest: the draft-only
+ * status, the permission check, HTML filtering, terms, the featured image, source_key duplicates and their lock,
+ * warnings, Polylang and the off switch.
+ *
+ * Run: php tests/create-draft.php /path/to/wordpress spoko-content-mcp.php
+ */
+
+define( 'ABSPATH', $argv[1] . '/' );
+define( 'WPINC', 'wp-includes' );
+
+$GLOBALS['filters'] = array();
+function apply_filters( $tag, $value, ...$args ) { return isset( $GLOBALS['filters'][ $tag ] ) ? $GLOBALS['filters'][ $tag ]( $value, ...$args ) : $value; }
+function add_action() {}
+function add_filter() {}
+function do_action() {}
+function esc_url( $u ) { return $u; }
+function wp_strip_all_tags( $s ) { return trim( strip_tags( $s ) ); }
+function is_wp_error( $x ) { return $x instanceof WP_Error; }
+function wp_slash( $value ) { $GLOBALS['slashed'] = true; return $value; }
+function wp_json_encode( $d, $o = 0 ) { return json_encode( $d, $o ); }
+function plugin_basename( $f ) { return 'spoko-content-mcp/spoko-content-mcp.php'; }
+function wp_generate_uuid4() { return bin2hex( random_bytes( 16 ) ); }
+function wp_cache_delete() {}
+function get_current_user_id() { return 7; }
+function sanitize_title( $s ) { return trim( preg_replace( '/[^a-z0-9]+/', '-', strtolower( $s ) ), '-' ); }
+function wp_get_upload_dir() { return array( 'baseurl' => 'https://cms.example.com/wp-content/uploads' ); }
+function get_edit_post_link( $id, $context ) { return "https://cms.example.com/wp-admin/post.php?post=$id&action=edit"; }
+function get_preview_post_link( $post ) { return "https://cms.example.com/?p={$post->ID}&preview=true"; }
+function post_type_supports( $type, $feature ) { return 'thumbnail' === $feature; }
+function wp_attachment_is_image( $id ) { return isset( $GLOBALS['posts'][ $id ] ) && 0 === strpos( $GLOBALS['posts'][ $id ]->post_mime_type, 'image/' ); }
+function set_post_thumbnail( $post_id, $id ) {
+	if ( ! empty( $GLOBALS['thumbnail_fails'] ) ) {
+		return false;
+	}
+	$GLOBALS['thumbnails'][ $post_id ] = $id;
+	return true;
+}
+function home_url( $path = '' ) { return 'https://cms.example.com' . $path; }
+
+// Capabilities of the current user; read_post is refused for the IDs in $GLOBALS['unreadable'], edit_post for
+// those in $GLOBALS['uneditable'].
+$GLOBALS['caps']       = array( 'edit_posts', 'edit_pages', 'assign_categories', 'assign_post_tags', 'unfiltered_html' );
+$GLOBALS['unreadable'] = array();
+$GLOBALS['uneditable'] = array();
+function current_user_can( $cap, ...$args ) {
+	if ( 'read_post' === $cap ) {
+		return ! in_array( $args[0] ?? 0, $GLOBALS['unreadable'], true );
+	}
+	if ( 'edit_post' === $cap ) {
+		return ! in_array( $args[0] ?? 0, $GLOBALS['uneditable'], true );
+	}
+	return in_array( $cap, $GLOBALS['caps'], true );
+}
+function get_post_type_object( $type ) {
+	$caps = array(
+		'post' => 'edit_posts',
+		'page' => 'edit_pages',
+	);
+	return isset( $caps[ $type ] ) ? (object) array( 'cap' => (object) array( 'create_posts' => $caps[ $type ] ) ) : null;
+}
+
+class WP_Error { public $code; public $message; public $data; function __construct( $c = '', $m = '', $d = '' ) { $this->code = $c; $this->message = $m; $this->data = $d; } function get_error_code() { return $this->code; } }
+class WP_Post {
+	public $ID = 0; public $post_type = 'post'; public $post_status = 'draft'; public $post_content = ''; public $post_title = '';
+	public $post_parent = 0; public $post_mime_type = ''; public $post_name = ''; public $post_author = 0; public $meta = array(); public $filter = '';
+	public function __construct( $post = null ) { foreach ( $post ? get_object_vars( $post ) : array() as $k => $v ) { $this->$k = $v; } }
+}
+// Block types this "site" has registered.
+class WP_Block_Type_Registry {
+	public static function get_instance() { return new self(); }
+	public function is_registered( $name ) { return in_array( $name, array( 'core/paragraph', 'core/heading', 'core/list', 'core/list-item', 'core/image', 'core/group' ), true ); }
+}
+
+// kses: the HTML filter the plugin runs on agent markup. Both stand-ins remove <script> elements; wp_kses() is the
+// wider list for users with unfiltered_html (tested with real kses in tests/agent-html.php).
+$GLOBALS['kses_calls'] = array();
+function wp_kses_post( $html ) { $GLOBALS['kses_calls'][] = 'kses_post'; return preg_replace( '#<script\b.*?</script>#is', '', $html ); }
+function wp_kses( $html, $allowed ) { $GLOBALS['kses_calls'][] = 'kses'; return preg_replace( '#<script\b.*?</script>#is', '', $html ); }
+function wp_kses_allowed_html( $context ) { return array(); }
+
+// Taxonomies and terms.
+$GLOBALS['terms'] = array(
+	'category' => array( array( 3, 'News', 'news' ), array( 4, 'Volkswagen Polo', 'volkswagen-polo' ) ),
+	'post_tag' => array( array( 10, 'seo', 'seo' ), array( 11, '2024', 'year-2024' ), array( 2024, 'other', 'other' ), array( 12, 'seo', 'seo-pl' ) ),
+);
+function get_taxonomy( $taxonomy ) {
+	$assign = array(
+		'category' => 'assign_categories',
+		'post_tag' => 'assign_post_tags',
+	);
+	return isset( $assign[ $taxonomy ] ) ? (object) array( 'cap' => (object) array( 'assign_terms' => $assign[ $taxonomy ] ) ) : false;
+}
+function is_object_in_taxonomy( $type, $taxonomy ) { return 'post' === $type; }
+// As core: an integer is an ID; a string is a slug (sanitized), then a name.
+function term_exists( $term, $taxonomy ) {
+	foreach ( $GLOBALS['terms'][ $taxonomy ] as $row ) {
+		if ( is_int( $term ) ? $row[0] === $term : ( $row[2] === sanitize_title( $term ) ) ) {
+			return array( 'term_id' => (string) $row[0], 'term_taxonomy_id' => (string) $row[0] );
+		}
+	}
+	foreach ( is_int( $term ) ? array() : $GLOBALS['terms'][ $taxonomy ] as $row ) {
+		if ( $row[1] === $term ) {
+			return array( 'term_id' => (string) $row[0], 'term_taxonomy_id' => (string) $row[0] );
+		}
+	}
+	return null;
+}
+
+// Posts: an in-memory table. wp_insert_post() records what it got; $GLOBALS['insert'] = 'error' makes it fail and
+// $GLOBALS['force_status'] stands in for a plugin that changes the status on save.
+$GLOBALS['posts']    = array();
+$GLOBALS['inserted'] = array();
+$GLOBALS['next_id']  = 100;
+function get_post_type( $id ) { return isset( $GLOBALS['posts'][ $id ] ) ? $GLOBALS['posts'][ $id ]->post_type : false; }
+function get_post( $id ) { return isset( $GLOBALS['posts'][ $id ] ) ? clone $GLOBALS['posts'][ $id ] : null; }
+function wp_insert_post( $postarr, $wp_error = false ) {
+	if ( 'error' === ( $GLOBALS['insert'] ?? '' ) ) {
+		return new WP_Error( 'db_insert_error', 'Could not insert post into the database.' );
+	}
+	$GLOBALS['inserted'][] = $postarr;
+	$post                  = new WP_Post();
+	$post->ID              = $GLOBALS['next_id']++;
+	$post->post_type       = $postarr['post_type'];
+	$post->post_status     = $GLOBALS['force_status'] ?? $postarr['post_status'];
+	$post->post_content    = $postarr['post_content'];
+	$post->post_title      = $postarr['post_title'];
+	$post->post_name       = $postarr['post_name'] ?? '';
+	$post->post_author     = $postarr['post_author'];
+	$post->meta            = $postarr['meta_input'];
+	$GLOBALS['posts'][ $post->ID ] = $post;
+	return $post->ID;
+}
+function add_post( $id, $fields ) {
+	$post = new WP_Post( (object) $fields );
+	$post->ID = $id;
+	$GLOBALS['posts'][ $id ] = $post;
+}
+function get_posts( $args ) {
+	$found = array();
+	foreach ( $GLOBALS['posts'] as $post ) {
+		if ( $post->post_type !== $args['post_type'] || 'trash' === $post->post_status ) {
+			continue;
+		}
+		if ( isset( $args['name'] ) && $post->post_name !== $args['name'] ) {
+			continue;
+		}
+		if ( isset( $args['meta_query'] ) && ( $post->meta[ $args['meta_query'][0]['key'] ] ?? null ) !== $args['meta_query'][0]['value'] ) {
+			continue;
+		}
+		$found[] = 'ids' === ( $args['fields'] ?? '' ) ? $post->ID : clone $post;
+	}
+	return $found;
+}
+
+// $wpdb with an in-memory options table, enough for the lock rows.
+class Fake_WPDB {
+	public $options = 'wp_options';
+	public $rows    = array();
+	public $log     = array();
+	public $last_error = '';
+	public function suppress_errors( $on = true ) { return false; }
+	public function prepare( $query, ...$args ) {
+		$i = 0;
+		return preg_replace_callback( '/%s/', function () use ( &$i, $args ) { return "'" . addslashes( (string) $args[ $i++ ] ) . "'"; }, $query );
+	}
+	public function query( $sql ) {
+		$this->log[] = $sql;
+		if ( preg_match( "/^INSERT IGNORE INTO wp_options \\(option_name, option_value, autoload\\) VALUES \\('([^']*)', '([^']*)', 'off'\\)$/", $sql, $m ) ) {
+			if ( isset( $this->rows[ $m[1] ] ) ) {
+				return 0;
+			}
+			$this->rows[ $m[1] ] = $m[2];
+			return 1;
+		}
+		if ( preg_match( "/^UPDATE wp_options SET option_value = '([^']*)' WHERE option_name = '([^']*)' AND option_value = '([^']*)'$/", $sql, $m ) ) {
+			if ( ! isset( $this->rows[ $m[2] ] ) || $this->rows[ $m[2] ] !== $m[3] ) {
+				return 0;
+			}
+			$changed             = $m[1] !== $m[3];
+			$this->rows[ $m[2] ] = $m[1];
+			return $changed ? 1 : 0;
+		}
+		if ( preg_match( "/^DELETE FROM wp_options WHERE option_name = '([^']*)' AND option_value = '([^']*)'$/", $sql, $m ) ) {
+			if ( isset( $this->rows[ $m[1] ] ) && $this->rows[ $m[1] ] === $m[2] ) {
+				unset( $this->rows[ $m[1] ] );
+				return 1;
+			}
+			return 0;
+		}
+		throw new RuntimeException( "Unexpected query: $sql" );
+	}
+	public function get_var( $sql ) {
+		$this->log[] = $sql;
+		if ( preg_match( "/^SELECT option_value FROM wp_options WHERE option_name = '([^']*)'$/", $sql, $m ) ) {
+			return $this->rows[ $m[1] ] ?? null;
+		}
+		throw new RuntimeException( "Unexpected query: $sql" );
+	}
+}
+$GLOBALS['wpdb'] = new Fake_WPDB();
+
+// Polyfills WordPress loads on older PHP (str_starts_with(), str_contains()), so the harness runs on PHP 7.4.
+require ABSPATH . WPINC . '/compat.php';
+require ABSPATH . WPINC . '/class-wp-block-parser-block.php';
+require ABSPATH . WPINC . '/class-wp-block-parser-frame.php';
+require ABSPATH . WPINC . '/class-wp-block-parser.php';
+require ABSPATH . WPINC . '/blocks.php';
+require $argv[2];
+
+$pass = 0;
+$fail = 0;
+function check( $name, $ok ) {
+	global $pass, $fail;
+	echo ( $ok ? 'PASS ' : 'FAIL ' ) . $name . "\n";
+	$ok ? $pass++ : $fail++;
+}
+function private_call( $method, ...$args ) {
+	$m = new ReflectionMethod( 'Spoko_Content_MCP', $method );
+	if ( PHP_VERSION_ID < 80100 ) {
+		$m->setAccessible( true );
+	}
+	return $m->invoke( null, ...$args );
+}
+function para( $text ) {
+	return "<!-- wp:paragraph -->\n<p>$text</p>\n<!-- /wp:paragraph -->";
+}
+function create( array $input ) {
+	return Spoko_Content_MCP::create_draft( $input + array( 'title' => 'Hello', 'markup' => para( 'One' ) ) );
+}
+function warning_codes( $r ) {
+	return array_column( $r['warnings'], 'code' );
+}
+function inserted_count() {
+	return count( $GLOBALS['inserted'] );
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Registration and permission
+// ---------------------------------------------------------------------------------------------------------
+
+$abilities = private_call( 'abilities' );
+$tool      = $abilities['spoko-content/create-draft'] ?? null;
+check( 'create-draft is registered by default', null !== $tool );
+check( 'its schema has no status, date or author field', ! array_intersect( array( 'status', 'post_status', 'date', 'author' ), array_keys( $tool['input_schema']['properties'] ) ) );
+check( 'fields outside the schema are refused', false === $tool['input_schema']['additionalProperties'] );
+check( 'title and markup are required', array( 'title', 'markup' ) === $tool['input_schema']['required'] );
+check( 'markup has the same limit as the other write tools', 1000000 === $tool['input_schema']['properties']['markup']['maxLength'] );
+check( 'not destructive, not read-only', false === $tool['meta']['annotations']['destructive'] && false === $tool['meta']['annotations']['readonly'] );
+check( 'the description says it never publishes', false !== strpos( $tool['description'], 'never publishes' ) );
+
+$GLOBALS['filters']['spoko_content_mcp_create_drafts'] = function () { return false; };
+check( 'the filter turns it off', ! isset( private_call( 'abilities' )['spoko-content/create-draft'] ) );
+unset( $GLOBALS['filters']['spoko_content_mcp_create_drafts'] );
+
+$GLOBALS['caps'] = array( 'edit_posts' );
+check( 'edit_posts may create a post', Spoko_Content_MCP::can_create_input_post( array( 'post_type' => 'post' ) ) );
+check( 'post is the default type', Spoko_Content_MCP::can_create_input_post( array() ) );
+check( 'a page needs edit_pages', ! Spoko_Content_MCP::can_create_input_post( array( 'post_type' => 'page' ) ) );
+check( 'other post types are refused', ! Spoko_Content_MCP::can_create_input_post( array( 'post_type' => 'attachment' ) ) );
+$GLOBALS['caps'] = array();
+check( 'without edit_posts nothing', ! Spoko_Content_MCP::can_create_input_post( array( 'post_type' => 'post' ) ) );
+$GLOBALS['caps'] = array( 'edit_posts', 'edit_pages', 'assign_categories', 'assign_post_tags', 'unfiltered_html' );
+
+// ---------------------------------------------------------------------------------------------------------
+// Creating a draft
+// ---------------------------------------------------------------------------------------------------------
+
+$markup = para( 'One' ) . "\n" . "<!-- wp:heading -->\n<h2 class=\"wp-block-heading\">Two</h2>\n<!-- /wp:heading -->";
+$r      = create( array( 'title' => ' <b>Hello</b> world ', 'markup' => $markup, 'excerpt' => '<i>Short</i>', 'slug' => 'Hello World!', 'status' => 'publish' ) );
+$sent   = end( $GLOBALS['inserted'] );
+$saved  = $GLOBALS['posts'][ $r['post_id'] ];
+check( 'saved as a draft', true === $r['saved'] && 'draft' === $r['status'] && 'draft' === $sent['post_status'] );
+check( 'a status in the input is ignored', 'draft' === $saved->post_status );
+check( 'author is the current user', 7 === $sent['post_author'] );
+check( 'title and excerpt are plain text', 'Hello world' === $sent['post_title'] && 'Short' === $sent['post_excerpt'] );
+check( 'slug sanitized', 'hello-world' === $sent['post_name'] && 'hello-world' === $r['slug'] );
+check( 'blocks separated by a blank line', para( 'One' ) . "\n\n<!-- wp:heading -->\n<h2 class=\"wp-block-heading\">Two</h2>\n<!-- /wp:heading -->" === $saved->post_content );
+check( 'top-level paths are 0 and 2, as get-outline counts them', array( 'core/paragraph', null, 'core/heading' ) === array_column( parse_blocks( $saved->post_content ), 'blockName' ) );
+check( 'content_hash matches the saved content', md5( $saved->post_content ) === $r['content_hash'] );
+check( 'edit and preview links', false !== strpos( $r['edit_link'], 'post=' . $r['post_id'] ) && false !== strpos( $r['preview_link'], 'preview=true' ) );
+check( 'marked as made by the agent', isset( $sent['meta_input']['_spoko_content_mcp_created'] ) && ! isset( $sent['meta_input']['_spoko_content_mcp_source_key'] ) );
+check( 'the insert gets slashed data', ! empty( $GLOBALS['slashed'] ) );
+check( 'no lock without source_key', ! $GLOBALS['wpdb']->log );
+check( 'nothing filtered, no warnings', false === $r['content_filtered_on_save'] && array() === $r['warnings'] );
+
+$r = create( array( 'post_type' => 'page' ) );
+check( 'a page can be created', 'page' === end( $GLOBALS['inserted'] )['post_type'] && true === $r['saved'] );
+
+// Dry run.
+$before = inserted_count();
+$r      = create( array( 'dry_run' => true, 'source_key' => 'posts/dry.md' ) );
+check( 'dry run inserts nothing', $before === inserted_count() && true === $r['dry_run'] && false === $r['saved'] );
+check( 'dry run returns the would-be hash', md5( para( 'One' ) ) === $r['content_hash'] );
+check( 'dry run takes no lock', ! $GLOBALS['wpdb']->log );
+
+// Refusals before anything is inserted.
+$before = inserted_count();
+$r      = create( array( 'title' => '<b></b>' ) );
+check( 'empty title refused', is_wp_error( $r ) && 'no_title' === $r->code );
+$r = create( array( 'markup' => '<p>loose</p>' ) );
+check( 'HTML outside blocks refused', is_wp_error( $r ) && 'freeform_html' === $r->code );
+$r = create( array( 'markup' => '<script>alert(1)</script>' ) );
+check( 'markup that is only a script leaves no blocks', is_wp_error( $r ) && in_array( $r->code, array( 'no_blocks', 'freeform_html' ), true ) );
+check( 'nothing inserted by refused calls', $before === inserted_count() );
+// The content is re-serialized from the parsed blocks, so an unclosed block comes out closed.
+$r = create( array( 'markup' => "<!-- wp:group -->\n<div>" . para( 'x' ) ) );
+check( 'an unclosed block is closed by the serializer', ! is_wp_error( $r ) && array() === private_call( 'find_problems', $GLOBALS['posts'][ $r['post_id'] ]->post_content ) && 1 === substr_count( $GLOBALS['posts'][ $r['post_id'] ]->post_content, '<!-- /wp:group -->' ) );
+
+// ---------------------------------------------------------------------------------------------------------
+// HTML filtering, as for every other write
+// ---------------------------------------------------------------------------------------------------------
+
+$script = "<!-- wp:paragraph -->\n<p>Hi<script>alert(1)</script></p>\n<!-- /wp:paragraph -->";
+$GLOBALS['caps'] = array( 'edit_posts' );
+$GLOBALS['kses_calls'] = array();
+$r = create( array( 'markup' => $script ) );
+check( 'without unfiltered_html: wp_kses_post, script removed', array( 'kses_post' ) === $GLOBALS['kses_calls'] && false === strpos( $GLOBALS['posts'][ $r['post_id'] ]->post_content, '<script>' ) && true === $r['content_filtered_on_save'] );
+$GLOBALS['caps'] = array( 'edit_posts', 'edit_pages', 'assign_categories', 'assign_post_tags', 'unfiltered_html' );
+$GLOBALS['kses_calls'] = array();
+$r = create( array( 'markup' => $script ) );
+check( 'with unfiltered_html: still filtered by default', array( 'kses' ) === $GLOBALS['kses_calls'] && false === strpos( $GLOBALS['posts'][ $r['post_id'] ]->post_content, '<script>' ) );
+$GLOBALS['filters']['spoko_content_mcp_allow_unfiltered_html'] = function ( $allow, $post ) {
+	$GLOBALS['filter_post'] = $post;
+	return true;
+};
+$r = create( array( 'markup' => $script ) );
+check( 'opt-in keeps it', false !== strpos( $GLOBALS['posts'][ $r['post_id'] ]->post_content, '<script>' ) );
+check( 'the filter gets an unsaved WP_Post of the right type', $GLOBALS['filter_post'] instanceof WP_Post && 0 === $GLOBALS['filter_post']->ID && 'post' === $GLOBALS['filter_post']->post_type && 'draft' === $GLOBALS['filter_post']->post_status );
+unset( $GLOBALS['filters']['spoko_content_mcp_allow_unfiltered_html'] );
+
+// ---------------------------------------------------------------------------------------------------------
+// Terms
+// ---------------------------------------------------------------------------------------------------------
+
+$r    = create( array( 'categories' => array( 'News', 'volkswagen-polo', 3 ), 'tags' => array( 'SEO', '2024', 10 ) ) );
+$sent = end( $GLOBALS['inserted'] );
+check( 'categories by name, slug and ID, without duplicates', array( 3, 4 ) === $sent['post_category'] && array( 3, 4 ) === $r['categories'] );
+check( 'tags passed as IDs, so no tag is created; "2024" is a name before an ID', array( 10, 11 ) === $sent['tags_input'] && array( 10, 11 ) === $r['tags'] );
+
+$before = inserted_count();
+$r      = create( array( 'categories' => array( 'News', 'Nope' ), 'tags' => array( 'missing' ) ) );
+check( 'unknown terms refused with the list', is_wp_error( $r ) && 'unknown_term' === $r->code && array( 'categories' => array( 'Nope' ), 'tags' => array( 'missing' ) ) === $r->data['unknown'] );
+$r = create( array( 'post_type' => 'page', 'categories' => array( 'News' ) ) );
+check( 'a page takes no categories', is_wp_error( $r ) && 'unknown_term' === $r->code );
+$GLOBALS['caps'] = array( 'edit_posts' );
+$r = create( array( 'tags' => array( 'seo' ) ) );
+check( 'assigning needs assign_terms', is_wp_error( $r ) && 'cannot_assign_terms' === $r->code );
+$GLOBALS['caps'] = array( 'edit_posts', 'edit_pages', 'assign_categories', 'assign_post_tags', 'unfiltered_html' );
+check( 'nothing inserted when terms are refused', $before === inserted_count() );
+
+// ---------------------------------------------------------------------------------------------------------
+// Featured image
+// ---------------------------------------------------------------------------------------------------------
+
+add_post( 50, array( 'post_type' => 'attachment', 'post_status' => 'inherit', 'post_mime_type' => 'image/jpeg' ) );
+add_post( 51, array( 'post_type' => 'attachment', 'post_status' => 'inherit', 'post_mime_type' => 'application/pdf' ) );
+add_post( 52, array( 'post_type' => 'attachment', 'post_status' => 'inherit', 'post_mime_type' => 'image/png', 'post_parent' => 60 ) );
+$r = create( array( 'featured_media' => 50 ) );
+check( 'featured image set', 50 === ( $GLOBALS['thumbnails'][ $r['post_id'] ] ?? null ) && 50 === $r['featured_media'] );
+$before = inserted_count();
+$r1     = create( array( 'featured_media' => 51 ) );
+$r2     = create( array( 'featured_media' => 999 ) );
+$GLOBALS['unreadable'] = array( 52, 60 );
+$r3 = create( array( 'featured_media' => 52 ) );
+$GLOBALS['unreadable'] = array();
+check( 'a PDF, a missing ID and an unreadable image are all bad_media', is_wp_error( $r1 ) && is_wp_error( $r2 ) && is_wp_error( $r3 ) && array( 'bad_media', 'bad_media', 'bad_media' ) === array( $r1->code, $r2->code, $r3->code ) );
+check( 'one message for missing and unreadable', $r2->message === str_replace( '52', '999', $r3->message ) );
+check( 'nothing inserted for a bad featured image', $before === inserted_count() );
+
+// ---------------------------------------------------------------------------------------------------------
+// source_key: duplicates and the lock
+// ---------------------------------------------------------------------------------------------------------
+
+$GLOBALS['wpdb']->log = array();
+$r1       = create( array( 'source_key' => 'content/posts/a.md' ) );
+$lock_row = '_spoko_content_mcp_lock_src_' . md5( 'post:content/posts/a.md' );
+check( 'source_key stored', 'content/posts/a.md' === $GLOBALS['posts'][ $r1['post_id'] ]->meta['_spoko_content_mcp_source_key'] );
+check( 'the create took the lock on the key and released it', false !== strpos( implode( "\n", $GLOBALS['wpdb']->log ), $lock_row ) && ! $GLOBALS['wpdb']->rows );
+$before = inserted_count();
+$r2     = create( array( 'source_key' => 'content/posts/a.md' ) );
+check( 'a second create with the key: draft_exists with the post', is_wp_error( $r2 ) && 'draft_exists' === $r2->code && $r1['post_id'] === $r2->data['post_id'] && 'draft' === $r2->data['status'] );
+$r3 = create( array( 'source_key' => 'content/posts/a.md', 'dry_run' => true ) );
+check( 'a dry run reports it too', is_wp_error( $r3 ) && 'draft_exists' === $r3->code );
+check( 'no second draft', $before === inserted_count() );
+$r4 = create( array( 'source_key' => 'content/posts/a.md', 'post_type' => 'page' ) );
+check( 'the key is per post type', true === $r4['saved'] );
+$GLOBALS['posts'][ $r1['post_id'] ]->post_status = 'publish';
+$r5 = create( array( 'source_key' => 'content/posts/a.md' ) );
+check( 'a published post with the key also blocks it', is_wp_error( $r5 ) && 'publish' === $r5->data['status'] );
+$GLOBALS['uneditable'] = array( $r1['post_id'] );
+$r5b = create( array( 'source_key' => 'content/posts/a.md' ) );
+check( "someone else's post: draft_exists without its ID or status", is_wp_error( $r5b ) && 'draft_exists' === $r5b->code && '' === $r5b->data && false === strpos( $r5b->message, (string) $r1['post_id'] ) );
+$GLOBALS['uneditable'] = array();
+$GLOBALS['posts'][ $r1['post_id'] ]->post_status = 'trash';
+$r6 = create( array( 'source_key' => 'content/posts/a.md' ) );
+check( 'a trashed one does not', true === $r6['saved'] );
+
+// Another create with the same key holds the lock: this one waits, then post_busy, and inserts nothing.
+$wait = new ReflectionProperty( 'Spoko_Content_MCP', 'lock_wait' );
+if ( PHP_VERSION_ID < 80100 ) {
+	$wait->setAccessible( true );
+}
+$wait->setValue( null, 0.3 );
+$GLOBALS['wpdb']->rows[ '_spoko_content_mcp_lock_src_' . md5( 'post:content/posts/b.md' ) ] = time() . ':other';
+$before = inserted_count();
+$r      = create( array( 'source_key' => 'content/posts/b.md' ) );
+check( 'held lock on the key: post_busy, nothing inserted', is_wp_error( $r ) && 'post_busy' === $r->code && $before === inserted_count() );
+check( 'the message speaks of the source_key, not a post', false !== strpos( $r->message, 'source_key' ) );
+$GLOBALS['wpdb']->rows = array();
+
+$GLOBALS['insert'] = 'error';
+$r                 = create( array( 'source_key' => 'content/posts/c.md' ) );
+check( 'an insert error is passed through and the lock released', is_wp_error( $r ) && 'db_insert_error' === $r->code && ! $GLOBALS['wpdb']->rows );
+unset( $GLOBALS['insert'] );
+
+// ---------------------------------------------------------------------------------------------------------
+// Warnings
+// ---------------------------------------------------------------------------------------------------------
+
+add_post( 70, array( 'post_type' => 'post', 'post_status' => 'publish', 'post_name' => 'taken' ) );
+$r = create( array( 'slug' => 'taken' ) );
+check( 'slug in use: warning with the other post', array( 'slug_taken' ) === warning_codes( $r ) && 70 === $r['warnings'][0]['post_id'] && true === $r['saved'] );
+
+$r = create( array( 'slug' => '???' ) );
+check( 'a slug with nothing usable is refused', is_wp_error( $r ) && 'bad_slug' === $r->code );
+$r = create( array( 'slug' => '  ' ) );
+check( 'a blank slug is left out', true === $r['saved'] && null === $r['slug'] );
+
+$GLOBALS['thumbnail_fails'] = true;
+$r = create( array( 'featured_media' => 50 ) );
+check( 'a featured image WordPress did not set is reported', null === $r['featured_media'] && array( 'featured_media_not_set' ) === warning_codes( $r ) );
+unset( $GLOBALS['thumbnail_fails'] );
+
+$image = function ( $attrs, $src ) {
+	return '<!-- wp:image ' . json_encode( $attrs ) . " -->\n<figure class=\"wp-block-image\"><img src=\"$src\" alt=\"\"/></figure>\n<!-- /wp:image -->";
+};
+$markup = implode(
+	"\n\n",
+	array(
+		'<!-- wp:acme/slider /-->',
+		$image( array( 'id' => 50 ), 'https://cms.example.com/wp-content/uploads/2026/12/a.jpg' ),
+		$image( array( 'id' => 404 ), 'https://cms.example.com/wp-content/uploads/2026/12/gone.jpg' ),
+		"<!-- wp:group -->\n<div class=\"wp-block-group\">" . $image( (object) array(), 'https://elsewhere.example.org/hotlink.jpg' ) . "</div>\n<!-- /wp:group -->",
+		$image( (object) array(), 'https://cms.example.com/wp-content/uploads/2026/12/no-id.jpg' ),
+	)
+);
+$r     = create( array( 'markup' => $markup, 'dry_run' => true ) );
+$paths = array();
+foreach ( $r['warnings'] as $w ) {
+	$paths[] = $w['code'] . '@' . $w['path'];
+}
+check( 'unknown block and images outside the library, with outline paths', array( 'unknown_block@0', 'image_not_in_library@4', 'image_not_in_library@6.0' ) === $paths );
+
+$GLOBALS['filters']['spoko_content_mcp_media_base'] = function () { return 'https://img.example.com'; };
+$markup = $image( (object) array(), 'https://img.example.com/2026/12/public.jpg' ) . "
+
+" . $image( (object) array(), '/wp-content/uploads/2026/12/relative.jpg' );
+$r      = create( array( 'markup' => $markup, 'dry_run' => true ) );
+check( 'public media base and root-relative uploads count as the library', array() === $r['warnings'] );
+unset( $GLOBALS['filters']['spoko_content_mcp_media_base'] );
+
+$GLOBALS['force_status'] = 'publish';
+$r = create( array() );
+check( 'a plugin that changes the status on save is reported', 'publish' === $r['status'] && array( 'status_changed' ) === warning_codes( $r ) );
+unset( $GLOBALS['force_status'] );
+
+// ---------------------------------------------------------------------------------------------------------
+// Polylang
+// ---------------------------------------------------------------------------------------------------------
+
+$r = create( array( 'lang' => 'pl' ) );
+check( 'without Polylang lang is ignored with a warning', array( 'polylang_inactive' ) === warning_codes( $r ) && null === $r['lang'] );
+
+// Declared inside a block, so they exist only from here on (top-level functions exist from the start).
+if ( true ) {
+	function pll_languages_list( $args ) { return array( 'en', 'pl' ); }
+	function pll_set_post_language( $id, $lang ) { $GLOBALS['languages'][ $id ] = $lang; }
+	// Tags 10 (en) and 12 (pl) are translations of each other; 11 is English only; categories are not translated.
+	function pll_get_term_language( $id ) { return array( 10 => 'en', 11 => 'en', 12 => 'pl' )[ $id ] ?? false; }
+	function pll_get_term( $id, $lang ) { return array( 10 => array( 'en' => 10, 'pl' => 12 ), 11 => array( 'en' => 11 ), 12 => array( 'en' => 10, 'pl' => 12 ) )[ $id ][ $lang ] ?? false; }
+}
+$before = inserted_count();
+$r      = create( array( 'lang' => 'de' ) );
+check( 'an unknown language is refused', is_wp_error( $r ) && 'unknown_language' === $r->code && $before === inserted_count() );
+$r = create( array( 'lang' => 'pl' ) );
+$r = create( array( 'lang' => 'pl', 'tags' => array( 'seo' ), 'categories' => array( 'News' ) ) );
+check( 'a tag is taken in the draft language; untranslated categories stay', array( 12 ) === $r['tags'] && array( 3 ) === $r['categories'] );
+$before = inserted_count();
+$r      = create( array( 'lang' => 'pl', 'tags' => array( '2024' ) ) );
+check( 'a tag with no translation in that language is unknown', is_wp_error( $r ) && 'unknown_term' === $r->code && $before === inserted_count() );
+$r = create( array( 'lang' => 'pl' ) );
+check( 'the language is set on the draft', 'pl' === ( $GLOBALS['languages'][ $r['post_id'] ] ?? null ) && 'pl' === $r['lang'] && array() === $r['warnings'] );
+
+// ---------------------------------------------------------------------------------------------------------
+// The constant turns it off (defined last: a constant cannot be undefined again).
+// ---------------------------------------------------------------------------------------------------------
+
+define( 'SPOKO_CONTENT_MCP_CREATE_DRAFTS', false );
+check( 'the constant turns it off', ! isset( private_call( 'abilities' )['spoko-content/create-draft'] ) );
+check( 'the other tools stay', isset( private_call( 'abilities' )['spoko-content/replace-block'] ) );
+
+echo "\n$pass passed, $fail failed\n";
+exit( $fail ? 1 : 0 );
