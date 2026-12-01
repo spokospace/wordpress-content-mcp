@@ -14,6 +14,7 @@
 A WordPress plugin that lets AI agents (Claude, Cursor, any MCP client) read and edit posts and
 their Gutenberg blocks, through the official [MCP Adapter](https://github.com/WordPress/mcp-adapter)
 and the [Abilities API](https://make.wordpress.org/core/2025/11/10/abilities-api-in-wordpress-6-9/).
+More about it, with examples: [spoko.space/wordpress-content-editor-mcp](https://spoko.space/wordpress-content-editor-mcp/).
 
 An agent that rewrites a whole post to change one paragraph can break blocks it never meant to
 touch, or overwrite an edit someone made a minute ago. This plugin gives it smaller, safer steps:
@@ -286,10 +287,28 @@ Releasing (no CI needed):
    SVN `https://plugins.svn.wordpress.org/spoko-content-mcp`): unzip the WordPress.org build
    into the SVN checkout's `trunk/` (replacing its files), `svn copy trunk tags/<version>`, and
    `svn commit --username spokospace`. SVN wants the SVN password generated under Account &
-   Security on profiles.wordpress.org, not the login password. The directory assets (banner,
-   icon) are `art/wporg/*.jpg|png` and go to SVN `assets/` with `svn:mime-type` set; repaint
-   them with `python art/wporg/render.py`. `.gitattributes` keeps the zips on LF line endings,
-   also when the checkout uses `core.autocrlf`.
+   Security on profiles.wordpress.org, not the login password. The directory assets are
+   `art/wporg/*.jpg|png` and go to SVN `assets/` (not `trunk/`) with `svn:mime-type` set: the
+   banner and icon (repaint them with `python art/wporg/render.py`) and the screenshots
+   `screenshot-1.png` … `screenshot-5.png`, whose captions are the numbered list under
+   `== Screenshots ==` in `readme.txt` (one line per file, same number). The screenshots are
+   1280×800 shots of a throwaway WordPress Playground site with the MCP Inspector as the client;
+   when a tool's output or wp-admin changes visibly, retake them and keep the captions in step.
+   For new files:
+
+   ```bash
+   cp art/wporg/screenshot-*.png <svn-checkout>/assets/
+   svn add <svn-checkout>/assets/screenshot-*.png
+   svn propset svn:mime-type image/png <svn-checkout>/assets/*.png
+   svn propset svn:mime-type image/jpeg <svn-checkout>/assets/*.jpg
+   svn commit <svn-checkout>/assets -m "Screenshots" --username spokospace
+   ```
+
+   Assets update without a new tag; the CDN may take a few hours to show them. The captions
+   come from the `readme.txt` of the stable tag, so they appear with the next release, or
+   sooner if the new `readme.txt` is also copied into `trunk/` and `tags/<stable>/`.
+   `.gitattributes` keeps the zips on LF line endings, also when the checkout uses
+   `core.autocrlf`.
 
 Before a WordPress.org release, run [Plugin Check](https://wordpress.org/plugins/plugin-check/)
 on the WordPress.org build (`wp plugin check spoko-content-mcp`); 2.0.1 passes with no errors or
