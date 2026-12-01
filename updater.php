@@ -157,12 +157,18 @@ final class Spoko_Content_MCP_Updater {
 		if ( ! preg_match( '/^\d+(\.\d+)*$/', $version ) ) {
 			return null;
 		}
+		// WordPress installs the package as this plugin, so only the exact asset URL of this release in this
+		// repository counts: no prefix match (dot segments would get past it), no asset of another tag.
+		$tag      = rawurlencode( (string) $data['tag_name'] );
+		$repo_url = 'https://github.com/' . self::REPO;
+		$package  = $repo_url . '/releases/download/' . $tag . '/' . self::ASSET;
+		$page     = $repo_url . '/releases/tag/' . $tag;
 		foreach ( (array) ( $data['assets'] ?? array() ) as $asset ) {
-			if ( self::ASSET === ( $asset['name'] ?? '' ) && ! empty( $asset['browser_download_url'] ) ) {
+			if ( self::ASSET === ( $asset['name'] ?? '' ) && $package === ( $asset['browser_download_url'] ?? '' ) ) {
 				return array(
 					'version'   => $version,
-					'package'   => (string) $asset['browser_download_url'],
-					'url'       => (string) ( $data['html_url'] ?? 'https://github.com/' . self::REPO ),
+					'package'   => $package,
+					'url'       => $page === ( $data['html_url'] ?? '' ) ? $page : $repo_url,
 					'notes'     => (string) ( $data['body'] ?? '' ),
 					'published' => (string) ( $data['published_at'] ?? '' ),
 				);

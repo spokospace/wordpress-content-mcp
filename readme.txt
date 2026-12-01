@@ -5,7 +5,7 @@ Requires at least: 6.9
 Tested up to: 7.1
 Requires PHP: 7.4
 Requires Plugins: mcp-adapter
-Stable tag: 2.0.3
+Stable tag: 2.1.0
 License: MIT
 License URI: https://opensource.org/license/mit
 
@@ -18,7 +18,7 @@ Spoko Content Editor for MCP gives AI agents (Claude, Cursor or any other MCP cl
 An agent that rewrites a whole post to change one paragraph can break blocks it never meant to touch, or overwrite an edit someone made a minute ago. This plugin gives it smaller, safer steps:
 
 * **Edit one block, not the whole post.** Blocks are addressed by a path (for example `12.0.3`), so a change replaces, inserts, moves or deletes exactly that block and leaves the rest of the post byte for byte.
-* **No lost edits.** Every read returns a content hash and every write needs it. If the post changed in the meantime, the write is refused.
+* **No lost edits.** Every read returns a content hash and every write needs it. If the post changed in the meantime, the write is refused. Writes to one post run one at a time, so two at once cannot both pass the check.
 * **Look before you save.** Every write takes `dry_run`.
 * **Always a way back.** Every save is a normal post update with a revision.
 * **Valid blocks only.** Before saving, the new content is checked for broken block structure; if the check fails, nothing is saved.
@@ -33,7 +33,19 @@ An agent that rewrites a whole post to change one paragraph can break blocks it 
 * `replace-block`, `insert-blocks`, `delete-block`, `move-blocks`, `unwrap-block`: edit blocks by path.
 * `link-images`: link every unlinked image of a post to its full-size file, so a lightbox can open it.
 
-Every tool runs with the capabilities of the WordPress user the agent signs in as (`edit_post` for the post, `upload_files` for the media library). The plugin adds no settings screen and stores no data of its own.
+Every tool runs with the capabilities of the WordPress user the agent signs in as (`edit_post` for the post, `upload_files` for the media library, which lists only files the user may read). `replace-block`, `unwrap-block` and `delete-block` are marked destructive, so MCP clients that confirm destructive tools ask before running them. The plugin adds no settings screen. Its only data is a short-lived lock row per post in the options table while a write runs.
+
+= HTML filtering =
+
+An agent decides what to write after reading content that other people wrote, and that content can contain instructions meant for it. So the markup an agent sends is filtered the way WordPress filters authors without the `unfiltered_html` capability (scripts, event handlers and unknown tags are removed), also when the agent signs in as an Administrator or Editor. The plugin filters only what the agent sends: for users with `unfiltered_html` the rest of the post, its title and excerpt stay as they are; for users without it WordPress filters every save of the whole post, as it always does. The tool reports `content_filtered_on_save: true` when the filter changed the markup (removed something, or normalized it, for example attribute order or `<img/>`), in a dry run too. An agent that re-sends a block containing such HTML, for example to fix a typo next to a script, loses that HTML unless the site opts in. Of core blocks, this affects `data:` URLs, as it does for Authors in the editor.
+
+For users with `unfiltered_html` the filter also keeps what cannot run a script in the page: iframes from `https://` embed addresses of YouTube, Vimeo, Google Maps, Google Drive and Docs, Spotify, SoundCloud and OpenStreetMap (change the list with the `spoko_content_mcp_embed_hosts` filter); PDFs from the media library in an iframe or in the File block's preview; and inline SVG drawings without scripts, links or animation. Any other iframe or object loses its address. The `spoko_content_mcp_allowed_html` filter (`$tags`, `$post`) changes the whole tag list.
+
+A site that needs raw HTML from the agent can opt in, which only matters for users who have `unfiltered_html`:
+
+`define( 'SPOKO_CONTENT_MCP_ALLOW_UNFILTERED_HTML', true );`
+
+or with the `spoko_content_mcp_allow_unfiltered_html` filter (`$allow`, `$post`).
 
 = Headless sites =
 
@@ -60,7 +72,7 @@ Any client that can reach a WordPress MCP Adapter server, for example Claude (de
 
 = Can the agent change posts it should not? =
 
-No more than the WordPress user it signs in as. Give that user a role that fits, for example Editor or Author.
+No more than the WordPress user it signs in as. Give that user the smallest role that works, for example Author for its own posts or Editor for everyone's, and never an administrator account. Its HTML is filtered either way (see HTML filtering).
 
 = How do I undo a change? =
 
@@ -71,6 +83,16 @@ Every save creates a normal revision. Restore it from the block editor (Revision
 The tools work on block content. Classic (freeform) content is reported as such and left alone.
 
 == Changelog ==
+
+= 2.1.0 =
+* Security: markup an agent sends is filtered like content from users without `unfiltered_html`, also for Administrators and Editors (who keep iframes from known embed hosts, PDFs from the site and inline SVG drawings); the rest of the post is left as it is. Opt out with `SPOKO_CONTENT_MCP_ALLOW_UNFILTERED_HTML` or the `spoko_content_mcp_allow_unfiltered_html` filter.
+* Writes to one post run one at a time, so two writes that start from the same content hash can no longer both save. A write that waits too long returns `post_busy`; one that ran so long that its lock was taken over returns `lock_lost` instead of saving.
+* Move blocks: no longer misplaced when the post already contains the attribute the tool used to mark its target.
+* `replace-block` and `unwrap-block` are marked destructive.
+* Find media: lists only files the user may read, as the REST API does.
+* Link images: only http and https targets are linked.
+* Tool input limits: `markup` up to 1,000,000 characters, `move-blocks` `count` up to 100.
+* Updates from GitHub (GitHub build only): packages are accepted only from this plugin's own GitHub releases.
 
 = 2.0.3 =
 * Link images: an image whose attachment ID is missing or points at a deleted attachment (for example lost when a translation plugin switched the post's language) gets the ID back when its file is in the media library. With Polylang's media translation the attachment in the post's language is used; the filter `spoko_content_mcp_image_attachment` can pick another.
@@ -85,3 +107,8 @@ The tools work on block content. Classic (freeform) content is reported as such 
 
 = 2.0.0 =
 * First public release.
+
+== Upgrade Notice ==
+
+= 2.1.0 =
+Markup an agent sends is now HTML-filtered for every user; existing content is not touched. Administrators and Editors keep iframes from YouTube, Vimeo, Google Maps and other embed hosts, PDFs from the site and inline SVG. If your agent must write scripts or other unfiltered HTML, set SPOKO_CONTENT_MCP_ALLOW_UNFILTERED_HTML (see the changelog).

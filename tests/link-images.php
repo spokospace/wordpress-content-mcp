@@ -9,6 +9,16 @@ function add_action() {}
 function add_filter() {}
 function do_action() {}
 function esc_url( $u ) { return $u; }
+// esc_url_raw() stand-in with esc_url()'s rules for schemes: drop the characters esc_url() drops, then refuse a
+// scheme outside $protocols after decoding entities and removing whitespace, as wp_kses_bad_protocol() does.
+function esc_url_raw( $url, $protocols = null ) {
+	$url = preg_replace( '|[^a-z0-9-~+_.?#=!&;,/:%@$\|*\'()\[\]\x80-\xff]|i', '', str_replace( ' ', '%20', ltrim( $url ) ) );
+	$raw = preg_replace( '/\s+/', '', html_entity_decode( $url, ENT_QUOTES | ENT_HTML5 ) );
+	if ( null !== $protocols && preg_match( '#^([^:/?\#]+):#', $raw, $m ) && ! in_array( strtolower( $m[1] ), $protocols, true ) ) {
+		return '';
+	}
+	return $url;
+}
 function wp_strip_all_tags( $s ) { return strip_tags( $s ); }
 function is_wp_error( $x ) { return $x instanceof WP_Error; }
 function wp_slash( $s ) { return $s; }
@@ -18,6 +28,21 @@ function wp_json_encode( $d, $o = 0 ) { return json_encode( $d, $o ); }
 function plugin_basename( $f ) { return 'spoko-content-mcp/spoko-content-mcp.php'; }
 class WP_Error { public $code; public $message; function __construct( $c, $m ) { $this->code = $c; $this->message = $m; } }
 class WP_Post { public $ID; public $post_type = 'post'; public $post_content; }
+// Load the other core classes the parser needs on demand: WordPress 7.x builds it on WP_Block_Processor
+// and the HTML API (WP_HTML_Span), and that list changes between releases.
+spl_autoload_register(
+	function ( $class ) {
+		$file = 'class-' . strtolower( str_replace( '_', '-', $class ) ) . '.php';
+		foreach ( array( '/', '/html-api/' ) as $dir ) {
+			if ( is_readable( ABSPATH . WPINC . $dir . $file ) ) {
+				require ABSPATH . WPINC . $dir . $file;
+				return;
+			}
+		}
+	}
+);
+// Polyfills WordPress loads on older PHP (str_starts_with(), str_contains()), so the harness runs on PHP 7.4.
+require ABSPATH . WPINC . '/compat.php';
 require ABSPATH . WPINC . '/class-wp-block-parser-block.php';
 require ABSPATH . WPINC . '/class-wp-block-parser-frame.php';
 require ABSPATH . WPINC . '/class-wp-block-parser.php';
@@ -28,6 +53,29 @@ $GLOBALS['saved'] = array();
 function get_post( $id ) { return $GLOBALS['posts'][ $id ] ?? null; }
 function wp_update_post( $arr ) { $GLOBALS['posts'][ $arr['ID'] ]->post_content = $arr['post_content']; $GLOBALS['saved'][] = $arr['ID']; return $arr['ID']; }
 function wp_get_post_revisions() { return array( 999 => true ); }
+// save() switches kses on for agent writes; tests/write-path.php covers that.
+function kses_init_filters() {}
+function kses_init() {}
+function wp_cache_delete() {}
+function wp_generate_uuid4() { return 'uuid'; }
+// The per-post write lock always succeeds here and stays held; tests/write-path.php covers it.
+$GLOBALS['wpdb'] = new class() {
+	public $options = 'wp_options';
+	private $args   = array();
+	private $token  = null;
+	public function prepare( $query, ...$args ) { $this->args = $args; return $query; }
+	public function query( $query ) {
+		if ( 0 === strpos( $query, 'INSERT' ) ) {
+			$this->token = $this->args[1];
+		}
+		if ( 0 === strpos( $query, 'UPDATE' ) ) {
+			$this->token = $this->args[0];
+		}
+		return 1;
+	}
+	public function get_var() { return $this->token; }
+	public function suppress_errors( $on = true ) { return false; }
+};
 // Attachment URLs as the media library returns them: the -scaled original under the uploads base URL.
 function wp_get_attachment_url( $id ) { return 24399 === $id ? false : "https://cms.example.com/images/2021/06/att-$id-scaled.jpg"; }
 // Stored as http on purpose: the rewrite to the public address must not depend on the scheme.
@@ -162,6 +210,39 @@ check( 'with base: foreign host unchanged', 'https://cdn.example.com/a.jpg' === 
 $GLOBALS['filters']['spoko_content_mcp_media_base'] = function () { return ''; };
 check( 'no base: uploads URL unchanged', 'https://cms.example.com/images/2021/06/a.jpg' === $public->invoke( null, 'https://cms.example.com/images/2021/06/a.jpg' ) );
 check( 'no base: old host unchanged', 'https://img.example.com/2021/06/a.jpg' === $public->invoke( null, 'https://img.example.com/2021/06/a.jpg' ) );
+
+// 6. only http(s) targets: a javascript: or data: src is never linked; relative srcs still are
+$post2               = new WP_Post();
+$post2->ID           = 2;
+$post2->post_content = implode( "\n\n", array(
+	img( 0, array(), '<figure class="wp-block-image"><img src="javascript:alert(1)//x-1x1.png" alt=""/></figure>' ),
+	img( 0, array(), '<figure class="wp-block-image"><img src="data:image/png;base64,AAAA-1x1.png" alt=""/></figure>' ),
+	img( 0, array(), '<figure class="wp-block-image"><img src=" javascript:alert(1)//x-1x1.png" alt=""/></figure>' ),
+	img( 0, array(), '<figure class="wp-block-image"><img src="&#x09;javascript:alert(1)//x-1x1.png" alt=""/></figure>' ),
+	img( 0, array(), '<figure class="wp-block-image"><img src="java&#x09;script:alert(1)//x-1x1.png" alt=""/></figure>' ),
+	img( 0, array(), '<figure class="wp-block-image"><img src="java&amp;#x09;script:alert(1)//x-1x1.png" alt=""/></figure>' ),
+	img( 0, array(), '<figure class="wp-block-image"><img src="java&amp;lt;script:alert(1)//x-1x1.png" alt=""/></figure>' ),
+	img( 0, array(), '<figure class="wp-block-image"><img src="java\\script:alert(1)//x-1x1.png" alt=""/></figure>' ),
+	img( 0, array(), '<figure class="wp-block-image"><img src="java{script:alert(1)//x-1x1.png" alt=""/></figure>' ),
+	img( 0, array(), '<figure class="wp-block-image"><img src="java^script:alert(1)//x-1x1.png" alt=""/></figure>' ),
+	img( 0, array(), '<figure class="wp-block-image"><img src="java`script:alert(1)//x-1x1.png" alt=""/></figure>' ),
+	img( 0, array(), '<figure class="wp-block-image"><img src="java&amp;gt;script:alert(1)//x-1x1.png" alt=""/></figure>' ),
+	img( 0, array(), '<figure class="wp-block-image"><img src="/images/2021/06/rel-300x200.jpg" alt=""/></figure>' ),
+) );
+$GLOBALS['posts'][2] = $post2;
+$r = Spoko_Content_MCP::link_images( array( 'post_id' => 2, 'expected_hash' => md5( $post2->post_content ), 'dry_run' => true ) );
+check( 'javascript:, data: and disguised schemes skipped', array( '0', '2', '4', '6', '8', '10', '12', '14', '16', '18', '20', '22' ) === array_column( $r['skipped'], 'path' ) && array( 'full file unknown' ) === array_unique( array_column( $r['skipped'], 'reason' ) ) );
+check( 'relative src still linked', array( array( 'path' => '24', 'href' => '/images/2021/06/rel.jpg' ) ) === $r['linked'] );
+
+// 7. a media base with another scheme is refused too (checked after the rewrite)
+$GLOBALS['filters']['spoko_content_mcp_media_base'] = function () { return 'ftp://media.example.com'; };
+$full = new ReflectionMethod( 'Spoko_Content_MCP', 'full_image_url' );
+if ( PHP_VERSION_ID < 80100 ) {
+	$full->setAccessible( true );
+}
+check( 'ftp media base -> not linked', '' === $full->invoke( null, 0, 'https://cms.example.com/images/2021/06/b-300x200.jpg' ) );
+$GLOBALS['filters']['spoko_content_mcp_media_base'] = function () { return 'https://example.com/images'; };
+check( 'https media base -> linked on it', 'https://example.com/images/2021/06/b.jpg' === $full->invoke( null, 0, 'https://cms.example.com/images/2021/06/b-300x200.jpg' ) );
 
 echo $ok ? "\nALL PASS\n" : "\nFAILURES\n";
 exit( $ok ? 0 : 1 );

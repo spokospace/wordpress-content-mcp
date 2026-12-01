@@ -21,7 +21,8 @@ touch, or overwrite an edit someone made a minute ago. This plugin gives it smal
 - **Edit one block, not the whole post.** Blocks are addressed by a path (`12.0.3`), so a change
   replaces, inserts, moves or deletes exactly that block and leaves the rest byte for byte.
 - **No lost edits.** Every read returns a `content_hash`; every write needs it. If the post changed
-  in the meantime, the write is refused.
+  in the meantime, the write is refused. Writes to one post run one at a time, so two at once
+  cannot both pass the check.
 - **Look before you save.** Every write takes `dry_run`.
 - **Always a way back.** Every save is a normal post update with a revision (`revision_id`).
 - **Valid blocks only.** Before saving, the content is checked for broken block structure; if the
@@ -32,7 +33,8 @@ touch, or overwrite an edit someone made a minute ago. This plugin gives it smal
 - WordPress 6.9+ (Abilities API in core), PHP 7.4+
 - The [MCP Adapter](https://github.com/WordPress/mcp-adapter) plugin
 - A WordPress user for the agent (an application password). The tools run with that user's own
-  capabilities: `edit_post` for the post, `upload_files` for `find-media`.
+  capabilities: `edit_post` for the post, `upload_files` for `find-media`. Give it the smallest
+  role that works (Author for its own posts, Editor for everyone's), never an administrator account.
 
 ## Install
 
@@ -79,6 +81,9 @@ tools.
 | `unwrap-block` | yes | Replace a container (e.g. a group) with its inner blocks. |
 | `link-images` | yes | Link every unlinked image of a post to its full-size file. |
 
+`replace-block`, `unwrap-block` and `delete-block` are marked destructive (`destructiveHint`), so MCP
+clients that confirm destructive tools ask before running them.
+
 A block's **path** is its index in the parsed block tree, joined with dots: `12` is the 13th
 top-level block, `12.0.3` the 4th inner block of its 1st inner block. Blank separators between
 blocks take an index too, so top-level blocks are usually 0, 2, 4… Get paths from `get-outline`.
@@ -98,7 +103,8 @@ the post, galleries and columns included, `link-images`:
 - **links it** the way the editor does for "Link to: Media file": `linkDestination: "media"` and
   `<a href="…">` around the `<img>`. The file is the attachment's full URL (the `-scaled` file for
   big uploads); without an attachment, the `src` without its `-WxH` size suffix, or the `src`
-  itself when it has no size suffix and lies in the media library (the uploads or a media alias);
+  itself when it has no size suffix and lies in the media library (the uploads or a media alias).
+  Only http and https targets are linked;
 - **restores a lost attachment ID**: when the block has no `id`, or its `id` points at a deleted
   attachment (e.g. after a translation plugin switched the post's language), it looks the file up
   in the media library and sets `id` and the `wp-image-{id}` class back, as the editor would. When
@@ -126,6 +132,61 @@ add_filter( 'spoko_content_mcp_media_aliases', fn ( array $bases ) => [ ...$base
 
 URLs under the uploads base URL (and under the aliases) are rewritten; other hosts are left as
 they are. Without a media base, links use the URLs WordPress gives.
+
+## Safety
+
+- **HTML filtering.** The agent decides what to write after reading content other people wrote,
+  and that content can carry instructions meant for it (`get-outline` and `get-blocks` tell the
+  agent to treat it as data). So the markup an agent sends is filtered the way WordPress filters
+  authors without `unfiltered_html`: scripts, event handlers and unknown tags are removed, also for
+  Administrators and Editors, and the tool returns `content_filtered_on_save: true` when the
+  filter changed the markup (kses also normalizes it: attribute order, `<img/>`, a bare `&`), in
+  a dry run too. Only what the agent sends is filtered by the plugin: for users with
+  `unfiltered_html` the rest of the post, the title and the excerpt are left byte for byte. For
+  users without it (Authors, Contributors) WordPress itself filters every save of the whole post,
+  as it always does. An agent that re-sends a block containing trusted HTML (a typo fix next to
+  a script) loses that HTML.
+
+  For users with `unfiltered_html` the filter also keeps what cannot run a script in the page:
+  - **iframes** from `https://` addresses on an embed list: YouTube (`/embed/`), Vimeo
+    (`player.vimeo.com/video/`), Google Maps (`/maps/embed`), Google Drive and Docs, Spotify,
+    SoundCloud and OpenStreetMap embeds. Change the list (`host/path-prefix` entries; a host also
+    matches its subdomains) with `spoko_content_mcp_embed_hosts`;
+  - **PDFs** from the media library (the uploads URL, a `spoko_content_mcp_media_aliases` base or
+    the public media base) in an `<iframe>`, and the File block's PDF preview
+    (`<object type="application/pdf">`, checked by WordPress's own rule for the uploads host);
+  - **inline SVG drawings**: shapes, paths, text, gradients, clip paths and masks, without
+    `<script>`, `<foreignObject>`, `<use>`, `<image>`, links or animation. WordPress 7.x kses
+    writes attribute names in lowercase (`viewbox`); browsers read them as `viewBox`.
+
+  Any other iframe or object keeps its tag but loses its address. Change the whole tag list with
+  the `spoko_content_mcp_allowed_html` filter (`$tags`, `$post`). Authors and Contributors keep
+  WordPress's own rules, since WordPress filters their saves anyway. Embed blocks (`core/embed`)
+  store only the URL, so they work for everyone. Across Gutenberg's own block fixtures,
+  re-sending a block unchanged on WordPress 7.1 keeps 360 of 440 byte for byte and 18 more after
+  harmless normalization; kses removes `data:` URLs (in `src` or a background `url()`), as it does
+  for Authors in the editor. A site that needs raw HTML from the agent opts in; this only matters
+  for users who have `unfiltered_html`:
+
+  ```php
+  define( 'SPOKO_CONTENT_MCP_ALLOW_UNFILTERED_HTML', true );
+  // or per post:
+  add_filter( 'spoko_content_mcp_allow_unfiltered_html', fn ( bool $allow, WP_Post $post ) => $allow );
+  ```
+
+- **One write per post at a time.** A write holds a short lock on its post (a row in the options
+  table) while it reads, checks the hash and saves; a dry run takes none. A second write waits,
+  then fails with `stale_hash`, or with `post_busy` after 10 seconds. A lock older than 60 seconds
+  counts as left behind by a request that died, so after a crash the post may answer `post_busy`
+  for up to a minute. A write slower than that, or one whose web server's clock is more than a
+  minute off, finds its lock taken over and returns `lock_lost` instead of saving: right before
+  the save, one UPDATE confirms the lock and renews it for another minute. Only a save that
+  then stalls for over a minute inside `wp_update_post()` (slow hooks) could still overlap.
+- **Media.** `find-media` lists only files the user may read, as the REST API does.
+- **Limits.** `markup` takes up to 1,000,000 characters, `move-blocks` moves up to 100 blocks.
+- **Updates.** The GitHub build installs updates only from this repository's own releases.
+- **Endpoints.** The tools are listed on `/wp-json/spoko/content` and on the MCP Adapter's default
+  server. Any logged-in user can list them; every call checks the user's capabilities.
 
 ## Roadmap
 
@@ -178,15 +239,31 @@ No WordPress install or database needed:
 
 ```bash
 php tests/link-images.php /path/to/wordpress spoko-content-mcp.php
+php tests/write-path.php /path/to/wordpress spoko-content-mcp.php
+php tests/agent-html.php /path/to/wordpress spoko-content-mcp.php
 php tests/updater.php
 ```
 
 `link-images.php` runs `link-images` against WordPress's real block parser and serializer (from
-the given WordPress checkout) with stubs for the rest. `updater.php` checks the updater against
-stubbed GitHub responses. Both exit 0 when everything passes.
+the given WordPress checkout) with stubs for the rest. `write-path.php` does the same for the
+write path: HTML filtering, the per-post write lock, `move-blocks`, tool metadata and `find-media`.
+`agent-html.php` runs WordPress's real kses and HTML API on agent markup: allowed and refused
+iframes, PDF objects and inline SVG.
+`updater.php` checks the updater against stubbed GitHub responses. All exit 0 when everything
+passes.
 
 ## Changelog
 
+- **2.1.0**: security fixes from an audit. Markup an agent sends is HTML-filtered for every user,
+  also Administrators and Editors; for them it keeps iframes from known embed hosts, PDFs from
+  the site and inline SVG drawings. The rest of the post is not touched (opt out with `SPOKO_CONTENT_MCP_ALLOW_UNFILTERED_HTML` or the
+  `spoko_content_mcp_allow_unfiltered_html` filter). Writes to one post run one at a time, so two
+  writes from the same `content_hash` can no longer both save (`post_busy` after a 10 s wait,
+  `lock_lost` when a write outlives its lock).
+  `move-blocks` is no longer misplaced by a block carrying its old marker attribute.
+  `replace-block` and `unwrap-block` are marked destructive. `find-media` lists only files the
+  user may read. `link-images` links only http(s) targets. Input limits for `markup` and
+  `count`. The updater accepts only this repository's release packages.
 - **2.0.3**: `link-images` finds the attachment of an image whose ID is missing or points at a
   deleted attachment (e.g. lost on a language switch) by its file and restores the ID; images not
   in the media library are linked to their own `src` when it lies under the uploads or a media
