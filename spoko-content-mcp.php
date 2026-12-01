@@ -3,7 +3,7 @@
  * Plugin Name:       Spoko Content Editor for MCP
  * Plugin URI:        https://github.com/spokospace/wordpress-content-mcp
  * Description:       Lets AI agents read and edit posts and their Gutenberg blocks safely, through the WordPress MCP Adapter.
- * Version:           2.1.0
+ * Version:           2.1.1
  * Requires at least: 6.9
  * Requires PHP:      7.4
  * Requires Plugins:  mcp-adapter
@@ -29,7 +29,7 @@ final class Spoko_Content_MCP {
 	/**
 	 * Must match the Version header (bin/release.sh refuses to build when they differ).
 	 */
-	const VERSION = '2.1.0';
+	const VERSION = '2.1.1';
 
 	/**
 	 * Option name prefix of the per-post write lock rows (the post ID follows).
@@ -1284,7 +1284,47 @@ final class Spoko_Content_MCP {
 		if ( ! current_user_can( 'unfiltered_html' ) ) {
 			return wp_kses_post( $markup );
 		}
-		return wp_kses( $markup, self::agent_html( $post ) );
+		return self::restore_svg_attribute_case( wp_kses( $markup, self::agent_html( $post ) ) );
+	}
+
+	/**
+	 * Gives attributes inside <svg> their camelCase names back (viewBox, preserveAspectRatio, gradientUnits...).
+	 * kses in WordPress 7.x writes every attribute name in lowercase (core ticket #63724) and has no hook to keep
+	 * the case. Browsers read both, but the markup should stay as the agent sent it. The names come from the HTML
+	 * API's own copy of the HTML5 "adjust SVG attributes" table; values, text and block comments stay as they are.
+	 */
+	private static function restore_svg_attribute_case( string $html ): string {
+		if ( false === stripos( $html, '<svg' ) ) {
+			return $html;
+		}
+		$tags  = new WP_HTML_Tag_Processor( $html );
+		$depth = 0; // How many <svg> elements the current tag is inside.
+		while ( $tags->next_tag( array( 'tag_closers' => 'visit' ) ) ) {
+			$is_svg = 'SVG' === $tags->get_tag();
+			if ( $tags->is_tag_closer() ) {
+				if ( $is_svg && $depth > 0 && 0 === --$depth ) {
+					$tags->change_parsing_namespace( 'html' );
+				}
+				continue;
+			}
+			if ( $is_svg ) {
+				$tags->change_parsing_namespace( 'svg' );
+				$depth += $tags->has_self_closing_flag() ? 0 : 1;
+			} elseif ( 0 === $depth ) {
+				continue;
+			}
+			foreach ( (array) $tags->get_attribute_names_with_prefix( '' ) as $name ) {
+				$qualified = $tags->get_qualified_attribute_name( $name );
+				// A namespaced name comes back as "xlink href": not one to rename.
+				if ( is_string( $qualified ) && $qualified !== $name && false === strpos( $qualified, ' ' ) ) {
+					$tags->set_attribute( $qualified, $tags->get_attribute( $name ) );
+				}
+			}
+			if ( 0 === $depth ) {
+				$tags->change_parsing_namespace( 'html' ); // A self-closing <svg/>.
+			}
+		}
+		return $tags->get_updated_html();
 	}
 
 	/**
