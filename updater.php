@@ -99,7 +99,10 @@ final class Spoko_Content_MCP_Updater {
 			'requires_php'  => $header['RequiresPHP'],
 			'last_updated'  => $release['published'],
 			'sections'      => array(
-				'changelog' => '<pre>' . esc_html( $release['notes'] ) . '</pre>',
+				// A release cached by 2.2.1 or older has only the Markdown "notes": shown as text.
+				'changelog' => isset( $release['notes_html'] )
+					? wp_kses_post( $release['notes_html'] )
+					: '<pre>' . esc_html( $release['notes'] ?? '' ) . '</pre>',
 			),
 		);
 	}
@@ -121,7 +124,7 @@ final class Spoko_Content_MCP_Updater {
 	 * "Check again" on the Updates screen (force-check) skips the cache, as it does for
 	 * wordpress.org plugins.
 	 *
-	 * @return array|null { version, package, url, notes, published } or null.
+	 * @return array|null { version, package, url, notes_html, published } or null.
 	 */
 	public static function release(): ?array {
 		$force  = isset( $_GET['force-check'] ); // phpcs:ignore WordPress.Security.NonceVerification
@@ -141,7 +144,8 @@ final class Spoko_Content_MCP_Updater {
 			array(
 				'timeout' => 10,
 				'headers' => array(
-					'Accept'     => 'application/vnd.github+json',
+					// "full" adds body_html: the release notes rendered and sanitized by GitHub.
+					'Accept'     => 'application/vnd.github.full+json',
 					'User-Agent' => self::$slug,
 				),
 			)
@@ -166,15 +170,29 @@ final class Spoko_Content_MCP_Updater {
 		foreach ( (array) ( $data['assets'] ?? array() ) as $asset ) {
 			if ( self::ASSET === ( $asset['name'] ?? '' ) && $package === ( $asset['browser_download_url'] ?? '' ) ) {
 				return array(
-					'version'   => $version,
-					'package'   => $package,
-					'url'       => $page === ( $data['html_url'] ?? '' ) ? $page : $repo_url,
-					'notes'     => (string) ( $data['body'] ?? '' ),
-					'published' => (string) ( $data['published_at'] ?? '' ),
+					'version'    => $version,
+					'package'    => $package,
+					'url'        => $page === ( $data['html_url'] ?? '' ) ? $page : $repo_url,
+					'notes_html' => self::notes_html( $data ),
+					'published'  => (string) ( $data['published_at'] ?? '' ),
 				);
 			}
 		}
 		return null;
+	}
+
+	/**
+	 * Release notes for the "View details" popup. GitHub renders the Markdown (body_html) and keeps
+	 * the source's line breaks as <br>; those are joined back into running text. Without body_html
+	 * the Markdown is shown as escaped text.
+	 *
+	 * @param array $data Release from the GitHub API.
+	 */
+	private static function notes_html( array $data ): string {
+		if ( ! empty( $data['body_html'] ) ) {
+			return (string) preg_replace( '/<br\s*\/?>\s*\n/i', ' ', (string) $data['body_html'] );
+		}
+		return '<pre>' . esc_html( (string) ( $data['body'] ?? '' ) ) . '</pre>';
 	}
 
 	/**
