@@ -95,7 +95,19 @@ No. `create-draft` makes drafts only, and the editing tools change content, not 
 
 = How do I undo a change? =
 
-Every save creates a normal revision. Restore it from the block editor (Revisions), or note the `revision_id` the tool returns.
+Every save creates a normal revision, as long as revisions are enabled for the post type. Restore it from the block editor (Revisions), or note the `revision_id` the tool returns.
+
+= Does it check the content of blocks? =
+
+It checks the block structure: a save that would break the block tree is refused. It does not check the markup inside a block against what the block itself would save, so markup an agent writes by hand can still make the editor say "This block contains unexpected or invalid content".
+
+= Does it work when the MCP Adapter is installed with Composer? =
+
+The plugin needs the MCP Adapter installed as a plugin in `wp-content/plugins/mcp-adapter`; WordPress checks the `Requires Plugins` header against that directory. It was tested with MCP Adapter 0.5.0. If a later version changes the API, the `/wp-json/spoko/content` server is not registered and the reason is written to the PHP error log.
+
+= How does it compare to Block MCP? =
+
+This plugin keeps to a small tool set on the official Abilities API and MCP Adapter, with no server of its own, and a content hash and a dry run on every write. For more, such as batches of edits, persistent block IDs or SEO plugin fields, see GravityKit's [Block MCP](https://github.com/GravityKit/block-mcp).
 
 = Does it work with the classic editor? =
 

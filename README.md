@@ -34,7 +34,13 @@ touch, or overwrite an edit someone made a minute ago. This plugin gives it smal
 ## Requirements
 
 - WordPress 6.9+ (Abilities API in core), PHP 7.4+
-- The [MCP Adapter](https://github.com/WordPress/mcp-adapter) plugin
+- The [MCP Adapter](https://github.com/WordPress/mcp-adapter) plugin, tested with 0.5.0. The
+  plugin header says `Requires Plugins: mcp-adapter`, which WordPress checks only against a plugin
+  installed in `wp-content/plugins/mcp-adapter`. If the adapter is loaded another way (as a
+  Composer package inside a theme or another plugin), WordPress does not see it and refuses to
+  activate this plugin; install the adapter as a plugin in that directory instead. If a later
+  adapter changes the API this plugin calls, `/wp-json/spoko/content` is not registered and the
+  reason is written to the PHP error log; the tools stay listed on the adapter's default server.
 - A WordPress user for the agent (an application password). The tools run with that user's own
   capabilities: `edit_post` for the post, `upload_files` for `find-media` and `find-media-usage`,
   `upload_files` plus `delete_post` on each attachment for `delete-media`, `edit_posts` (or
@@ -357,6 +363,20 @@ a particular agent from creating drafts, give its WordPress user a role without 
 - **Updates.** The GitHub build installs updates only from this repository's own releases.
 - **Endpoints.** The tools are listed on `/wp-json/spoko/content` and on the MCP Adapter's default
   server. Any logged-in user can list them; every call checks the user's capabilities.
+
+## Limitations
+
+- **Block structure is checked, block content is not.** A save is refused when it would break the
+  block tree, but the markup inside a block is not compared with what the block's `save()` would
+  produce. Markup the agent writes by hand can still make the editor show "This block contains
+  unexpected or invalid content" for that block.
+- **A revision needs revisions.** The way back is a normal WordPress revision, so it exists only
+  when revisions are enabled for the post type (and `WP_POST_REVISIONS` is not `false` or `0`).
+
+This plugin keeps to a small tool set on the official Abilities API and MCP Adapter, with no
+server of its own, and puts a content hash and a dry run on every write. If you need more, such
+as batches of edits, persistent block IDs or SEO plugin fields, look at GravityKit's
+[Block MCP](https://github.com/GravityKit/block-mcp).
 
 ## Roadmap
 
