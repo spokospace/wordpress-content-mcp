@@ -30,7 +30,6 @@ function sanitize_title( $s ) { return trim( preg_replace( '/[^a-z0-9]+/', '-', 
 function wp_get_upload_dir() { return array( 'baseurl' => 'https://cms.example.com/wp-content/uploads' ); }
 function get_edit_post_link( $id, $context ) { return "https://cms.example.com/wp-admin/post.php?post=$id&action=edit"; }
 function get_preview_post_link( $post ) { return "https://cms.example.com/?p={$post->ID}&preview=true"; }
-function post_type_supports( $type, $feature ) { return 'thumbnail' === $feature; }
 function wp_attachment_is_image( $id ) { return isset( $GLOBALS['posts'][ $id ] ) && 0 === strpos( $GLOBALS['posts'][ $id ]->post_mime_type, 'image/' ); }
 function set_post_thumbnail( $post_id, $id ) {
 	if ( ! empty( $GLOBALS['thumbnail_fails'] ) ) {
@@ -67,8 +66,10 @@ function current_user_can( $cap, ...$args ) {
 }
 function get_post_type_object( $type ) {
 	$caps = array(
-		'post' => 'edit_posts',
-		'page' => 'edit_pages',
+		'post'       => 'edit_posts',
+		'page'       => 'edit_pages',
+		'case_study' => 'edit_case_studies',
+		'legacy'     => 'edit_posts',
 	);
 	return isset( $caps[ $type ] ) ? (object) array( 'cap' => (object) array( 'create_posts' => $caps[ $type ] ) ) : null;
 }
@@ -220,6 +221,7 @@ require ABSPATH . WPINC . '/class-wp-block-parser-block.php';
 require ABSPATH . WPINC . '/class-wp-block-parser-frame.php';
 require ABSPATH . WPINC . '/class-wp-block-parser.php';
 require ABSPATH . WPINC . '/blocks.php';
+require __DIR__ . '/post-types-stub.php';
 require $argv[2];
 
 $pass = 0;
@@ -274,6 +276,20 @@ check( 'a page needs edit_pages', ! Spoko_Content_MCP::can_create_input_post( ar
 check( 'other post types are refused', ! Spoko_Content_MCP::can_create_input_post( array( 'post_type' => 'attachment' ) ) );
 $GLOBALS['caps'] = array();
 check( 'without edit_posts nothing', ! Spoko_Content_MCP::can_create_input_post( array( 'post_type' => 'post' ) ) );
+
+// Custom post types (#4): those the block editor opens, each with its own create_posts capability.
+$GLOBALS['caps'] = array( 'edit_posts' );
+check( 'a custom type needs its own create_posts', ! Spoko_Content_MCP::can_create_input_post( array( 'post_type' => 'case_study' ) ) );
+$GLOBALS['caps'] = array( 'edit_case_studies' );
+check( 'with it a custom type may be created', Spoko_Content_MCP::can_create_input_post( array( 'post_type' => 'case_study' ) ) );
+$GLOBALS['caps'] = array( 'edit_posts' );
+check( 'a custom type outside the REST API is refused', ! Spoko_Content_MCP::can_create_input_post( array( 'post_type' => 'legacy' ) ) );
+check( 'the post_type enum lists posts, pages and block-editor custom types', array( 'post', 'page', 'case_study' ) === private_call( 'abilities' )['spoko-content/create-draft']['input_schema']['properties']['post_type']['enum'] );
+check( 'find-posts takes the same types and any', array( 'post', 'page', 'case_study', 'any' ) === private_call( 'abilities' )['spoko-content/find-posts']['input_schema']['properties']['post_type']['enum'] );
+$GLOBALS['filters']['spoko_content_mcp_post_types'] = function ( $types ) { return array( 'post', 'legacy', 'attachment', 'nope', 7 ); };
+check( 'the filter extends and narrows; attachment and unknown types are dropped', array( 'post', 'legacy' ) === Spoko_Content_MCP::post_types() );
+check( 'a type the filter added may be created', Spoko_Content_MCP::can_create_input_post( array( 'post_type' => 'legacy' ) ) );
+unset( $GLOBALS['filters']['spoko_content_mcp_post_types'] );
 $GLOBALS['caps'] = array( 'edit_posts', 'edit_pages', 'assign_categories', 'assign_post_tags', 'unfiltered_html' );
 
 // ---------------------------------------------------------------------------------------------------------
@@ -300,6 +316,8 @@ check( 'nothing filtered, no warnings', false === $r['content_filtered_on_save']
 
 $r = create( array( 'post_type' => 'page' ) );
 check( 'a page can be created', 'page' === end( $GLOBALS['inserted'] )['post_type'] && true === $r['saved'] );
+$r = create( array( 'post_type' => 'case_study' ) );
+check( 'a custom type draft can be created', 'case_study' === end( $GLOBALS['inserted'] )['post_type'] && true === $r['saved'] && 'case_study' === $r['post_type'] );
 
 // Dry run.
 $before = inserted_count();

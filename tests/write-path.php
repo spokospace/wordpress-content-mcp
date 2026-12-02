@@ -185,6 +185,7 @@ require ABSPATH . WPINC . '/class-wp-block-parser-block.php';
 require ABSPATH . WPINC . '/class-wp-block-parser-frame.php';
 require ABSPATH . WPINC . '/class-wp-block-parser.php';
 require ABSPATH . WPINC . '/blocks.php';
+require __DIR__ . '/post-types-stub.php';
 require $argv[2];
 
 $pass = 0;
@@ -495,6 +496,30 @@ $r = Spoko_Content_MCP::get_outline( array( 'post_id' => 1 ) );
 check( 'get-outline without from_path lists the whole post', array( '0', '2' ) === array_column( $r['blocks'], 'path' ) );
 $r = Spoko_Content_MCP::get_outline( array( 'post_id' => 1, 'from_path' => '' ) );
 check( 'get-outline with an empty from_path lists the whole post', array( '0', '2' ) === array_column( $r['blocks'], 'path' ) );
+
+// ---------------------------------------------------------------------------------------------------------
+// Custom post types (#4)
+// ---------------------------------------------------------------------------------------------------------
+
+as_user( true );
+$by_type = function ( $type ) {
+	$hash = make_post( 1, array( para( 'One' ) ) );
+	$GLOBALS['posts'][1]->post_type = $type;
+	return Spoko_Content_MCP::replace_block( array( 'post_id' => 1, 'path' => '0', 'markup' => para( 'Uno' ), 'expected_hash' => $hash ) );
+};
+$r = $by_type( 'case_study' );
+check( 'a custom type the block editor opens can be edited', true === $r['saved'] && array( 'Uno' ) === texts( 1 ) );
+foreach ( array( 'legacy', 'product_feed', 'attachment', 'wp_block', 'unregistered' ) as $type ) {
+	$r = $by_type( $type );
+	check( "post type $type is not found", is_wp_error( $r ) && 'not_found' === $r->get_error_code() );
+}
+$GLOBALS['filters']['spoko_content_mcp_post_types'] = function ( $types ) { return array_diff( $types, array( 'page' ) ); };
+$r = $by_type( 'page' );
+check( 'the filter narrows the list: a page is not found', is_wp_error( $r ) && 'not_found' === $r->get_error_code() );
+$GLOBALS['filters']['spoko_content_mcp_post_types'] = function ( $types ) { return array_merge( $types, array( 'wp_block' ) ); };
+$r = $by_type( 'wp_block' );
+check( 'the filter extends the list: a synced pattern can be edited', true === $r['saved'] );
+unset( $GLOBALS['filters']['spoko_content_mcp_post_types'] );
 
 // ---------------------------------------------------------------------------------------------------------
 // Writes on posts that already have structural problems (#1)
