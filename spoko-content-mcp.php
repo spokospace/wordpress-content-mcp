@@ -3,7 +3,7 @@
  * Plugin Name:       Spoko Content Editor for MCP
  * Plugin URI:        https://spoko.space/wordpress-content-editor-mcp/
  * Description:       Lets AI agents read and edit posts and their Gutenberg blocks safely, through the WordPress MCP Adapter.
- * Version:           2.6.0
+ * Version:           2.6.1
  * Requires at least: 6.9
  * Requires PHP:      7.4
  * Requires Plugins:  mcp-adapter
@@ -29,7 +29,7 @@ final class Spoko_Content_MCP {
 	/**
 	 * Must match the Version header (bin/release.sh refuses to build when they differ).
 	 */
-	const VERSION = '2.6.0';
+	const VERSION = '2.6.1';
 
 	/**
 	 * Option name prefix of the write lock rows: the post ID follows, or "src_" and a hash of the source key for
@@ -775,8 +775,9 @@ final class Spoko_Content_MCP {
 		$max_depth = isset( $input['max_depth'] ) ? (int) $input['max_depth'] : 2;
 		$prefix    = array();
 
-		if ( ! empty( $input['from_path'] ) ) {
-			$prefix = self::path_to_indexes( $input['from_path'] );
+		// Not empty(): "0", the first top-level block, is a valid path.
+		if ( isset( $input['from_path'] ) && '' !== (string) $input['from_path'] ) {
+			$prefix = self::path_to_indexes( (string) $input['from_path'] );
 			$block  = self::block_at( $blocks, $prefix );
 			if ( null === $block ) {
 				return self::bad_path( $input['from_path'] );
@@ -1043,10 +1044,11 @@ final class Spoko_Content_MCP {
 		return self::locked_write(
 			$input,
 			static function ( $post ) use ( $input ) {
-				$linked  = array();
-				$skipped = array();
-				$blocks  = self::map_image_blocks(
-					parse_blocks( $post->post_content ),
+				$linked   = array();
+				$skipped  = array();
+				$original = parse_blocks( $post->post_content );
+				$blocks   = self::map_image_blocks(
+					$original,
 					array(),
 					static function ( array $block ) use ( $post ) {
 						$outcome = self::link_image_block( $block, $post->ID );
@@ -1074,7 +1076,7 @@ final class Spoko_Content_MCP {
 					);
 				}
 
-				$saved = self::save( $post, serialize_blocks( $blocks ), ! empty( $input['dry_run'] ) );
+				$saved = self::save( $post, serialize_blocks( $blocks ), ! empty( $input['dry_run'] ), false, $original );
 				return is_wp_error( $saved ) ? $saved : $result + $saved;
 			}
 		);
@@ -1372,8 +1374,9 @@ final class Spoko_Content_MCP {
 			static function ( $post ) use ( $input, $map ) {
 				$replaced = array();
 				$skipped  = array();
+				$original = parse_blocks( $post->post_content );
 				$blocks   = self::map_image_blocks(
-					parse_blocks( $post->post_content ),
+					$original,
 					array(),
 					static function ( array $block ) use ( $map ) {
 						return self::replace_media_block( $block, $map );
@@ -1396,7 +1399,7 @@ final class Spoko_Content_MCP {
 				}
 
 				$content = serialize_blocks( $blocks );
-				$saved   = self::save( $post, $content, ! empty( $input['dry_run'] ) );
+				$saved   = self::save( $post, $content, ! empty( $input['dry_run'] ), false, $original );
 				return is_wp_error( $saved ) ? $saved : $result + array( 'remaining' => self::count_media_references( $content, $map['files'] ) ) + $saved;
 			}
 		);
@@ -2453,12 +2456,13 @@ final class Spoko_Content_MCP {
 					list( $new_blocks, $markup_filtered ) = $prepared;
 				}
 
-				$blocks = $apply( $blocks, $indexes, $new_blocks );
+				$original = $blocks;
+				$blocks   = $apply( $blocks, $indexes, $new_blocks );
 				if ( is_wp_error( $blocks ) ) {
 					return $blocks;
 				}
 
-				return self::save( $post, serialize_blocks( $blocks ), ! empty( $input['dry_run'] ), $markup_filtered );
+				return self::save( $post, serialize_blocks( $blocks ), ! empty( $input['dry_run'] ), $markup_filtered, $original );
 			}
 		);
 	}
@@ -2640,17 +2644,23 @@ final class Spoko_Content_MCP {
 	/**
 	 * Validates new content and saves it as a normal post update (which keeps a revision).
 	 *
-	 * @param WP_Post $post            Post being edited.
-	 * @param string  $content         New serialized content.
-	 * @param bool    $dry_run         Validate only.
-	 * @param bool    $markup_filtered Whether kses already changed the markup the agent sent.
+	 * @param WP_Post    $post            Post being edited.
+	 * @param string     $content         New serialized content.
+	 * @param bool       $dry_run         Validate only.
+	 * @param bool       $markup_filtered Whether kses already changed the markup the agent sent.
+	 * @param array|null $original        parse_blocks() of the post as it is, when the caller has it.
 	 * @return array|WP_Error
 	 */
-	private static function save( $post, string $content, bool $dry_run, bool $markup_filtered = false ) {
-		$problems = self::find_problems( $content );
+	private static function save( $post, string $content, bool $dry_run, bool $markup_filtered = false, ?array $original = null ) {
+		// $content is parsed again: the paths that matter are those after the save.
+		$after    = self::structure( $content );
+		$problems = self::added_problems( self::structure( (string) $post->post_content, $original ), $after );
 		if ( $problems ) {
 			return new WP_Error( 'invalid_result', 'The edit would break the block structure: ' . implode( ' | ', $problems ) );
 		}
+		// Problems the post already had and still has, with their paths after the edit, so the agent knows.
+		$existing = self::describe_problems( $after );
+		$notes    = $existing ? array( 'existing_problems' => $existing ) : array();
 
 		if ( $dry_run ) {
 			return array(
@@ -2658,7 +2668,7 @@ final class Spoko_Content_MCP {
 				'saved'                    => false,
 				'content_hash'             => self::hash( $content ),
 				'content_filtered_on_save' => $markup_filtered,
-			);
+			) + $notes;
 		}
 
 		$lost = self::check_lock();
@@ -2690,7 +2700,7 @@ final class Spoko_Content_MCP {
 			// removes scripts, event handlers and unknown tags, and also normalizes markup (attribute order, the
 			// slash of void elements, a bare &), so true means "changed", not necessarily "something removed".
 			'content_filtered_on_save' => $markup_filtered || $filtered,
-		);
+		) + $notes;
 	}
 
 	/**
@@ -3114,8 +3124,62 @@ final class Spoko_Content_MCP {
 	 * @return string[]
 	 */
 	private static function find_problems( string $content, ?array $blocks = null ): array {
+		return self::describe_problems( self::structure( $content, $blocks ) );
+	}
+
+	/**
+	 * Structural problems the edit adds: the post may already have some (a Classic block, HTML left over from the
+	 * classic editor, an unclosed block), and those must not stop an edit elsewhere, or one that fixes them one at
+	 * a time.
+	 *
+	 * @param array $before structure() of the post as it is.
+	 * @param array $after  structure() of the edited content.
+	 * @return string[]
+	 */
+	private static function added_problems( array $before, array $after ): array {
 		$problems = array();
 
+		// More unbalanced than before, or unbalanced the other way.
+		$was = $before['opening'] - $before['closing'];
+		$is  = $after['opening'] - $after['closing'];
+		if ( 0 !== $is && ( abs( $is ) > abs( $was ) || $is * $was < 0 ) ) {
+			$problems[] = self::balance_problem( $after );
+		}
+
+		// Freeform HTML the post already had may move, or join a neighbouring chunk when the block between them
+		// goes. Each old chunk is used once; whatever is left of a new chunk is HTML the edit added.
+		$pool = array_map( 'trim', $before['freeform'] );
+		usort(
+			$pool,
+			function ( $a, $b ) {
+				return strlen( $b ) - strlen( $a );
+			}
+		);
+		foreach ( $after['freeform'] as $path => $html ) {
+			$rest = $html;
+			foreach ( $pool as $i => $old ) {
+				$at = strpos( $rest, $old );
+				if ( false !== $at ) {
+					$rest = substr_replace( $rest, ' ', $at, strlen( $old ) );
+					unset( $pool[ $i ] );
+				}
+			}
+			if ( ! self::is_blank( $rest ) ) {
+				$problems[] = self::freeform_problem( (string) $path, $html );
+			}
+		}
+
+		return $problems;
+	}
+
+	/**
+	 * Block comment counts and non-blank freeform HTML (path => innerHTML) of $content.
+	 *
+	 * @param string     $content Serialized content.
+	 * @param array|null $blocks  parse_blocks( $content ), when the caller has it.
+	 * @return array{opening: int, closing: int, freeform: array<string, string>}
+	 */
+	private static function structure( string $content, ?array $blocks = null ): array {
 		// Same delimiter pattern as WP_Block_Parser: group 1 marks a closer, group 6 a self-closing (void) block.
 		$pattern = '/<!--\s+(?P<closer>\/)?wp:(?P<namespace>[a-z][a-z0-9_-]*\/)?(?P<name>[a-z][a-z0-9_-]*)\s+(?P<attrs>{(?:(?:[^}]+|}+(?=})|(?!}\s+\/?-->).)*+)?}\s+)?(?P<void>\/)?-->/s';
 		$opening = 0;
@@ -3129,23 +3193,53 @@ final class Spoko_Content_MCP {
 				}
 			}
 		}
-		if ( $opening !== $closing ) {
-			$problems[] = sprintf( 'Unbalanced block comments: %d opening, %d closing.', $opening, $closing );
-		}
 
+		$freeform = array();
 		// The caller's parse of $content, when it has one already.
-		self::collect_freeform( $blocks ?? parse_blocks( $content ), array(), $problems );
+		self::collect_freeform( $blocks ?? parse_blocks( $content ), array(), $freeform );
 
+		return array(
+			'opening'  => $opening,
+			'closing'  => $closing,
+			'freeform' => $freeform,
+		);
+	}
+
+	/**
+	 * @param array $structure structure() of some content.
+	 * @return string[]
+	 */
+	private static function describe_problems( array $structure ): array {
+		$problems = array();
+		if ( $structure['opening'] !== $structure['closing'] ) {
+			$problems[] = self::balance_problem( $structure );
+		}
+		foreach ( $structure['freeform'] as $path => $html ) {
+			$problems[] = self::freeform_problem( (string) $path, $html );
+		}
 		return $problems;
 	}
 
-	private static function collect_freeform( array $blocks, array $prefix, array &$problems ): void {
+	private static function balance_problem( array $structure ): string {
+		return sprintf( 'Unbalanced block comments: %d opening, %d closing.', $structure['opening'], $structure['closing'] );
+	}
+
+	private static function freeform_problem( string $path, string $html ): string {
+		return sprintf( 'Freeform HTML at path %s: %s', $path, self::preview( $html, 80 ) );
+	}
+
+	/**
+	 * @param array                 $blocks   Block list.
+	 * @param int[]                 $prefix   Path of the list.
+	 * @param array<string, string> $freeform Collected path => innerHTML.
+	 */
+	private static function collect_freeform( array $blocks, array $prefix, array &$freeform ): void {
 		foreach ( $blocks as $i => $block ) {
 			$path = array_merge( $prefix, array( $i ) );
 			if ( null === $block['blockName'] && ! self::is_blank( $block['innerHTML'] ) ) {
-				$problems[] = sprintf( 'Freeform HTML at path %s: %s', implode( '.', $path ), self::preview( $block['innerHTML'], 80 ) );
+				$freeform[ implode( '.', $path ) ] = $block['innerHTML'];
 			}
-			self::collect_freeform( $block['innerBlocks'], $path, $problems );
+			self::collect_freeform( $block['innerBlocks'], $path, $freeform );
 		}
 	}
 

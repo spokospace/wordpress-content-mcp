@@ -27,7 +27,9 @@ touch, or overwrite an edit someone made a minute ago. This plugin gives it smal
 - **Look before you save.** Every write takes `dry_run`.
 - **Always a way back.** Every save is a normal post update with a revision (`revision_id`).
 - **Valid blocks only.** Before saving, the content is checked for broken block structure; if the
-  check fails, nothing is saved.
+  edit would add a problem, nothing is saved. Problems the post already had (HTML left over from
+  the classic editor, an unclosed block) do not block an edit: the response lists them as
+  `existing_problems`, so they can be fixed one at a time.
 
 ## Requirements
 
@@ -467,6 +469,13 @@ SPOKO_TEST_DB=root@127.0.0.1:3306/spoko_test php tests/media-usage.php /path/to/
 Passed on MariaDB 11.8 and MySQL 9.4 for 2.6.0. All exit 0 when everything passes.
 
 ## Changelog
+
+- **2.6.1**: posts that already have broken block structure can be edited. Before, a write was
+  refused when anything in the post was broken, also HTML left over from the classic editor that
+  the edit did not touch, so those posts could not be edited at all and two stray chunks could
+  not be fixed one at a time. Now only an edit that adds a problem is refused; the ones already
+  there come back as `existing_problems` (#1). `get-outline` with `from_path: "0"` lists the first
+  block's children instead of the whole post (#2).
 
 - **2.6.0**: two new tools for cleaning up the media library. `find-media-usage` lists every place
   that uses up to 100 attachments: the content of posts of any status (drafts and private posts
