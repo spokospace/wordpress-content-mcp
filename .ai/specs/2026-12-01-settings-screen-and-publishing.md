@@ -1,6 +1,6 @@
 # Settings screen, and shipping the publishing tools
 
-Issue: #27 (publishing, phase 1b), settings: new issue · Status: draft, open questions S1–S6 for the owner ·
+Issue: #27 (publishing, phase 1b), #39 (settings) · Status: accepted (S1–S6 as recommended, owner, 2026-12-02) ·
 Plugin version at writing: 2.2.2 · Builds on: `.ai/specs/2026-12-01-create-draft-from-markdown.md`
 
 ## 📝 TLDR
@@ -99,7 +99,13 @@ codes. The case study on spoko.space says today "no admin screen" and "no tool t
 release both change to "publishing only after a person's approval by default, direct publishing only when the
 site turns it on", as the create-draft spec already foresaw.
 
-## ❓ Open questions (recommendation first)
+## ✅ Decisions (owner, 2026-12-02)
+
+The owner accepted every recommendation below: S1 the screen can switch on `direct`, with the warning; S2
+`approval` for every site; S3 raw HTML stays constant/filter only; S4 the agent accounts section ships; S5 two
+PRs, settings first; S6 external link checks later.
+
+## ❓ Questions as asked (recommendation first)
 
 - **S1. Can the screen switch on `direct` mode, or only `wp-config.php`?** Recommended: the screen can, with
   the warning, because an Administrator can install any plugin anyway and the agent's account still needs
