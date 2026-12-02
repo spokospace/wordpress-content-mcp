@@ -316,7 +316,7 @@ final class Spoko_Content_MCP_Review {
 	 */
 	private static function render_links( int $post_id, array $links ): void {
 		if ( ! $links ) {
-			echo '<p>' . esc_html__( 'None found. Links to other sites are not checked here.', 'spoko-content-mcp' ) . '</p>';
+			echo '<p>' . esc_html__( 'None found.', 'spoko-content-mcp' ) . '</p>';
 			return;
 		}
 		$edit = (string) get_edit_post_link( $post_id, 'raw' );
@@ -334,7 +334,12 @@ final class Spoko_Content_MCP_Review {
 					<tr>
 						<td><?php echo esc_html( $link['result'] . ( '' === $link['reason'] ? '' : ' (' . $link['reason'] . ')' ) ); ?></td>
 						<td><a href="<?php echo esc_url( $edit ); ?>"><?php echo esc_html( 'featured_image' === $link['path'] ? __( 'featured image', 'spoko-content-mcp' ) : $link['block'] . ' ' . $link['path'] ); ?></a></td>
-						<td><code><?php echo esc_html( $link['url'] ); ?></code></td>
+						<td>
+							<code><?php echo esc_html( $link['url'] ); ?></code>
+							<?php if ( ! empty( $link['redirect_to'] ) ) : ?>
+								<br><?php esc_html_e( 'moved to', 'spoko-content-mcp' ); ?> <code><?php echo esc_html( $link['redirect_to'] ); ?></code>
+							<?php endif; ?>
+						</td>
 					</tr>
 				<?php endforeach; ?>
 			</tbody>

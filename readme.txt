@@ -29,6 +29,7 @@ An agent that rewrites a whole post to change one paragraph can break blocks it 
 * `get-outline`: the block tree with paths, names and text previews, plus the content hash.
 * `get-blocks`: the markup of blocks by path.
 * `validate-post`: report broken block structure.
+* `check-links`: check the links and images of one post, including links to other sites.
 * `find-media`: search the media library by title or file name.
 * `find-media-usage`: for up to 100 attachments, every place that uses their files or IDs: the content of posts of any status (drafts and private posts included), featured images, post meta, widgets, theme mods and the site icon.
 * `delete-media`: permanently delete up to 100 attachments and their files, skipping every one that is still used somewhere.
@@ -62,7 +63,7 @@ The publish mode is set under Settings > Spoko Content Editor or in `wp-config.p
 
 or per post with the `spoko_content_mcp_publish_mode` filter. In `direct` mode the agent also gets `publish-post`, which publishes without a person's click and needs the agent user's own `publish_posts`. Use it only for automated pipelines you trust.
 
-Both tools take a date (ISO 8601, in the site's time zone unless it has an offset) or `queue: true` for the next free slot of a publishing plan set with the `spoko_content_mcp_schedule_slots` filter. Before publishing, links and images are checked in the database and on disk: links to missing or unpublished posts, deleted attachments, missing files, `#fragment` links without a target. They warn; the `spoko_content_mcp_block_on_broken_links` filter can make them stop `publish-post`.
+Both tools take a date (ISO 8601, in the site's time zone unless it has an offset) or `queue: true` for the next free slot of a publishing plan set with the `spoko_content_mcp_schedule_slots` filter. Before publishing, links and images are checked: links to missing or unpublished posts, deleted attachments, missing files and `#fragment` links without a target in the database and on disk, and links to other sites with a HEAD request (never to private or local addresses, 20 seconds at most, results cached for a day; 404 and 410 are broken, 301 is a redirect to update, and sites that refuse bots are only "unchecked"). `check-links` runs the same check on any post. Problems warn; the `spoko_content_mcp_block_on_broken_links` filter can make them stop `publish-post`, and `spoko_content_mcp_check_external` turns the external requests off.
 
 = HTML filtering =
 

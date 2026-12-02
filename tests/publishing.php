@@ -133,6 +133,49 @@ function get_attached_file( $id ) { return $GLOBALS['attached_files'][ $id ] ?? 
 $GLOBALS['upload_basedir'] = sys_get_temp_dir() . '/spoko-publishing-' . getmypid();
 function wp_get_upload_dir() { return array( 'baseurl' => 'https://cms.example.com/wp-content/uploads', 'basedir' => $GLOBALS['upload_basedir'] ); }
 
+// HTTP for the external link check: transients in memory, WordPress's URL safety rule for private addresses, and
+// Requests::request_multiple() answering from $GLOBALS['http'] (URL => status, or 'timeout') and logging each round.
+$GLOBALS['transients'] = array();
+function get_transient( $key ) { return $GLOBALS['transients'][ $key ] ?? false; }
+function set_transient( $key, $value, $ttl ) { $GLOBALS['transients'][ $key ] = $value; $GLOBALS['transient_ttl'][ $key ] = $ttl; return true; }
+function wp_http_validate_url( $url ) {
+	$host = parse_url( $url, PHP_URL_HOST );
+	return preg_match( '/^(10\.|127\.|192\.168\.|localhost$)/', (string) $host ) ? false : $url;
+}
+class WP_Http {
+	public static function make_absolute_url( $maybe, $url ) { return 0 === strpos( $maybe, 'http' ) ? $maybe : rtrim( $url, '/' ) . $maybe; }
+	public function block_request( $url ) { return in_array( parse_url( $url, PHP_URL_HOST ), $GLOBALS['blocked_hosts'] ?? array(), true ); }
+}
+class WP_HTTP_Proxy { public function is_enabled() { return false; } }
+class Fake_Response { public $status_code; public $headers = array(); }
+class Fake_Requests {
+	public static function request_multiple( $requests, $options ) {
+		$GLOBALS['http_rounds'][] = array_map( function ( $r ) { return $r['type']; }, $requests );
+		if ( ! empty( $GLOBALS['http_delay'] ) ) {
+			usleep( (int) ( $GLOBALS['http_delay'] * 1000000 ) );
+		}
+		$out = array();
+		foreach ( $requests as $key => $request ) {
+			$answer = $GLOBALS['http'][ $request['url'] ] ?? 200;
+			if ( 'timeout' === $answer ) {
+				$out[ $key ] = new Exception( 'cURL error 28: Operation timed out' );
+				continue;
+			}
+			if ( is_array( $answer ) ) {
+				$answer = 'GET' === $request['type'] ? $answer[1] : $answer[0];
+			}
+			$response              = new Fake_Response();
+			$response->status_code = (int) $answer;
+			if ( isset( $GLOBALS['http_location'][ $request['url'] ] ) ) {
+				$response->headers['location'] = $GLOBALS['http_location'][ $request['url'] ];
+			}
+			$out[ $key ] = $response;
+		}
+		return $out;
+	}
+}
+class_alias( 'Fake_Requests', 'WpOrg\Requests\Requests' );
+
 // $wpdb with an in-memory options table, enough for the lock rows.
 class Fake_WPDB {
 	public $options    = 'wp_options';
@@ -496,6 +539,99 @@ unlink( $GLOBALS['upload_basedir'] . '/2026/12/other.jpg' );
 @rmdir( $GLOBALS['upload_basedir'] . '/2026/12' );
 @rmdir( $GLOBALS['upload_basedir'] . '/2026' );
 @rmdir( $GLOBALS['upload_basedir'] );
+
+// ---------------------------------------------------------------------------------------------------------
+// check-links and links to other sites over HTTP
+// ---------------------------------------------------------------------------------------------------------
+
+$tools = abilities();
+check( 'check-links is registered, read only', isset( $tools['spoko-content/check-links'] ) && true === $tools['spoko-content/check-links']['meta']['annotations']['readonly'] );
+check( 'it needs edit_post on the post', array( 'Spoko_Content_MCP', 'can_edit_input_post' ) === $tools['spoko-content/check-links']['permission_callback'] );
+
+$GLOBALS['http'] = array(
+	'https://a.example.org/ok'       => 200,
+	'https://a.example.org/gone'     => 404,
+	'https://a.example.org/removed'  => 410,
+	'https://b.example.org/moved'    => 301,
+	'https://b.example.org/temp'     => 302,
+	'https://c.example.org/bots'     => 403,
+	'https://c.example.org/limit'    => 429,
+	'https://d.example.org/slow'     => 'timeout',
+	'https://d.example.org/nohead'   => array( 405, 200 ),
+	'https://d.example.org/down'     => 503,
+);
+$GLOBALS['http_location']['https://b.example.org/moved'] = 'https://b.example.org/new-home';
+$GLOBALS['http_rounds'] = array();
+$hrefs = '';
+foreach ( array_merge( array_keys( $GLOBALS['http'] ), array( 'http://192.168.1.10/admin', 'https://cms.example.com/category/news/' ) ) as $url ) {
+	$hrefs .= "<a href=\"$url\">x</a> ";
+}
+draft( 70, array( 'post_content' => para( $hrefs ) ) );
+$r  = Spoko_Content_MCP::check_links( array( 'post_id' => 70, 'all' => true ) );
+$by = array();
+foreach ( $r['links'] as $link ) {
+	$by[ $link['url'] ] = $link;
+}
+check( '200 is ok', 'ok' === $by['https://a.example.org/ok']['result'] );
+check( '404 and 410 are broken', 'broken' === $by['https://a.example.org/gone']['result'] && 'broken' === $by['https://a.example.org/removed']['result'] && 404 === $by['https://a.example.org/gone']['status'] );
+check( '301 is redirect, with the new address', 'redirect' === $by['https://b.example.org/moved']['result'] && 'https://b.example.org/new-home' === $by['https://b.example.org/moved']['redirect_to'] );
+check( '302 is ok (temporary redirects are often deliberate)', 'ok' === $by['https://b.example.org/temp']['result'] );
+check( '403 and 429 are unchecked, not broken', 'blocked_by_server' === $by['https://c.example.org/bots']['reason'] && 'unchecked' === $by['https://c.example.org/limit']['result'] );
+check( 'a timeout is unchecked', 'unchecked' === $by['https://d.example.org/slow']['result'] && 'timeout' === $by['https://d.example.org/slow']['reason'] );
+check( '405 to HEAD is retried with GET', 'ok' === $by['https://d.example.org/nohead']['result'] && in_array( 'GET', array_merge( ...$GLOBALS['http_rounds'] ), true ) );
+check( '5xx is unchecked (may be temporary)', 'server_error' === $by['https://d.example.org/down']['reason'] );
+$requested = array();
+foreach ( $GLOBALS['http_rounds'] as $round ) {
+	$requested = array_merge( $requested, array_keys( $round ) );
+}
+check( 'a private address is never requested', ! in_array( 'http://192.168.1.10/admin', $requested, true ) && 'unsafe_address' === $by['http://192.168.1.10/admin']['reason'] );
+check( 'an address of this site that is not a post is requested too', in_array( 'https://cms.example.com/category/news/', $requested, true ) && 'ok' === $by['https://cms.example.com/category/news/']['result'] );
+$per_host = 0;
+foreach ( $GLOBALS['http_rounds'] as $round ) {
+	$hosts    = array_count_values( array_map( function ( $u ) { return parse_url( $u, PHP_URL_HOST ); }, array_keys( $round ) ) );
+	$per_host = max( $per_host, max( $hosts ) );
+}
+check( 'at most 3 requests at a time to one host', $per_host <= 3 );
+check( 'only problems are listed without all', ! in_array( 'ok', array_column( Spoko_Content_MCP::check_links( array( 'post_id' => 70 ) )['links'], 'result' ), true ) );
+
+$GLOBALS['http_rounds'] = array();
+Spoko_Content_MCP::check_links( array( 'post_id' => 70 ) );
+check( 'a second call is served from the cache', array() === $GLOBALS['http_rounds'] );
+check( 'results that may be temporary are kept for an hour, the rest for a day', 3600 === $GLOBALS['transient_ttl'][ 'spoko_content_mcp_link_' . md5( 'https://d.example.org/slow' ) ] && 86400 === $GLOBALS['transient_ttl'][ 'spoko_content_mcp_link_' . md5( 'https://a.example.org/gone' ) ] );
+$GLOBALS['blocked_hosts'] = array( 'a.example.org' );
+$r = Spoko_Content_MCP::check_links( array( 'post_id' => 70, 'fresh' => true, 'all' => true ) );
+check( 'hosts the site blocks (WP_HTTP_BLOCK_EXTERNAL) are not requested', 'blocked_by_site' === $r['links'][0]['reason'] );
+$GLOBALS['blocked_hosts'] = array();
+Spoko_Content_MCP::check_links( array( 'post_id' => 70, 'fresh' => true ) );
+check( 'fresh skips the cache', array() !== $GLOBALS['http_rounds'] );
+$r = Spoko_Content_MCP::check_links( array( 'post_id' => 70, 'external' => false, 'all' => true ) );
+check( 'external: false requests nothing', 'external' === $r['links'][0]['reason'] );
+
+$GLOBALS['filters']['spoko_content_mcp_check_external'] = function () { return false; };
+$GLOBALS['http_rounds'] = array();
+$r = Spoko_Content_MCP::check_links( array( 'post_id' => 70, 'fresh' => true, 'all' => true ) );
+check( 'a site can turn external checks off: unchecked (disabled), nothing requested', 'disabled' === $r['links'][0]['reason'] && array() === $GLOBALS['http_rounds'] );
+$GLOBALS['filters'] = array();
+
+// The time budget: one round fits, the rest is unchecked (budget).
+$budget = new ReflectionProperty( 'Spoko_Content_MCP_Links', 'http_budget' );
+if ( PHP_VERSION_ID < 80100 ) {
+	$budget->setAccessible( true );
+}
+$budget->setValue( null, Spoko_Content_MCP_Links::HTTP_TIMEOUT + 0.2 );
+$GLOBALS['http_delay'] = 0.3;
+$hrefs = '';
+for ( $i = 1; $i <= 5; $i++ ) {
+	$hrefs .= "<a href=\"https://e.example.org/$i\">x</a> ";
+}
+draft( 71, array( 'post_content' => para( $hrefs ) ) );
+$rounds_before = count( $GLOBALS['http_rounds'] );
+$r             = Spoko_Content_MCP::check_links( array( 'post_id' => 71, 'all' => true ) );
+$results       = array_count_values( array_column( $r['links'], 'reason' ) );
+check( 'the budget stops after the round that fits', 1 === count( $GLOBALS['http_rounds'] ) - $rounds_before );
+check( 'three of five fit into the one round, two are over budget', 3 === ( $results[''] ?? 0 ) && 2 === ( $results['budget'] ?? 0 ) );
+$budget->setValue( null, 20.0 );
+$GLOBALS['http_delay'] = 0;
 
 echo "\n$pass passed, $fail failed\n";
 exit( $fail ? 1 : 0 );
