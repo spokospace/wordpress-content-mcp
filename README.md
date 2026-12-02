@@ -439,6 +439,7 @@ No WordPress install or database needed:
 php tests/link-images.php /path/to/wordpress spoko-content-mcp.php
 php tests/replace-media.php /path/to/wordpress spoko-content-mcp.php
 php tests/write-path.php /path/to/wordpress spoko-content-mcp.php
+php tests/inner-content.php /path/to/wordpress spoko-content-mcp.php
 php tests/agent-html.php /path/to/wordpress spoko-content-mcp.php
 php tests/create-draft.php /path/to/wordpress spoko-content-mcp.php
 php tests/settings.php
@@ -449,6 +450,10 @@ php tests/media-usage.php
 `link-images.php` runs `link-images` against WordPress's real block parser and serializer (from
 the given WordPress checkout) with stubs for the rest; `replace-media.php` does the same for `replace-media`. `write-path.php` does the same for the
 write path: HTML filtering, the per-post write lock, `move-blocks`, tool metadata and `find-media`.
+`inner-content.php` round-trips every structural edit (insert, delete, move, unwrap, replace with
+several blocks; at the top level, in a group and in columns; LF and CRLF): after each one the saved
+post has as many inner blocks as `innerContent` placeholders at every level, serializes back byte for
+byte, and keeps the wrapper HTML of the parents.
 `agent-html.php` runs WordPress's real kses and HTML API on agent markup: allowed and refused
 iframes, PDF objects and inline SVG. `create-draft.php` covers `create-draft`: the draft-only status,
 permissions, filtering, terms, the featured image, `source_key` duplicates and their lock, warnings.
