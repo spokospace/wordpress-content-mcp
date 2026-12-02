@@ -5,7 +5,7 @@ Requires at least: 6.9
 Tested up to: 7.1
 Requires PHP: 7.4
 Requires Plugins: mcp-adapter
-Stable tag: 2.4.0
+Stable tag: 2.5.0
 License: MIT
 License URI: https://opensource.org/license/mit
 
@@ -111,7 +111,7 @@ The tools work on block content. Classic (freeform) content is reported as such 
 
 == Changelog ==
 
-= Unreleased =
+= 2.5.0 =
 * New settings screen, Settings > Spoko Content Editor: turn create-draft on or off and set the public media address without editing `wp-config.php` (a constant still wins and locks the field), copy the MCP client configuration with this site's endpoint, see the tools an agent gets, and see which accounts with an application password can do more through the REST API than the tools need.
 
 = 2.4.0 =
@@ -159,6 +159,9 @@ The tools work on block content. Classic (freeform) content is reported as such 
 * First public release.
 
 == Upgrade Notice ==
+
+= 2.5.0 =
+New settings screen (Settings > Spoko Content Editor): turn create-draft on or off, set the media address, copy the MCP client configuration and check the agent accounts.
 
 = 2.4.0 =
 New tool set-featured-image: agents can set or change the featured image of existing posts. Restart the MCP client to see it.
