@@ -400,7 +400,7 @@ passes.
 
 ## Changelog
 
-- **Unreleased**: a settings screen, **Settings → Spoko Content Editor**: turn create-draft on or
+- **2.5.0**: a settings screen, **Settings → Spoko Content Editor**: turn create-draft on or
   off and set the public media address without editing `wp-config.php` (a constant still wins and
   locks the field), copy the MCP client configuration with this site's endpoint, see the tools an
   agent gets, and see which accounts with an application password can do more through the REST API
