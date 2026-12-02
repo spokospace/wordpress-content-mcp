@@ -37,10 +37,12 @@ An agent that rewrites a whole post to change one paragraph can break blocks it 
 * `replace-media`: point the images of a post from one attachment to another in one save, for example from duplicate copies back to the originals.
 * `set-featured-image`: set, change or remove the featured image of an existing post or page.
 * `create-draft`: create a new post, page or custom post type entry as a draft, for example from a Markdown file. It never publishes.
+* `request-publish`: ask a person to publish or schedule a prepared post. The post becomes Pending Review and the agent gets a link to a review page in wp-admin, where a person approves it.
+* `publish-post`: publish, schedule, reschedule or unschedule without a person. Only in `direct` mode, which is off by default.
 
 The tools work on posts, pages and every custom post type the block editor can open (registered with an edit screen, `show_in_rest` and `editor` support). The `spoko_content_mcp_post_types` filter narrows or extends the list; attachments are always left out.
 
-Every tool runs with the capabilities of the WordPress user the agent signs in as (`edit_post` for the post, `upload_files` for the media library, which lists only files the user may read, `delete_post` on each attachment for `delete-media`, `edit_posts`, `edit_pages` or a custom post type's own `create_posts` for `create-draft`). `replace-block`, `unwrap-block`, `delete-block` and `delete-media` are marked destructive, so MCP clients that confirm destructive tools ask before running them. Its settings screen (Settings > Spoko Content Editor) saves one option. Its other data is a short-lived lock row in the options table while a write runs, and two post meta fields on the drafts `create-draft` makes.
+Every tool runs with the capabilities of the WordPress user the agent signs in as (`edit_post` for the post, `upload_files` for the media library, which lists only files the user may read, `delete_post` on each attachment for `delete-media`, `edit_posts`, `edit_pages` or a custom post type's own `create_posts` for `create-draft`). `replace-block`, `unwrap-block`, `delete-block`, `delete-media` and `publish-post` are marked destructive, so MCP clients that confirm destructive tools ask before running them. Its settings screen (Settings > Spoko Content Editor) saves one option. Its other data is a short-lived lock row in the options table while a write runs, two post meta fields on the drafts `create-draft` makes, and one post meta field with the latest publish request of a post.
 
 = Drafts from Markdown =
 
@@ -51,6 +53,18 @@ A site that wants the agent to edit only existing posts turns it off:
 `define( 'SPOKO_CONTENT_MCP_CREATE_DRAFTS', false );`
 
 or with the `spoko_content_mcp_create_drafts` filter.
+
+= Review and publishing =
+
+By default an agent can prepare a post and ask; a person approves in WordPress. `request-publish` checks the post, sets it to Pending Review and returns a review link, which the agent hands to the person. The review page (Posts > Agent requests) shows what goes live: title, slug, excerpt, terms, featured image, the agent's note, broken links and images, and links to the preview and the editor. Approve publishes or schedules the post under the approving person's own account, so the agent's user never needs `publish_posts`; if the post changed after the page was loaded, nothing is approved. Send back returns it to draft with a comment the agent reads with `find-posts`.
+
+The publish mode is set under Settings > Spoko Content Editor or in `wp-config.php`:
+
+`define( 'SPOKO_CONTENT_MCP_PUBLISH', 'approval' ); // 'off', 'approval' (default) or 'direct'`
+
+or per post with the `spoko_content_mcp_publish_mode` filter. In `direct` mode the agent also gets `publish-post`, which publishes without a person's click and needs the agent user's own `publish_posts`. Use it only for automated pipelines you trust.
+
+Both tools take a date (ISO 8601, in the site's time zone unless it has an offset) or `queue: true` for the next free slot of a publishing plan set with the `spoko_content_mcp_schedule_slots` filter. Before publishing, links and images are checked in the database and on disk: links to missing or unpublished posts, deleted attachments, missing files, `#fragment` links without a target. They warn; the `spoko_content_mcp_block_on_broken_links` filter can make them stop `publish-post`.
 
 = HTML filtering =
 
@@ -93,7 +107,7 @@ No more than the WordPress user it signs in as. Give that user the smallest role
 
 = Can the agent publish? =
 
-No. `create-draft` makes drafts only, and the editing tools change content, not the status. A person publishes in WordPress.
+Not by default. `create-draft` makes drafts only, and `request-publish` only asks: a person approves on the review page, which publishes under that person's account. Only a site that turns on `direct` mode gives the agent `publish-post`, and then its user also needs `publish_posts`.
 
 = How do I undo a change? =
 

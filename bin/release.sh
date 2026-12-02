@@ -29,10 +29,10 @@ mkdir -p dist/wporg
 rm -f dist/spoko-content-mcp.zip dist/wporg/spoko-content-mcp.zip
 # GitHub build: updates itself from GitHub releases (updater.php).
 git archive --format=zip --prefix=spoko-content-mcp/ -o dist/spoko-content-mcp.zip HEAD \
-	spoko-content-mcp.php settings.php updater.php readme.txt README.md LICENSE
+	spoko-content-mcp.php settings.php links.php publishing.php review.php updater.php readme.txt README.md LICENSE
 # WordPress.org build: no updater (the directory forbids self-updates), readme.txt as the page.
 git archive --format=zip --prefix=spoko-content-mcp/ -o dist/wporg/spoko-content-mcp.zip HEAD \
-	spoko-content-mcp.php settings.php readme.txt LICENSE
+	spoko-content-mcp.php settings.php links.php publishing.php review.php readme.txt LICENSE
 echo "Built dist/spoko-content-mcp.zip and dist/wporg/spoko-content-mcp.zip: $version at $(git rev-parse --short HEAD)"
 
 [ "${1:-}" = "--publish" ] || exit 0

@@ -36,6 +36,8 @@ if ( 'drafts_off' === $constant ) {
 	define( 'SPOKO_CONTENT_MCP_CREATE_DRAFTS', false );
 } elseif ( 'media' === $constant ) {
 	define( 'SPOKO_CONTENT_MCP_MEDIA_BASE', 'https://const.example.com/img' );
+} elseif ( 'publish' === $constant ) {
+	define( 'SPOKO_CONTENT_MCP_PUBLISH', 'off' );
 }
 
 require dirname( __DIR__ ) . '/spoko-content-mcp.php';
@@ -61,6 +63,16 @@ if ( 'drafts_off' === $constant ) {
 	$out = Spoko_Content_MCP_Settings::sanitize( array( 'media_base' => '' ) );
 	check( 'a locked field keeps what was saved, though the disabled checkbox is not posted', true === $out['create_drafts'] );
 	echo "\n$pass passed, $fail failed\n";
+	exit( $fail ? 1 : 0 );
+}
+if ( 'publish' === $constant ) {
+	$GLOBALS['options'][ $opt ] = array( 'publish_mode' => 'direct' );
+	check( 'the publish constant beats a saved option', 'off' === Spoko_Content_MCP_Publishing::mode() );
+	$out = Spoko_Content_MCP_Settings::sanitize( array( 'publish_mode' => 'approval' ) );
+	check( 'a locked publish mode keeps what was saved', 'direct' === $out['publish_mode'] );
+	echo "
+$pass passed, $fail failed
+";
 	exit( $fail ? 1 : 0 );
 }
 if ( 'media' === $constant ) {
@@ -107,7 +119,7 @@ $out = Spoko_Content_MCP_Settings::sanitize(
 		'evil'          => '<script>',
 	)
 );
-check( 'only known keys are stored', array( 'create_drafts', 'media_base' ) === array_keys( $out ) );
+check( 'only known keys are stored', array( 'create_drafts', 'media_base', 'publish_mode' ) === array_keys( $out ) );
 check( 'the checkbox becomes true', true === $out['create_drafts'] );
 check( 'the media base is trimmed, without a trailing slash', 'https://example.com/images' === $out['media_base'] );
 $out = Spoko_Content_MCP_Settings::sanitize( array() );
@@ -129,7 +141,26 @@ check( 'a media base without a host is refused', 'https://old.example.com' === $
 Spoko_Content_MCP_Settings::sanitize( array( 'media_base' => 'https://' ) );
 check( 'a second sanitizer run on the same save adds no second notice', array( 'bad_media_base' ) === $GLOBALS['errors'] );
 $out = Spoko_Content_MCP_Settings::sanitize( 'not an array' );
-check( 'a non-array post is treated as empty', array( 'create_drafts' => false, 'media_base' => '' ) === $out );
+check( 'a non-array post is treated as empty', array( 'create_drafts' => false, 'media_base' => '', 'publish_mode' => 'approval' ) === $out );
+
+// Publish mode.
+$GLOBALS['options'][ $opt ] = array();
+$GLOBALS['errors']          = array();
+check( 'the publish mode is approval by default', 'approval' === Spoko_Content_MCP_Publishing::mode() );
+$out = Spoko_Content_MCP_Settings::sanitize( array( 'publish_mode' => 'direct' ) );
+check( 'the screen can turn direct mode on', 'direct' === $out['publish_mode'] );
+check( 'changing the mode asks to restart the client', in_array( 'restart_client_publish', $GLOBALS['errors'], true ) );
+$out = Spoko_Content_MCP_Settings::sanitize( array( 'publish_mode' => 'yolo' ) );
+check( 'an unknown mode is not stored; the current one is kept', 'approval' === $out['publish_mode'] );
+$GLOBALS['options'][ $opt ] = array( 'publish_mode' => 'off' );
+check( 'a saved mode is used', 'off' === Spoko_Content_MCP_Publishing::mode() );
+$GLOBALS['options'][ $opt ] = array( 'publish_mode' => 'nonsense' );
+check( 'a corrupted saved mode counts as approval', 'approval' === Spoko_Content_MCP_Publishing::mode() );
+$GLOBALS['filters']['spoko_content_mcp_publish_mode'] = function ( $mode, $post ) { return null === $post ? 'direct' : 'off'; };
+check( 'the mode filter runs last, at registration with no post', 'direct' === Spoko_Content_MCP_Publishing::mode() );
+check( 'and per post', 'off' === Spoko_Content_MCP_Publishing::mode( (object) array( 'ID' => 1 ) ) );
+$GLOBALS['filters'] = array();
+$GLOBALS['options'][ $opt ] = array();
 
 // Client configuration.
 $config = json_decode( Spoko_Content_MCP_Settings::client_config( 'https://cms.example.com/wp-json/spoko/content' ), true );
@@ -143,9 +174,12 @@ $admin       = (object) array( 'allcaps' => array( 'manage_options', 'publish_po
 check( 'a Contributor can do nothing beyond the tools', array() === Spoko_Content_MCP_Settings::extra_caps( $contributor ) );
 check( 'an Editor shows raw HTML, deleting and publishing', 3 === count( Spoko_Content_MCP_Settings::extra_caps( $editor ) ) );
 check( 'an administrator is told never to be used for an agent', false !== strpos( Spoko_Content_MCP_Settings::extra_caps( $admin )[0], 'never use this account' ) );
+$GLOBALS['options'][ $opt ] = array( 'publish_mode' => 'direct' );
+check( 'in direct mode publishing is not flagged', 2 === count( Spoko_Content_MCP_Settings::extra_caps( $editor ) ) );
+$GLOBALS['options'][ $opt ] = array();
 
 // The constants, each in its own process.
-foreach ( array( 'drafts_off', 'media' ) as $case ) {
+foreach ( array( 'drafts_off', 'media', 'publish' ) as $case ) {
 	$cmd = sprintf( '%s %s', escapeshellarg( PHP_BINARY ), escapeshellarg( __FILE__ ) );
 	putenv( "SPOKO_TEST_CONSTANT=$case" );
 	exec( $cmd, $lines, $code );

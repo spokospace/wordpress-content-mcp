@@ -1,12 +1,15 @@
 # AGENTS.md
 
-Spoko Content Editor for MCP is a single-file WordPress plugin (`spoko-content-mcp.php`, class
-`Spoko_Content_MCP`) that registers sixteen Abilities API abilities and exposes them as MCP tools
+Spoko Content Editor for MCP is a WordPress plugin (main file `spoko-content-mcp.php`, class
+`Spoko_Content_MCP`; publishing in `publishing.php`, the review page in `review.php`, the link check in
+`links.php`, the settings screen in `settings.php`) that registers up to eighteen Abilities API abilities and exposes them as MCP tools
 through the WordPress MCP Adapter at `/wp-json/spoko/content`. AI agents use them to read and edit
 posts block by block: blocks are addressed by dotted paths, every write needs the `content_hash`
 of the latest read, takes `dry_run`, and saves through `wp_update_post()` so WordPress keeps a
 revision. `create-draft` (on unless a site turns it off) inserts a new post or page with status
-`draft` only; nothing in the plugin publishes. The GitHub build also ships `updater.php` (`Spoko_Content_MCP_Updater`), which updates
+`draft` only. `request-publish` (publish modes `approval`, the default, and `direct`) sets a post to
+`pending` and a person approves it on the review page; only `publish-post`, registered in `direct`
+mode, publishes for the agent. The GitHub build also ships `updater.php` (`Spoko_Content_MCP_Updater`), which updates
 the plugin from GitHub releases; the WordPress.org build ships without it. Requirements: WordPress
 6.9+, PHP 7.4+, the MCP Adapter plugin. There is no Composer, no build step and no CI.
 
@@ -16,6 +19,8 @@ the plugin from GitHub releases; the WordPress.org build ships without it. Requi
 |---|---|---|
 | A tool's input, permissions or annotations | `spoko-content-mcp.php` `abilities()`, `can_edit_input_post()`; `README.md` "Tools" | Every ability has an `input_schema` (validated by core before `permission_callback`) and a `permission_callback`; post tools check `edit_post` for the given `post_id`. Tool names, input fields and output fields are a public contract (`BACKWARD_COMPATIBILITY.md`). |
 | A write tool (replace, insert, delete, move, unwrap, link-images, replace-media, set-featured-image) | `mutate()`, `save()`, `check_hash()`, `insert_at()`, `remove_at()` | Writes go through `mutate()` (load, hash check, parse, apply, validate) and `save()` (structure check, `dry_run`, `wp_update_post` with `wp_slash`). Keep the parent's `innerContent` placeholders in sync with `innerBlocks` (`tests/inner-content.php` round-trips every structural edit). Never save content that `find_problems()` rejects. |
+| Publishing: `request-publish`, `publish-post`, the review page | `publishing.php` (`Spoko_Content_MCP_Publishing`: `mode()`, `request_publish()`, `publish_post()`, `decide()`, `fingerprint()`, `parse_date()`, `queue_slot()`), `review.php` (`Spoko_Content_MCP_Review`), `tests/publishing.php`; both specs in `.ai/specs/` | `create-draft` and `request-publish` never need `publish_posts`; `request-publish` sets only `pending`. Approval runs as the approving person (`edit_post` + `publish_post`), behind a nonce and the fingerprint check. `publish-post` is registered only in `direct` mode and checks the mode per post again. The review page escapes everything the agent wrote and never shows content inline. Keep the request record and the page reusable for #9. |
+| The link and image check | `links.php` (`Spoko_Content_MCP_Links`), `tests/publishing.php` | Internal only (database and disk), no HTTP. Every finding carries its block path. Used by `create-draft` warnings, `request-publish`, the review page and `publish-post`. |
 | `create-draft` | `create_draft()`, `can_create_input_post()`, `resolve_draft_terms()`, `with_lock()`; `.ai/specs/2026-12-01-create-draft-from-markdown.md` | Status is always `draft` and never an input (`additionalProperties: false`); `publish_posts` is never needed. Validate everything before `wp_insert_post()`, so a refused call inserts nothing. Terms are resolved to existing IDs, never created. A `source_key` create runs under the lock `src_<md5(type:key)>`. |
 | Block tree reads and paths | `parse_blocks()` usage in `get_outline()`, `get_blocks()`; `block_at()`, `path_to_indexes()`, `outline()` | Paths index the raw parsed tree, blank separators included; `outline()` hides separators but keeps their indexes. |
 | `link-images` and media URLs | `link_image_block()`, `find_attachment()`, `full_image_url()`, `media_path()`, `public_media_url()`; `README.md` "link-images" | Escape every URL written into markup with `esc_url()`. Filters `spoko_content_mcp_image_attachment`, `spoko_content_mcp_media_aliases`, `spoko_content_mcp_media_base` and the constant `SPOKO_CONTENT_MCP_MEDIA_BASE` are public. |
@@ -23,7 +28,7 @@ the plugin from GitHub releases; the WordPress.org build ships without it. Requi
 | `find-media-usage`, `delete-media` | `find_media_usage()`, `delete_media()`, `media_usage()`, `usage_patterns()`, `media_files()`; `README.md` "find-media-usage" and "delete-media" | SQL `LIKE` only narrows the rows (built with `esc_like` and `prepare`); `usage_patterns()` decides, so keep both in step when a new kind of reference is added. Revisions never count, an attachment's own row and meta never count for it. `delete-media` deletes only after `media_usage()` found nothing; per-ID checks skip, never abort the batch. |
 | Self-updates from GitHub | `updater.php`, `tests/updater.php`, `bin/release.sh` | A release is used only with the asset `spoko-content-mcp.zip` and a higher numeric tag. Escape release text before it reaches wp-admin (`esc_html`). |
 | Releases and versioning | `README.md` "Updates and releases", `bin/release.sh`, `readme.txt` | The `Version:` header, `const VERSION` and `readme.txt` `Stable tag` must match (`release.sh` refuses otherwise). User-visible changes get a changelog entry in both `README.md` and `readme.txt`. |
-| Tests | `tests/link-images.php`, `tests/replace-media.php`, `tests/write-path.php`, `tests/inner-content.php`, `tests/agent-html.php`, `tests/create-draft.php`, `tests/settings.php`, `tests/updater.php`, `tests/media-usage.php` (with `tests/media-usage-db.php`), `README.md` "Tests" | Plain PHP scripts with stubbed WordPress functions, no PHPUnit; they print PASS/FAIL lines and exit non-zero on failure. `link-images.php`, `write-path.php`, `inner-content.php`, `agent-html.php` and `create-draft.php` need a WordPress checkout (its block parser; kses and the HTML API for `agent-html.php`). |
+| Tests | `tests/link-images.php`, `tests/replace-media.php`, `tests/write-path.php`, `tests/inner-content.php`, `tests/agent-html.php`, `tests/create-draft.php`, `tests/publishing.php`, `tests/settings.php`, `tests/updater.php`, `tests/media-usage.php` (with `tests/media-usage-db.php`), `README.md` "Tests" | Plain PHP scripts with stubbed WordPress functions, no PHPUnit; they print PASS/FAIL lines and exit non-zero on failure. `link-images.php`, `write-path.php`, `inner-content.php`, `agent-html.php`, `create-draft.php` and `publishing.php` need a WordPress checkout (its block parser; kses and the HTML API for `agent-html.php`; the HTML API for `create-draft.php` and `publishing.php`). |
 | Docs and WordPress.org listing | `README.md`, `readme.txt`, `art/` | `readme.txt` is the WordPress.org page. Keep both in sync for user-facing changes. |
 
 ## Conventions observed in the code
@@ -48,6 +53,7 @@ Run in order (`.ai/agentic.config.json` → `validation.commands`); any non-zero
 8. `php tests/settings.php`
 9. `php tests/media-usage.php`
 10. `php tests/inner-content.php "${WP_ROOT:?set WP_ROOT to a WordPress checkout}" spoko-content-mcp.php`
+11. `php tests/publishing.php "${WP_ROOT:?set WP_ROOT to a WordPress checkout}" spoko-content-mcp.php`
 
 After changing SQL in `media_usage()`, also run `SPOKO_TEST_DB=user@host:port/throwaway_db php tests/media-usage.php "$WP_ROOT"` against a real MySQL/MariaDB (not part of the gate: it needs a server).
 
