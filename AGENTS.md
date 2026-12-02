@@ -1,7 +1,7 @@
 # AGENTS.md
 
 Spoko Content Editor for MCP is a single-file WordPress plugin (`spoko-content-mcp.php`, class
-`Spoko_Content_MCP`) that registers fourteen Abilities API abilities and exposes them as MCP tools
+`Spoko_Content_MCP`) that registers sixteen Abilities API abilities and exposes them as MCP tools
 through the WordPress MCP Adapter at `/wp-json/spoko/content`. AI agents use them to read and edit
 posts block by block: blocks are addressed by dotted paths, every write needs the `content_hash`
 of the latest read, takes `dry_run`, and saves through `wp_update_post()` so WordPress keeps a
@@ -20,9 +20,10 @@ the plugin from GitHub releases; the WordPress.org build ships without it. Requi
 | Block tree reads and paths | `parse_blocks()` usage in `get_outline()`, `get_blocks()`; `block_at()`, `path_to_indexes()`, `outline()` | Paths index the raw parsed tree, blank separators included; `outline()` hides separators but keeps their indexes. |
 | `link-images` and media URLs | `link_image_block()`, `find_attachment()`, `full_image_url()`, `media_path()`, `public_media_url()`; `README.md` "link-images" | Escape every URL written into markup with `esc_url()`. Filters `spoko_content_mcp_image_attachment`, `spoko_content_mcp_media_aliases`, `spoko_content_mcp_media_base` and the constant `SPOKO_CONTENT_MCP_MEDIA_BASE` are public. |
 | The settings screen | `settings.php` (`Spoko_Content_MCP_Settings`), `Spoko_Content_MCP::setting()`, `SETTINGS`, `tests/settings.php` | Order: constant, then the saved option `spoko_content_mcp_settings`, then the default; the existing filter runs on the result. A new switch is a `SETTINGS` entry plus a field and a sanitizer branch. Escape all output; the page needs `manage_options`. Raw HTML for the agent stays off the screen. |
+| `find-media-usage`, `delete-media` | `find_media_usage()`, `delete_media()`, `media_usage()`, `usage_patterns()`, `media_files()`; `README.md` "find-media-usage" and "delete-media" | SQL `LIKE` only narrows the rows (built with `esc_like` and `prepare`); `usage_patterns()` decides, so keep both in step when a new kind of reference is added. Revisions never count, an attachment's own row and meta never count for it. `delete-media` deletes only after `media_usage()` found nothing; per-ID checks skip, never abort the batch. |
 | Self-updates from GitHub | `updater.php`, `tests/updater.php`, `bin/release.sh` | A release is used only with the asset `spoko-content-mcp.zip` and a higher numeric tag. Escape release text before it reaches wp-admin (`esc_html`). |
 | Releases and versioning | `README.md` "Updates and releases", `bin/release.sh`, `readme.txt` | The `Version:` header, `const VERSION` and `readme.txt` `Stable tag` must match (`release.sh` refuses otherwise). User-visible changes get a changelog entry in both `README.md` and `readme.txt`. |
-| Tests | `tests/link-images.php`, `tests/replace-media.php`, `tests/write-path.php`, `tests/agent-html.php`, `tests/create-draft.php`, `tests/settings.php`, `tests/updater.php`, `README.md` "Tests" | Plain PHP scripts with stubbed WordPress functions, no PHPUnit; they print PASS/FAIL lines and exit non-zero on failure. `link-images.php`, `write-path.php`, `agent-html.php` and `create-draft.php` need a WordPress checkout (its block parser; kses and the HTML API for `agent-html.php`). |
+| Tests | `tests/link-images.php`, `tests/replace-media.php`, `tests/write-path.php`, `tests/agent-html.php`, `tests/create-draft.php`, `tests/settings.php`, `tests/updater.php`, `tests/media-usage.php`, `README.md` "Tests" | Plain PHP scripts with stubbed WordPress functions, no PHPUnit; they print PASS/FAIL lines and exit non-zero on failure. `link-images.php`, `write-path.php`, `agent-html.php` and `create-draft.php` need a WordPress checkout (its block parser; kses and the HTML API for `agent-html.php`). |
 | Docs and WordPress.org listing | `README.md`, `readme.txt`, `art/` | `readme.txt` is the WordPress.org page. Keep both in sync for user-facing changes. |
 
 ## Conventions observed in the code
@@ -45,6 +46,7 @@ Run in order (`.ai/agentic.config.json` → `validation.commands`); any non-zero
 6. `php tests/agent-html.php "${WP_ROOT:?set WP_ROOT to a WordPress checkout}" spoko-content-mcp.php`
 7. `php tests/create-draft.php "${WP_ROOT:?set WP_ROOT to a WordPress checkout}" spoko-content-mcp.php`
 8. `php tests/settings.php`
+9. `php tests/media-usage.php`
 
 For permission, kses or save behavior, also test on a real WordPress with the MCP Adapter active
 (the unit scripts stub `current_user_can()` and `wp_update_post()`).

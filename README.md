@@ -34,7 +34,8 @@ touch, or overwrite an edit someone made a minute ago. This plugin gives it smal
 - WordPress 6.9+ (Abilities API in core), PHP 7.4+
 - The [MCP Adapter](https://github.com/WordPress/mcp-adapter) plugin
 - A WordPress user for the agent (an application password). The tools run with that user's own
-  capabilities: `edit_post` for the post, `upload_files` for `find-media`, `edit_posts` (or
+  capabilities: `edit_post` for the post, `upload_files` for `find-media` and `find-media-usage`,
+  `upload_files` plus `delete_post` on each attachment for `delete-media`, `edit_posts` (or
   `edit_pages`) for `create-draft`. Give it the smallest role that works (Contributor to prepare
   drafts, Author for its own posts, Editor for everyone's), never an administrator account.
 
@@ -99,6 +100,7 @@ screen saves one option, `spoko_content_mcp_settings`. Raw HTML for the agent
 | `get-blocks` | no | Serialized markup of blocks by path, plus `content_hash`. |
 | `validate-post` | no | Report broken block structure. |
 | `find-media` | no | Search the media library by title or file name: IDs, URLs, image sizes. |
+| `find-media-usage` | no | For up to 100 attachments, every place that uses their files or IDs: posts of any status, featured images, post meta, widgets, theme mods, site icon. |
 | `replace-block` | yes | Replace the block at a path with new markup. |
 | `insert-blocks` | yes | Insert blocks before or after a path. |
 | `delete-block` | yes | Delete the block at a path. |
@@ -107,9 +109,10 @@ screen saves one option, `spoko_content_mcp_settings`. Raw HTML for the agent
 | `link-images` | yes | Link every unlinked image of a post to its full-size file. |
 | `replace-media` | yes | Point the images of a post from one attachment to another, in one save. |
 | `set-featured-image` | yes | Set, change or remove the featured image of an existing post. |
+| `delete-media` | yes | Permanently delete up to 100 attachments and their files, skipping any that are still used. |
 | `create-draft` | yes | Create a new post or page as a draft, e.g. from a Markdown file. Never publishes. |
 
-`replace-block`, `unwrap-block` and `delete-block` are marked destructive (`destructiveHint`), so MCP
+`replace-block`, `unwrap-block`, `delete-block` and `delete-media` are marked destructive (`destructiveHint`), so MCP
 clients that confirm destructive tools ask before running them.
 
 A block's **path** is its index in the parsed block tree, joined with dots: `12` is the 13th
@@ -201,6 +204,55 @@ readable by the user, and the post type must support thumbnails (the checks `cre
 Featured images have no revisions, so the result carries `previous`: call the tool again with that
 ID to undo. Setting the image the post already has saves nothing. `find-posts` shows the current
 one as `featured_media` (0 when none). Headless frontends often use it as the cover and `og:image`.
+
+### find-media-usage
+
+Before an attachment is deleted, the public REST API cannot say whether something still uses it:
+it does not see drafts, private posts, widgets or menus. `find-media-usage` asks the database. For
+each ID in `ids` (up to 100 attachments) it returns `files` (the paths of the full file, every
+size and the upload before scaling, e.g. `2026/10/photo.jpg`), `used` and `usage`, the list of
+places:
+
+| `where` | What counts |
+|---|---|
+| `post_content` | The content of a post of any type and status: published, drafts, pending, private, scheduled, trashed, menu items, custom post types. Revisions do not count. |
+| `featured_image` | The post's `_thumbnail_id`. |
+| `post_meta` | Any post meta of a post (not of an attachment), e.g. an SEO plugin's social image URL or a menu item's link. |
+| `widget` | A `widget_*` option: a block or text widget naming the file, a media widget's `attachment_id`. |
+| `theme_mod` | A `theme_mods_*` option of any theme: the custom logo, a header or background image. |
+| `site_icon` | The site icon. |
+
+A file counts by its path inside the media library, on any host (the uploads URL, an old media
+host, a CDN), also with JSON-escaped slashes or a URL-encoded name; a longer name that merely
+contains it does not (`2026/10/a.jpg` is not used by `2026/10/a.jpg.webp`). The ID counts in the
+`wp-image-{id}` class and in `"id":{id}` inside a block comment. Each place says what matched
+(`matches`); places in posts carry `post_id`, `post_type`, `post_status` and, when the user may read
+the post, its `title`. An attachment's own description and metadata do not count. IDs that are not
+attachments the user may read come back in `skipped` with the reason `not_found`. The whole batch
+takes four queries; the content and post meta queries scan their tables with one `LIKE` per file
+name.
+
+Not seen: images that a theme or plugin uses only through its own PHP code or its own tables, and
+attachment IDs inside other post meta (ACF image fields, an SEO plugin's image ID). Check those
+by hand before deleting files a theme might use.
+
+### delete-media
+
+Permanently deletes attachments with `wp_delete_attachment( $id, true )`: the attachment, its
+files and every size. Media has no revisions and the tool does not use the trash, so a deleted file
+is gone; take a backup first. For each ID in `ids` (up to 100):
+
+- `not_allowed`: the user may not delete it (`delete_post`); a missing ID looks the same;
+- `not_attachment`: it is a post, not an attachment;
+- `outside_prefix`: with `only_path_prefix` (e.g. `2026/10/`), its file path does not start with
+  the prefix;
+- `in_use`: `find-media-usage` finds it somewhere; `usage` lists the places;
+- `delete_failed`: WordPress did not delete it.
+
+Those go to `skipped` with their `reason` (and `file`, where the user may see it); the rest are
+deleted and listed in `deleted` as `{id, file}`. With `dry_run: true` nothing is deleted and
+`deleted` lists what would be. Run it again with the same IDs: deleted IDs then come back as
+`not_allowed`.
 
 ### create-draft
 
@@ -295,6 +347,10 @@ a particular agent from creating drafts, give its WordPress user a role without 
   `draft`. Two calls with the same `source_key` take a lock on the key (the same kind of lock row,
   `_spoko_content_mcp_lock_src_<hash>`), so they make one draft, not two.
 - **Media.** `find-media` lists only files the user may read, as the REST API does.
+  `find-media-usage` names the posts that use a file but leaves out the title of a post the user
+  may not read. `delete-media` deletes only attachments the user may delete and that nothing uses.
+  An Author may delete only its own uploads, an Editor anyone's; a Contributor has no
+  `upload_files`, so it can use neither media usage tool.
 - **Limits.** `markup` takes up to 1,000,000 characters, `move-blocks` moves up to 100 blocks.
 - **Updates.** The GitHub build installs updates only from this repository's own releases.
 - **Endpoints.** The tools are listed on `/wp-json/spoko/content` and on the MCP Adapter's default
@@ -385,6 +441,7 @@ php tests/agent-html.php /path/to/wordpress spoko-content-mcp.php
 php tests/create-draft.php /path/to/wordpress spoko-content-mcp.php
 php tests/settings.php
 php tests/updater.php
+php tests/media-usage.php
 ```
 
 `link-images.php` runs `link-images` against WordPress's real block parser and serializer (from
@@ -395,10 +452,20 @@ iframes, PDF objects and inline SVG. `create-draft.php` covers `create-draft`: t
 permissions, filtering, terms, the featured image, `source_key` duplicates and their lock, warnings.
 `settings.php` checks the settings: constant before saved option before default, filters last,
 the screen's sanitizer, the client configuration and the capabilities listed per account.
-`updater.php` checks the updater against stubbed GitHub responses. All exit 0 when everything
-passes.
+`updater.php` checks the updater against stubbed GitHub responses. `media-usage.php` covers
+`find-media-usage` and `delete-media` with a stub `$wpdb` that applies the plugin's `LIKE` filters to
+sample rows: every kind of place, revisions and longer names that must not count, and each skip
+reason. All exit 0 when everything passes.
 
 ## Changelog
+
+- **2.6.0**: two new tools for cleaning up the media library. `find-media-usage` lists every place
+  that uses up to 100 attachments: the content of posts of any status (drafts and private posts
+  included, revisions left out), featured images, post meta, widgets, theme mods and the site icon,
+  by file path (every size and the original upload) and by attachment ID. `delete-media`
+  (destructive) permanently deletes attachments that nothing uses, after the same check, with
+  `dry_run` and an optional `only_path_prefix` such as `2026/10/`. Restart the MCP client to see
+  the new tools.
 
 - **2.5.0**: a settings screen, **Settings → Spoko Content Editor**: turn create-draft on or
   off and set the public media address without editing `wp-config.php` (a constant still wins and

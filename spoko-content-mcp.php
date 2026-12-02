@@ -3,7 +3,7 @@
  * Plugin Name:       Spoko Content Editor for MCP
  * Plugin URI:        https://spoko.space/wordpress-content-editor-mcp/
  * Description:       Lets AI agents read and edit posts and their Gutenberg blocks safely, through the WordPress MCP Adapter.
- * Version:           2.5.0
+ * Version:           2.6.0
  * Requires at least: 6.9
  * Requires PHP:      7.4
  * Requires Plugins:  mcp-adapter
@@ -29,7 +29,7 @@ final class Spoko_Content_MCP {
 	/**
 	 * Must match the Version header (bin/release.sh refuses to build when they differ).
 	 */
-	const VERSION = '2.5.0';
+	const VERSION = '2.6.0';
 
 	/**
 	 * Option name prefix of the write lock rows: the post ID follows, or "src_" and a hash of the source key for
@@ -229,6 +229,19 @@ final class Spoko_Content_MCP {
 			'type'        => 'boolean',
 			'description' => 'Validate and return the result without saving.',
 		);
+		$media_ids = array(
+			'type'        => 'array',
+			'description' => 'Attachment IDs from find-media.',
+			'items'       => array(
+				'type'    => 'integer',
+				'minimum' => 1,
+			),
+			'minItems'    => 1,
+			'maxItems'    => 100,
+		);
+		$can_upload = static function () {
+			return current_user_can( 'upload_files' );
+		};
 
 		$abilities = array(
 			'spoko-content/find-posts'    => array(
@@ -507,10 +520,41 @@ final class Spoko_Content_MCP {
 					'required'   => array( 'search' ),
 				),
 				'execute_callback'    => array( __CLASS__, 'find_media' ),
-				'permission_callback' => static function () {
-					return current_user_can( 'upload_files' );
-				},
+				'permission_callback' => $can_upload,
 				'meta'                => array( 'annotations' => self::read_only() ),
+			),
+			'spoko-content/find-media-usage' => array(
+				'label'               => 'Find where media is used',
+				'description'         => 'For each attachment ID, list every place that uses it: the content of posts of every type and status (drafts, private and trashed posts included, revisions left out), featured images, the post meta of posts (e.g. SEO images, menu links), widgets, theme mods (custom logo, header image) and the site icon. A file counts by its path inside the media library (e.g. 2026/10/photo.jpg on any host) for the full file, every size and the original upload; the ID counts in the wp-image-{id} class, "id":{id} in a block comment and the attachment_id or custom_logo of a widget or theme mod. Read only; run it before delete-media.',
+				'input_schema'        => array(
+					'type'       => 'object',
+					'properties' => array( 'ids' => $media_ids ),
+					'required'   => array( 'ids' ),
+				),
+				'execute_callback'    => array( __CLASS__, 'find_media_usage' ),
+				'permission_callback' => $can_upload,
+				'meta'                => array( 'annotations' => self::read_only() ),
+			),
+			'spoko-content/delete-media'     => array(
+				'label'               => 'Delete unused media',
+				'description'         => 'Permanently delete attachments and all their files (every size) from the media library. Each ID is first checked as find-media-usage does: an attachment used anywhere is skipped, with the places that use it. Also skipped, with a reason: IDs you may not delete (not_allowed), IDs that are not attachments (not_attachment), files outside only_path_prefix (outside_prefix). There is no trash and no revision, so a deleted file is gone. Run with dry_run first.',
+				'input_schema'        => array(
+					'type'       => 'object',
+					'properties' => array(
+						'ids'              => $media_ids,
+						'only_path_prefix' => array(
+							'type'        => 'string',
+							'description' => 'Delete only attachments whose file path inside the media library starts with this, e.g. "2026/10/".',
+							'minLength'   => 1,
+							'maxLength'   => 200,
+						),
+						'dry_run'          => $dry_run,
+					),
+					'required'   => array( 'ids' ),
+				),
+				'execute_callback'    => array( __CLASS__, 'delete_media' ),
+				'permission_callback' => $can_upload,
+				'meta'                => array( 'annotations' => self::write( true ) ),
 			),
 		);
 
@@ -1387,19 +1431,9 @@ final class Spoko_Content_MCP {
 				}
 			}
 
-			$meta = wp_get_attachment_metadata( $from );
-			if ( empty( $meta['file'] ) ) {
+			$files = self::media_files( $from );
+			if ( ! $files ) {
 				return new WP_Error( 'bad_media', sprintf( 'Attachment %d has no file in its metadata.', $from ) );
-			}
-			$dir   = dirname( $meta['file'] );
-			$dir   = '.' === $dir ? '' : $dir . '/';
-			$files = array( $meta['file'] => isset( $meta['width'], $meta['height'] ) ? array( (int) $meta['width'], (int) $meta['height'] ) : null );
-			foreach ( self::image_sizes( $meta ) as $size ) {
-				$files[ $dir . $size[2] ] = array( $size[0], $size[1] );
-			}
-			// The upload before WordPress scaled it down: it stands for the full file.
-			if ( ! empty( $meta['original_image'] ) ) {
-				$files[ $dir . $meta['original_image'] ] = null;
 			}
 			foreach ( $files as $file => $dims ) {
 				$map['files'][ $file ] = array(
@@ -1425,6 +1459,30 @@ final class Spoko_Content_MCP {
 			}
 		}
 		return $map;
+	}
+
+	/**
+	 * Every file of an attachment by its path inside the media library: the full file first, then the generated sizes
+	 * and the upload before WordPress scaled it down (original_image), which stands for the full file.
+	 *
+	 * @return array Path => [ width, height ], or null for a full file. Empty when the attachment has no file.
+	 */
+	private static function media_files( int $id ): array {
+		$meta = wp_get_attachment_metadata( $id );
+		$file = ! empty( $meta['file'] ) ? (string) $meta['file'] : (string) get_post_meta( $id, '_wp_attached_file', true );
+		if ( '' === $file ) {
+			return array();
+		}
+		$dir   = dirname( $file );
+		$dir   = '.' === $dir ? '' : $dir . '/';
+		$files = array( $file => isset( $meta['width'], $meta['height'] ) ? array( (int) $meta['width'], (int) $meta['height'] ) : null );
+		foreach ( self::image_sizes( $meta ) as $size ) {
+			$files[ $dir . $size[2] ] = array( $size[0], $size[1] );
+		}
+		if ( ! empty( $meta['original_image'] ) ) {
+			$files[ $dir . $meta['original_image'] ] = null;
+		}
+		return $files;
 	}
 
 	/**
@@ -1589,6 +1647,308 @@ final class Spoko_Content_MCP {
 			}
 		}
 		return $count;
+	}
+
+	/* ---------------------------------------------------------------------
+	 * Media usage and deletion
+	 * ------------------------------------------------------------------- */
+
+	/**
+	 * Where attachments are used (find-media-usage).
+	 *
+	 * @param array $input Ability input.
+	 * @return array { media: list of { id, files, used, usage }, skipped: list of { id, reason } }
+	 */
+	public static function find_media_usage( $input = array() ): array {
+		$paths   = array();
+		$skipped = array();
+		foreach ( self::input_ids( $input ) as $id ) {
+			$attachment = get_post( $id );
+			// One reason for missing and unreadable attachments, so the result does not tell which IDs exist.
+			if ( ! $attachment || 'attachment' !== $attachment->post_type || ! self::can_read_attachment( $attachment ) ) {
+				$skipped[] = array(
+					'id'     => $id,
+					'reason' => 'not_found',
+				);
+				continue;
+			}
+			$paths[ $id ] = array_keys( self::media_files( $id ) );
+		}
+
+		$media = array();
+		foreach ( self::media_usage( $paths ) as $id => $places ) {
+			$media[] = array(
+				'id'    => $id,
+				'files' => $paths[ $id ],
+				'used'  => (bool) $places,
+				'usage' => $places,
+			);
+		}
+		return array(
+			'media'   => $media,
+			'skipped' => $skipped,
+		);
+	}
+
+	/**
+	 * Permanently deletes attachments that nothing uses (delete-media).
+	 *
+	 * @param array $input Ability input.
+	 * @return array { deleted: list of { id, file }, skipped: list of { id, reason, ... }, dry_run }
+	 */
+	public static function delete_media( $input = array() ): array {
+		$prefix  = isset( $input['only_path_prefix'] ) ? ltrim( (string) $input['only_path_prefix'], '/' ) : '';
+		$dry_run = ! empty( $input['dry_run'] );
+		$paths   = array();
+		$deleted = array();
+		$skipped = array();
+		foreach ( self::input_ids( $input ) as $id ) {
+			// Capability first: core refuses delete_post for a missing post, so missing and forbidden IDs look alike.
+			$attachment = current_user_can( 'delete_post', $id ) ? get_post( $id ) : null;
+			$entry      = array( 'id' => $id );
+			if ( ! $attachment ) {
+				$entry['reason'] = 'not_allowed';
+			} elseif ( 'attachment' !== $attachment->post_type ) {
+				$entry['reason'] = 'not_attachment';
+			} else {
+				$files = array_keys( self::media_files( $id ) );
+				if ( '' === $prefix || ( $files && 0 === strpos( $files[0], $prefix ) ) ) {
+					$paths[ $id ] = $files;
+					continue;
+				}
+				$entry['reason'] = 'outside_prefix';
+				if ( $files ) {
+					$entry['file'] = $files[0];
+				}
+			}
+			$skipped[] = $entry;
+		}
+
+		foreach ( self::media_usage( $paths ) as $id => $places ) {
+			$entry = array(
+				'id'   => $id,
+				'file' => $paths[ $id ] ? $paths[ $id ][0] : '',
+			);
+			if ( $places ) {
+				$skipped[] = $entry + array(
+					'reason' => 'in_use',
+					'usage'  => $places,
+				);
+			} elseif ( ! $dry_run && ! wp_delete_attachment( $id, true ) ) {
+				$skipped[] = $entry + array( 'reason' => 'delete_failed' );
+			} else {
+				$deleted[] = $entry;
+			}
+		}
+
+		return array(
+			'deleted' => $deleted,
+			'skipped' => $skipped,
+			'dry_run' => $dry_run,
+		);
+	}
+
+	/**
+	 * The ids input as unique positive integers, in the given order.
+	 *
+	 * @param array $input Ability input.
+	 * @return int[]
+	 */
+	private static function input_ids( array $input ): array {
+		$ids = array_map( 'intval', isset( $input['ids'] ) ? (array) $input['ids'] : array() );
+		return array_values( array_unique( array_filter( $ids ) ) );
+	}
+
+	/**
+	 * Every place that uses one of the given attachments. Revisions never count; an attachment's own row and its own
+	 * meta do not count for it. The database narrows the rows with LIKE on the literals of usage_patterns() (file
+	 * names, wp-image-{id}, "id":{id}), and the patterns then decide, so a longer file name or ID that merely
+	 * contains a literal is not a use.
+	 *
+	 * @param array $paths Attachment ID => paths of its files inside the media library (media_files()).
+	 * @return array Attachment ID => list of places: { where, post_id, post_type, post_status, title, meta_key,
+	 *               option, matches }, with only the keys that apply. where is post_content, featured_image,
+	 *               post_meta, widget, theme_mod or site_icon.
+	 */
+	private static function media_usage( array $paths ): array {
+		global $wpdb;
+		$usage = array_fill_keys( array_keys( $paths ), array() );
+		if ( ! $paths ) {
+			return $usage;
+		}
+
+		$patterns = array();
+		$likes    = array();
+		foreach ( $paths as $id => $files ) {
+			$patterns[ $id ] = self::usage_patterns( $id, $files );
+			foreach ( $patterns[ $id ] as $pattern ) {
+				foreach ( $pattern['literals'] as $literal ) {
+					$likes[ $literal ] = '%' . $wpdb->esc_like( $literal ) . '%';
+				}
+			}
+		}
+		// The serialized-settings literals only ever occur in options, which are read whole below.
+		$likes = array_values( array_diff_key( $likes, array_flip( array( '"attachment_id"', '"custom_logo"', '"ids"' ) ) ) );
+
+		// Content of every post type and status but revisions.
+		$where = self::like_clause( 'post_content', count( $likes ) );
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- $where holds only %s placeholders; a one-off scan WP_Query cannot express.
+		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT ID, post_type, post_status, post_title, post_content FROM {$wpdb->posts} WHERE post_type <> 'revision' AND ( $where )", $likes ) );
+		foreach ( (array) $rows as $row ) {
+			self::add_place( $usage, $patterns, (string) $row->post_content, self::post_place( 'post_content', $row ), (int) $row->ID );
+		}
+
+		// Featured images.
+		$ids = array_map( 'strval', array_keys( $paths ) );
+		$in  = implode( ', ', array_fill( 0, count( $ids ), '%s' ) );
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- $in holds only %s placeholders.
+		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT p.ID, p.post_type, p.post_status, p.post_title, m.meta_value FROM {$wpdb->postmeta} m INNER JOIN {$wpdb->posts} p ON p.ID = m.post_id WHERE m.meta_key = '_thumbnail_id' AND p.post_type <> 'revision' AND m.meta_value IN ( $in )", $ids ) );
+		foreach ( (array) $rows as $row ) {
+			$id = (int) $row->meta_value;
+			if ( isset( $usage[ $id ] ) ) {
+				$usage[ $id ][] = self::post_place( 'featured_image', $row );
+			}
+		}
+
+		// Post meta of posts (attachments' own metadata names their own files).
+		$where = self::like_clause( 'm.meta_value', count( $likes ) );
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- $where holds only %s placeholders.
+		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT p.ID, p.post_type, p.post_status, p.post_title, m.meta_key, m.meta_value FROM {$wpdb->postmeta} m INNER JOIN {$wpdb->posts} p ON p.ID = m.post_id WHERE p.post_type NOT IN ( 'revision', 'attachment' ) AND ( $where )", $likes ) );
+		foreach ( (array) $rows as $row ) {
+			$place = self::post_place( 'post_meta', $row ) + array( 'meta_key' => $row->meta_key ); // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- an output field, not a query.
+			self::add_place( $usage, $patterns, (string) $row->meta_value, $place, (int) $row->ID );
+		}
+
+		// Widgets (block, text and media widgets) and theme mods (custom logo, header and background image).
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- every widget and theme mod option, whatever its name.
+		$rows = $wpdb->get_results( "SELECT option_name, option_value FROM {$wpdb->options} WHERE option_name LIKE 'widget\\_%' OR option_name LIKE 'theme\\_mods\\_%'" );
+		foreach ( (array) $rows as $row ) {
+			$place = array(
+				'where'  => 0 === strpos( $row->option_name, 'widget_' ) ? 'widget' : 'theme_mod',
+				'option' => $row->option_name,
+			);
+			self::add_place( $usage, $patterns, (string) $row->option_value, $place );
+		}
+
+		$icon = (int) get_option( 'site_icon' );
+		if ( isset( $usage[ $icon ] ) ) {
+			$usage[ $icon ][] = array( 'where' => 'site_icon' );
+		}
+		return $usage;
+	}
+
+	/**
+	 * "column LIKE %s OR column LIKE %s …" with one placeholder per needle.
+	 */
+	private static function like_clause( string $column, int $count ): string {
+		return implode( ' OR ', array_fill( 0, $count, $column . ' LIKE %s' ) );
+	}
+
+	/**
+	 * Adds a place to every attachment whose patterns match the text, with what matched.
+	 *
+	 * @param array  $usage    Attachment ID => places, extended in place.
+	 * @param array  $patterns Attachment ID => usage_patterns().
+	 * @param string $text     Post content, a meta value or an option value.
+	 * @param array  $place    The place, without matches.
+	 * @param int    $owner    Post the text belongs to: it is no use of itself.
+	 */
+	private static function add_place( array &$usage, array $patterns, string $text, array $place, int $owner = 0 ): void {
+		foreach ( $patterns as $id => $id_patterns ) {
+			$matches = $id === $owner ? array() : self::usage_matches( $text, $id_patterns );
+			if ( $matches ) {
+				$usage[ $id ][] = $place + array( 'matches' => $matches );
+			}
+		}
+	}
+
+	/**
+	 * A place in a post. The title is left out of posts the user cannot read.
+	 *
+	 * @param string $where Kind of place.
+	 * @param object $row   Row with ID, post_type, post_status and post_title.
+	 */
+	private static function post_place( string $where, $row ): array {
+		$place = array(
+			'where'       => $where,
+			'post_id'     => (int) $row->ID,
+			'post_type'   => $row->post_type,
+			'post_status' => $row->post_status,
+		);
+		if ( current_user_can( 'read_post', (int) $row->ID ) ) {
+			$place['title'] = $row->post_title;
+		}
+		return $place;
+	}
+
+	/**
+	 * What tells a use of an attachment, keyed by label: literals, one of which must be in the text (they are also
+	 * the LIKE needles), and a regular expression that decides. A file path matches with plain or JSON-escaped
+	 * slashes and with its name URL-encoded, but not inside a longer name: "2026/10/a.jpg" is not found in
+	 * "2026/10/a.jpg.webp", "2026/10/a.jpg-old" or "2026/10/ba.jpg".
+	 *
+	 * @param int      $id    Attachment ID.
+	 * @param string[] $files Paths of its files inside the media library.
+	 * @return array Label => { literals: string[], regex: string }.
+	 */
+	private static function usage_patterns( int $id, array $files ): array {
+		$patterns = array();
+		foreach ( $files as $file ) {
+			$dir   = dirname( $file );
+			$dir   = '.' === $dir ? '' : str_replace( '/', '\\\\?/', preg_quote( $dir, '#' ) ) . '\\\\?/';
+			$names = array_values( array_unique( array( basename( $file ), rawurlencode( basename( $file ) ) ) ) );
+			$quote = static function ( $name ) {
+				return preg_quote( $name, '#' );
+			};
+
+			$patterns[ $file ] = array(
+				'literals' => $names,
+				'regex'    => '#(?<![\w.-])' . $dir . '(?:' . implode( '|', array_map( $quote, $names ) ) . ')(?![\w-]|\.\w)#',
+			);
+		}
+		$patterns[ 'wp-image-' . $id ] = array(
+			'literals' => array( 'wp-image-' . $id ),
+			'regex'    => '#(?<![\w-])wp-image-' . $id . '(?!\d)#',
+		);
+		$patterns[ '"id":' . $id ]     = array(
+			'literals' => array( '"id":' . $id ),
+			'regex'    => '#<!--\s+wp:[^>]*?"id":' . $id . '(?![\d.])#',
+		);
+		// Serialized widget and theme mod settings: a media widget's attachment_id (also in a theme's header image
+		// data), the custom logo, a gallery widget's ids.
+		foreach ( array( 'attachment_id', 'custom_logo' ) as $key ) {
+			$patterns[ $key . ':' . $id ] = array(
+				'literals' => array( '"' . $key . '"' ),
+				'regex'    => '#"' . $key . '";i:' . $id . ';#',
+			);
+		}
+		$patterns[ 'ids:' . $id ] = array(
+			'literals' => array( '"ids"' ),
+			'regex'    => '#"ids";a:\d+:\{(?:i:\d+;(?:i:\d+|s:\d+:"\d+");)*?i:\d+;(?:i:' . $id . '|s:\d+:"' . $id . '");#',
+		);
+		return $patterns;
+	}
+
+	/**
+	 * Labels of the patterns that match the text; the regex runs only where one of its literals is present.
+	 *
+	 * @param string $text     Text to search.
+	 * @param array  $patterns Label => { literals, regex }.
+	 * @return string[]
+	 */
+	private static function usage_matches( string $text, array $patterns ): array {
+		$matches = array();
+		foreach ( $patterns as $label => $pattern ) {
+			foreach ( $pattern['literals'] as $literal ) {
+				if ( false !== strpos( $text, $literal ) ) {
+					if ( preg_match( $pattern['regex'], $text ) ) {
+						$matches[] = (string) $label;
+					}
+					break;
+				}
+			}
+		}
+		return $matches;
 	}
 
 	/**

@@ -5,7 +5,7 @@ Requires at least: 6.9
 Tested up to: 7.1
 Requires PHP: 7.4
 Requires Plugins: mcp-adapter
-Stable tag: 2.5.0
+Stable tag: 2.6.0
 License: MIT
 License URI: https://opensource.org/license/mit
 
@@ -30,13 +30,15 @@ An agent that rewrites a whole post to change one paragraph can break blocks it 
 * `get-blocks`: the markup of blocks by path.
 * `validate-post`: report broken block structure.
 * `find-media`: search the media library by title or file name.
+* `find-media-usage`: for up to 100 attachments, every place that uses their files or IDs: the content of posts of any status (drafts and private posts included), featured images, post meta, widgets, theme mods and the site icon.
+* `delete-media`: permanently delete up to 100 attachments and their files, skipping every one that is still used somewhere.
 * `replace-block`, `insert-blocks`, `delete-block`, `move-blocks`, `unwrap-block`: edit blocks by path.
 * `link-images`: link every unlinked image of a post to its full-size file, so a lightbox can open it.
 * `replace-media`: point the images of a post from one attachment to another in one save, for example from duplicate copies back to the originals.
 * `set-featured-image`: set, change or remove the featured image of an existing post or page.
 * `create-draft`: create a new post or page as a draft, for example from a Markdown file. It never publishes.
 
-Every tool runs with the capabilities of the WordPress user the agent signs in as (`edit_post` for the post, `upload_files` for the media library, which lists only files the user may read, `edit_posts` or `edit_pages` for `create-draft`). `replace-block`, `unwrap-block` and `delete-block` are marked destructive, so MCP clients that confirm destructive tools ask before running them. Its settings screen (Settings > Spoko Content Editor) saves one option. Its other data is a short-lived lock row in the options table while a write runs, and two post meta fields on the drafts `create-draft` makes.
+Every tool runs with the capabilities of the WordPress user the agent signs in as (`edit_post` for the post, `upload_files` for the media library, which lists only files the user may read, `delete_post` on each attachment for `delete-media`, `edit_posts` or `edit_pages` for `create-draft`). `replace-block`, `unwrap-block`, `delete-block` and `delete-media` are marked destructive, so MCP clients that confirm destructive tools ask before running them. Its settings screen (Settings > Spoko Content Editor) saves one option. Its other data is a short-lived lock row in the options table while a write runs, and two post meta fields on the drafts `create-draft` makes.
 
 = Drafts from Markdown =
 
@@ -111,6 +113,10 @@ The tools work on block content. Classic (freeform) content is reported as such 
 
 == Changelog ==
 
+= 2.6.0 =
+* New tool `find-media-usage`: for up to 100 attachments, lists every place that uses them: the content of posts of any type and status (drafts, private and trashed posts included, revisions left out), featured images, post meta, widgets, theme mods and the site icon. Files count by their path in the media library (every size and the original upload, on any host), attachments by the `wp-image` class and the block ID.
+* New tool `delete-media` (destructive): permanently deletes attachments and their files after the same check; anything still used is skipped with the places that use it. It takes `dry_run` and an optional `only_path_prefix` such as `2026/10/`.
+
 = 2.5.0 =
 * New settings screen, Settings > Spoko Content Editor: turn create-draft on or off and set the public media address without editing `wp-config.php` (a constant still wins and locks the field), copy the MCP client configuration with this site's endpoint, see the tools an agent gets, and see which accounts with an application password can do more through the REST API than the tools need.
 
@@ -159,6 +165,9 @@ The tools work on block content. Classic (freeform) content is reported as such 
 * First public release.
 
 == Upgrade Notice ==
+
+= 2.6.0 =
+New tools find-media-usage and delete-media: see where attachments are used, then delete the unused ones. Restart the MCP client to see them.
 
 = 2.5.0 =
 New settings screen (Settings > Spoko Content Editor): turn create-draft on or off, set the media address, copy the MCP client configuration and check the agent accounts.
