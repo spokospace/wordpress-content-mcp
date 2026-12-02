@@ -5,6 +5,12 @@ browser-provider contract in `TEMPLATE.md`. It uses native release binaries and
 Chrome for Testing. It never requires Node, a project package manager, a
 preinstalled browser, or a cloud-browser account.
 
+> **Local deviations in this repository** (spokospace/wordpress-content-mcp). This copy differs
+> from the `om-setup-agent-pipeline` template (checked against open-mercato/skills `0960db8`,
+> 2026-11-30) in **ensure-installed** (an `agent-browser` on `PATH` is reused only when it runs)
+> and **screenshot** (a failed capture stops before the file check). Both answer CodeRabbit
+> findings from #23, tracked in #24. Keep them on upgrade until the template carries them.
+
 ## Pinned release
 
 Installs are pinned to `agent-browser` **v0.41.1**; every downloaded binary is
@@ -37,7 +43,9 @@ repository.
 POSIX shell (macOS, Linux, WSL2, Git Bash/MSYS):
 
 ```bash
-if command -v agent-browser >/dev/null 2>&1; then
+# Local deviation (#24): reuse the PATH copy only when it starts; a broken wrapper falls
+# through to the pinned install.
+if command -v agent-browser >/dev/null 2>&1 && agent-browser --version >/dev/null 2>&1; then
   AGENT_BROWSER_BIN=$(command -v agent-browser)
 else
   AGENT_BROWSER_VERSION=v0.41.1
@@ -111,6 +119,11 @@ Native Windows PowerShell:
 
 ```powershell
 $onPath = Get-Command agent-browser -ErrorAction SilentlyContinue
+# Local deviation (#24): reuse the PATH copy only when it starts.
+if ($onPath) {
+  try { & $onPath.Source --version *> $null; if ($LASTEXITCODE -ne 0) { $onPath = $null } }
+  catch { $onPath = $null }
+}
 if ($onPath) { $AgentBrowser = $onPath.Source }
 else {
   $arch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
@@ -196,14 +209,18 @@ Use JSON output and compare the observed value in the current shell. Examples:
 SCREENSHOT_DIR=$(dirname "$SCREENSHOT_PATH")
 mkdir -p "$SCREENSHOT_DIR"
 ABS_SCREENSHOT_PATH=$(cd "$SCREENSHOT_DIR" && pwd)/$(basename "$SCREENSHOT_PATH")
-"$AGENT_BROWSER_BIN" --session "$BROWSER_SESSION" screenshot --full "$ABS_SCREENSHOT_PATH" --json
+# Local deviation (#24): drop a stale image from an earlier attempt and stop on a failed
+# capture, so `test -s` only ever sees this capture's file.
+rm -f "$ABS_SCREENSHOT_PATH"
+"$AGENT_BROWSER_BIN" --session "$BROWSER_SESSION" screenshot --full "$ABS_SCREENSHOT_PATH" --json || exit 1
 test -s "$ABS_SCREENSHOT_PATH"
 ```
 
 The absolute path avoids the CLI treating a relative multi-segment path as a
 selector. PowerShell resolves it with
-`[IO.Path]::GetFullPath($ScreenshotPath)`, creates the parent directory, then
-checks `Test-Path` and a non-zero file length.
+`[IO.Path]::GetFullPath($ScreenshotPath)`, creates the parent directory, removes
+any earlier file at that path, stops when the capture's `$LASTEXITCODE` is
+non-zero, then checks `Test-Path` and a non-zero file length.
 
 ### close
 
