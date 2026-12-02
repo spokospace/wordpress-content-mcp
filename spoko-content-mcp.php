@@ -15,8 +15,8 @@
  *
  * Blocks are addressed by a "path": indexes into the parsed block tree joined with dots.
  * "12" is the 13th top-level block, "12.0.3" is the 4th inner block of the 1st inner block of it.
- * Every write requires the content hash returned by a read, so a stale edit can never
- * overwrite changes made in the meantime. Every write is a normal post update, so
+ * Every edit of post content requires the content hash returned by a read, so a stale edit can
+ * never overwrite changes made in the meantime. Every write is a normal post update, so
  * WordPress keeps a revision that can be restored from the editor.
  */
 
@@ -169,21 +169,56 @@ final class Spoko_Content_MCP {
 	 * Registers a dedicated MCP server so every ability is a direct tool with its own schema.
 	 * Endpoint: /wp-json/spoko/content
 	 *
+	 * An adapter whose API differs from 0.5.0 is logged (log_adapter_error()) instead of causing a fatal error;
+	 * the abilities stay listed on the adapter's default server.
+	 *
 	 * @param object $adapter The MCP adapter instance.
 	 */
 	public static function register_server( $adapter ): void {
-		$adapter->create_server(
-			'spoko-content',
-			self::REST_NAMESPACE,
-			self::REST_ROUTE,
-			'Spoko Content',
-			'Read and edit posts and their Gutenberg blocks.',
-			self::VERSION,
-			array( \WP\MCP\Transport\HttpTransport::class ),
-			\WP\MCP\Infrastructure\ErrorHandling\ErrorLogMcpErrorHandler::class,
-			null,
-			array_keys( self::abilities() )
-		);
+		$transport = \WP\MCP\Transport\HttpTransport::class;
+		$handler   = \WP\MCP\Infrastructure\ErrorHandling\ErrorLogMcpErrorHandler::class;
+		$missing   = array();
+		if ( ! is_object( $adapter ) || ! method_exists( $adapter, 'create_server' ) ) {
+			$missing[] = 'create_server()';
+		}
+		foreach ( array( $transport, $handler ) as $class ) {
+			if ( ! class_exists( $class ) ) {
+				$missing[] = $class;
+			}
+		}
+		if ( $missing ) {
+			self::log_adapter_error( 'the MCP Adapter has no ' . implode( ', ', $missing ) . '.' );
+			return;
+		}
+		try {
+			$result = $adapter->create_server(
+				'spoko-content',
+				self::REST_NAMESPACE,
+				self::REST_ROUTE,
+				'Spoko Content',
+				'Read and edit posts and their Gutenberg blocks.',
+				self::VERSION,
+				array( $transport ),
+				$handler,
+				null,
+				array_keys( self::abilities() )
+			);
+		} catch ( \Throwable $e ) {
+			$result = new WP_Error( 'mcp_adapter', $e->getMessage() );
+		}
+		if ( is_wp_error( $result ) ) {
+			self::log_adapter_error( $result->get_error_message() );
+		}
+	}
+
+	/**
+	 * Logs why the /wp-json/spoko/content server could not be registered.
+	 *
+	 * @param string $reason What went wrong.
+	 */
+	private static function log_adapter_error( string $reason ): void {
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- a site admin needs the reason, and this runs in REST requests where no admin notice is shown.
+		error_log( 'Spoko Content Editor for MCP: the MCP server /wp-json/' . self::REST_NAMESPACE . '/' . self::REST_ROUTE . ' was not registered (tested with MCP Adapter 0.5.0): ' . $reason );
 	}
 
 	/**
@@ -1124,8 +1159,9 @@ final class Spoko_Content_MCP {
 	private static function link_image_block( array $block, int $post_id ) {
 		$html = $block['innerHTML'];
 
-		// A link outside the caption means the image is already linked.
-		if ( preg_match( '/<a\b/i', preg_replace( '#<figcaption\b.*?</figcaption>#is', '', $html ) ) ) {
+		// A link outside the caption means the image is already linked. If PCRE fails (null), the whole block is
+		// checked, so a caption link then counts too: skipping a block is safer than wrapping an image twice.
+		if ( preg_match( '/<a\b/i', preg_replace( '#<figcaption\b.*?</figcaption>#is', '', $html ) ?? $html ) ) {
 			return '';
 		}
 		if ( preg_match( '/<figure\b[^>]*\bclass="([^"]*)"/i', $html, $figure ) && preg_match( '/(?:^|\s)no-lightbox(?:\s|$)/', $figure[1] ) ) {
@@ -1223,7 +1259,7 @@ final class Spoko_Content_MCP {
 	 */
 	private static function with_image_class( string $tag, int $id ): string {
 		if ( preg_match( '/(?<=\s)class="([^"]*)"/i', $tag, $class, PREG_OFFSET_CAPTURE ) ) {
-			$classes = trim( preg_replace( '/(?:^|\s)wp-image-\d+(?=\s|$)/', '', $class[1][0] ) . ' wp-image-' . $id );
+			$classes = trim( ( preg_replace( '/(?:^|\s)wp-image-\d+(?=\s|$)/', '', $class[1][0] ) ?? $class[1][0] ) . ' wp-image-' . $id );
 			return substr_replace( $tag, $classes, $class[1][1], strlen( $class[1][0] ) );
 		}
 		return preg_replace( '#\s*(/?>)$#', ' class="wp-image-' . $id . '"$1', $tag, 1 );
@@ -3114,7 +3150,9 @@ final class Spoko_Content_MCP {
 	}
 
 	private static function preview( string $html, int $length = 100 ): string {
-		$text = trim( preg_replace( '/\s+/u', ' ', wp_strip_all_tags( $html ) ) );
+		$text = wp_strip_all_tags( $html );
+		// preg_replace() returns null on invalid UTF-8 (the /u flag); the text is then kept as it is.
+		$text = trim( preg_replace( '/\s+/u', ' ', $text ) ?? $text );
 		return mb_strlen( $text ) > $length ? mb_substr( $text, 0, $length ) . '…' : $text;
 	}
 

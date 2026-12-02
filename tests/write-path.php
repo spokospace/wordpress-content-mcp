@@ -59,7 +59,7 @@ function current_user_can( $cap, ...$args ) {
 	return ! ( 'read_post' === $cap && in_array( $args[0] ?? 0, $GLOBALS['unreadable'], true ) );
 }
 $GLOBALS['unreadable'] = array();
-class WP_Error { public $code; public $message; public $data; function __construct( $c = '', $m = '', $d = '' ) { $this->code = $c; $this->message = $m; $this->data = $d; } function get_error_code() { return $this->code; } }
+class WP_Error { public $code; public $message; public $data; function __construct( $c = '', $m = '', $d = '' ) { $this->code = $c; $this->message = $m; $this->data = $d; } function get_error_code() { return $this->code; } function get_error_message() { return $this->message; } }
 class WP_Post { public $ID; public $post_type = 'post'; public $post_content; public $post_title = ''; public $post_parent = 0; public $post_mime_type = ''; }
 
 // kses: WordPress filters every save of a user without unfiltered_html (wp_update_post() below removes <script>
@@ -555,6 +555,53 @@ check( 'a second unclosed block is refused', 0 === strpos( $added[0] ?? '', 'Unb
 $abilities = private_call( 'abilities' );
 check( 'markup limited to 1,000,000 characters', 1000000 === $abilities['spoko-content/replace-block']['input_schema']['properties']['markup']['maxLength'] && 1000000 === $abilities['spoko-content/insert-blocks']['input_schema']['properties']['markup']['maxLength'] );
 check( 'move-blocks count limited to 100', 100 === $abilities['spoko-content/move-blocks']['input_schema']['properties']['count']['maximum'] );
+
+// register_server(): an MCP Adapter with another API is logged, never a fatal error.
+$log = tempnam( sys_get_temp_dir(), 'spoko' );
+ini_set( 'error_log', $log );
+function adapter_log() {
+	$text = (string) file_get_contents( $GLOBALS['log'] );
+	file_put_contents( $GLOBALS['log'], '' );
+	return $text;
+}
+class Fake_Adapter {
+	public $calls = array();
+	public $result = true;
+	function create_server( ...$args ) {
+		$this->calls[] = $args;
+		if ( $this->result instanceof Throwable ) {
+			throw $this->result;
+		}
+		return $this->result;
+	}
+}
+$adapter = new Fake_Adapter();
+Spoko_Content_MCP::register_server( $adapter );
+$text = adapter_log();
+check( 'adapter classes missing: nothing registered, reason logged', array() === $adapter->calls && false !== strpos( $text, 'HttpTransport' ) && false !== strpos( $text, 'ErrorLogMcpErrorHandler' ) );
+eval( 'namespace WP\MCP\Transport; class HttpTransport {}' );
+eval( 'namespace WP\MCP\Infrastructure\ErrorHandling; class ErrorLogMcpErrorHandler {}' );
+Spoko_Content_MCP::register_server( new stdClass() );
+check( 'adapter without create_server() logged', false !== strpos( adapter_log(), 'create_server()' ) );
+Spoko_Content_MCP::register_server( $adapter );
+$args = $adapter->calls[0] ?? array();
+check( 'adapter 0.5.0 API: server registered, nothing logged', '' === adapter_log() && 'spoko' === $args[1] && 'content' === $args[2] && Spoko_Content_MCP::VERSION === $args[5] && array( 'WP\MCP\Transport\HttpTransport' ) === $args[6] && in_array( 'spoko-content/get-outline', $args[9], true ) );
+$adapter->result = new TypeError( 'Argument #7 must be of type string' );
+Spoko_Content_MCP::register_server( $adapter );
+check( 'adapter signature change caught and logged', false !== strpos( adapter_log(), 'Argument #7' ) );
+$adapter->result = new WP_Error( 'invalid_error_handler', 'Error handler class does not exist.' );
+Spoko_Content_MCP::register_server( $adapter );
+check( 'WP_Error from create_server() logged', false !== strpos( adapter_log(), 'Error handler class does not exist.' ) );
+ini_restore( 'error_log' );
+unlink( $log );
+
+// preg_replace() failures: invalid UTF-8 keeps a preview, a PCRE error does not hide an existing link.
+check( 'preview of invalid UTF-8 is a string', is_string( private_call( 'preview', "caf\xE9  ok" ) ) && '' !== private_call( 'preview', "caf\xE9  ok" ) );
+$limit = ini_get( 'pcre.backtrack_limit' );
+ini_set( 'pcre.backtrack_limit', '1' );
+$linked = array( 'blockName' => 'core/image', 'attrs' => array(), 'innerBlocks' => array(), 'innerHTML' => '<figure class="wp-block-image"><a href="https://x.test/a.jpg"><img src="https://x.test/a.jpg"/></a><figcaption>c</figcaption></figure>' );
+check( 'link-images skips a linked image when PCRE fails', '' === private_call( 'link_image_block', $linked, 1 ) );
+ini_set( 'pcre.backtrack_limit', $limit );
 
 // The constant opts in too (defined last: a constant cannot be undefined again).
 as_user( true );

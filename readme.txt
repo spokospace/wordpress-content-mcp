@@ -18,7 +18,7 @@ Spoko Content Editor for MCP gives AI agents (Claude, Cursor or any other MCP cl
 An agent that rewrites a whole post to change one paragraph can break blocks it never meant to touch, or overwrite an edit someone made a minute ago. This plugin gives it smaller, safer steps:
 
 * **Edit one block, not the whole post.** Blocks are addressed by a path (for example `12.0.3`), so a change replaces, inserts, moves or deletes exactly that block and leaves the rest of the post byte for byte.
-* **No lost edits.** Every read returns a content hash and every write needs it. If the post changed in the meantime, the write is refused. Writes to one post run one at a time, so two at once cannot both pass the check.
+* **No lost edits.** Every read returns a content hash and every edit of post content needs it. If the post changed in the meantime, the write is refused. Writes to one post run one at a time, so two at once cannot both pass the check.
 * **Look before you save.** Every write takes `dry_run`.
 * **Always a way back.** Every save is a normal post update with a revision.
 * **Valid blocks only.** Before saving, the new content is checked for broken block structure; if the edit would add a problem, nothing is saved. Problems the post already had (HTML left over from the classic editor, an unclosed block) do not block an edit: the response lists them as `existing_problems`.
@@ -95,7 +95,19 @@ No. `create-draft` makes drafts only, and the editing tools change content, not 
 
 = How do I undo a change? =
 
-Every save creates a normal revision. Restore it from the block editor (Revisions), or note the `revision_id` the tool returns.
+Every save creates a normal revision, as long as revisions are enabled for the post type. Restore it from the block editor (Revisions), or note the `revision_id` the tool returns.
+
+= Does it check the content of blocks? =
+
+It checks the block structure: a save that would break the block tree is refused. It does not check the markup inside a block against what the block itself would save, so markup an agent writes by hand can still make the editor say "This block contains unexpected or invalid content".
+
+= Does it work when the MCP Adapter is installed with Composer? =
+
+The plugin needs the MCP Adapter installed as a plugin in `wp-content/plugins/mcp-adapter`; WordPress checks the `Requires Plugins` header against that directory. It was tested with MCP Adapter 0.5.0. If a later version changes the API, the `/wp-json/spoko/content` server is not registered and the reason is written to the PHP error log.
+
+= How does it compare to Block MCP? =
+
+This plugin keeps to a small tool set on the official Abilities API and MCP Adapter, with no server of its own. Edits to post content need the content hash of the latest read, and every write takes a dry run. For more, such as batches of edits, persistent block IDs or SEO plugin fields, see GravityKit's [Block MCP](https://github.com/GravityKit/block-mcp).
 
 = Does it work with the classic editor? =
 
@@ -103,7 +115,7 @@ The tools work on block content. Classic (freeform) content is reported as such 
 
 == Screenshots ==
 
-1. An MCP client calls `get-outline`: the post's blocks as paths with names and text previews, plus the `content_hash` every write needs.
+1. An MCP client calls `get-outline`: the post's blocks as paths with names and text previews, plus the `content_hash` every edit of post content needs.
 2. `replace-block` with `dry_run: true` changes one paragraph by its path, checks the result and saves nothing. Tools that can remove content are marked destructive.
 3. Every save is a normal revision. Here wp-admin compares the agent's edit with the version before it, so a person can review it and restore the old text.
 4. `create-draft` turns an article (for example a Markdown file the agent converted to blocks) into a new post with existing categories and tags. The status is always `draft`.
