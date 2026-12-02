@@ -29,7 +29,11 @@ function get_current_user_id() { return 7; }
 function sanitize_title( $s ) { return trim( preg_replace( '/[^a-z0-9]+/', '-', strtolower( $s ) ), '-' ); }
 function wp_get_upload_dir() { return array( 'baseurl' => 'https://cms.example.com/wp-content/uploads' ); }
 function get_edit_post_link( $id, $context ) { return "https://cms.example.com/wp-admin/post.php?post=$id&action=edit"; }
-function get_preview_post_link( $post ) { return "https://cms.example.com/?p={$post->ID}&preview=true"; }
+// Types in $GLOBALS['not_viewable'] are not publicly viewable, so WordPress gives them no preview link.
+$GLOBALS['not_viewable'] = array();
+function get_preview_post_link( $post ) { return in_array( $post->post_type, $GLOBALS['not_viewable'], true ) ? '' : "https://cms.example.com/?p={$post->ID}&preview=true"; }
+function get_the_title( $post ) { return $post->post_title; }
+function get_permalink( $post ) { return "https://cms.example.com/?p={$post->ID}"; }
 function wp_attachment_is_image( $id ) { return isset( $GLOBALS['posts'][ $id ] ) && 0 === strpos( $GLOBALS['posts'][ $id ]->post_mime_type, 'image/' ); }
 function set_post_thumbnail( $post_id, $id ) {
 	if ( ! empty( $GLOBALS['thumbnail_fails'] ) ) {
@@ -38,7 +42,7 @@ function set_post_thumbnail( $post_id, $id ) {
 	$GLOBALS['thumbnails'][ $post_id ] = $id;
 	return true;
 }
-function get_post_thumbnail_id( $post_id ) { return $GLOBALS['thumbnails'][ $post_id ] ?? 0; }
+function get_post_thumbnail_id( $post ) { return $GLOBALS['thumbnails'][ is_object( $post ) ? $post->ID : $post ] ?? 0; }
 function delete_post_thumbnail( $post_id ) {
 	if ( ! empty( $GLOBALS['thumbnail_fails'] ) ) {
 		return false;
@@ -152,9 +156,10 @@ function add_post( $id, $fields ) {
 	$GLOBALS['posts'][ $id ] = $post;
 }
 function get_posts( $args ) {
-	$found = array();
+	$GLOBALS['get_posts_args'] = $args;
+	$found                     = array();
 	foreach ( $GLOBALS['posts'] as $post ) {
-		if ( $post->post_type !== $args['post_type'] || 'trash' === $post->post_status ) {
+		if ( ! in_array( $post->post_type, (array) $args['post_type'], true ) || 'trash' === $post->post_status ) {
 			continue;
 		}
 		if ( isset( $args['name'] ) && $post->post_name !== $args['name'] ) {
@@ -289,7 +294,14 @@ check( 'find-posts takes the same types and any', array( 'post', 'page', 'case_s
 $GLOBALS['filters']['spoko_content_mcp_post_types'] = function ( $types ) { return array( 'post', 'legacy', 'attachment', 'nope', 7 ); };
 check( 'the filter extends and narrows; attachment and unknown types are dropped', array( 'post', 'legacy' ) === Spoko_Content_MCP::post_types() );
 check( 'a type the filter added may be created', Spoko_Content_MCP::can_create_input_post( array( 'post_type' => 'legacy' ) ) );
+$GLOBALS['caps'] = array( 'edit_posts', 'edit_case_studies' );
+$GLOBALS['filters']['spoko_content_mcp_post_types'] = function () { return array( 'case_study' ); };
+check( 'post filtered out: a call without post_type checks the first type', Spoko_Content_MCP::can_create_input_post( array() ) );
+$GLOBALS['filters']['spoko_content_mcp_post_types'] = function () { return array(); };
+$empty = private_call( 'abilities' );
+check( 'an empty list: no create-draft, find-posts takes only any', ! isset( $empty['spoko-content/create-draft'] ) && array( 'any' ) === $empty['spoko-content/find-posts']['input_schema']['properties']['post_type']['enum'] );
 unset( $GLOBALS['filters']['spoko_content_mcp_post_types'] );
+check( 'a custom type without an edit screen is not in the list', ! in_array( 'hidden_store', Spoko_Content_MCP::post_types(), true ) );
 $GLOBALS['caps'] = array( 'edit_posts', 'edit_pages', 'assign_categories', 'assign_post_tags', 'unfiltered_html' );
 
 // ---------------------------------------------------------------------------------------------------------
@@ -318,6 +330,16 @@ $r = create( array( 'post_type' => 'page' ) );
 check( 'a page can be created', 'page' === end( $GLOBALS['inserted'] )['post_type'] && true === $r['saved'] );
 $r = create( array( 'post_type' => 'case_study' ) );
 check( 'a custom type draft can be created', 'case_study' === end( $GLOBALS['inserted'] )['post_type'] && true === $r['saved'] && 'case_study' === $r['post_type'] );
+check( 'a viewable type has a preview link', is_string( $r['preview_link'] ) && '' !== $r['preview_link'] );
+$GLOBALS['not_viewable'] = array( 'case_study' );
+$r = create( array( 'post_type' => 'case_study' ) );
+check( 'a type that is not publicly viewable has preview_link null', true === $r['saved'] && null === $r['preview_link'] );
+$GLOBALS['not_viewable'] = array();
+$GLOBALS['caps'][]       = 'edit_case_studies';
+$GLOBALS['filters']['spoko_content_mcp_post_types'] = function () { return array( 'case_study' ); };
+$r = create( array() );
+check( 'post filtered out: a draft without post_type gets the first type', true === $r['saved'] && 'case_study' === end( $GLOBALS['inserted'] )['post_type'] );
+unset( $GLOBALS['filters']['spoko_content_mcp_post_types'] );
 
 // Dry run.
 $before = inserted_count();
@@ -508,6 +530,7 @@ check( 'without Polylang lang is ignored with a warning', array( 'polylang_inact
 if ( true ) {
 	function pll_languages_list( $args ) { return array( 'en', 'pl' ); }
 	function pll_set_post_language( $id, $lang ) { $GLOBALS['languages'][ $id ] = $lang; }
+	function pll_is_translated_post_type( $type ) { return in_array( $type, array( 'post', 'page' ), true ); }
 	// Tags 10 (en) and 12 (pl) are translations of each other; 11 is English only; categories are not translated.
 	function pll_get_term_language( $id ) { return array( 10 => 'en', 11 => 'en', 12 => 'pl' )[ $id ] ?? false; }
 	function pll_get_term( $id, $lang ) { return array( 10 => array( 'en' => 10, 'pl' => 12 ), 11 => array( 'en' => 11 ), 12 => array( 'en' => 10, 'pl' => 12 ) )[ $id ][ $lang ] ?? false; }
@@ -523,6 +546,28 @@ $r      = create( array( 'lang' => 'pl', 'tags' => array( '2024' ) ) );
 check( 'a tag with no translation in that language is unknown', is_wp_error( $r ) && 'unknown_term' === $r->code && $before === inserted_count() );
 $r = create( array( 'lang' => 'pl' ) );
 check( 'the language is set on the draft', 'pl' === ( $GLOBALS['languages'][ $r['post_id'] ] ?? null ) && 'pl' === $r['lang'] && array() === $r['warnings'] );
+$r = create( array( 'post_type' => 'case_study', 'lang' => 'pl' ) );
+check( 'a type Polylang does not translate: lang ignored with a warning', true === $r['saved'] && array( 'polylang_untranslated_type' ) === warning_codes( $r ) && null === $r['lang'] && ! isset( $GLOBALS['languages'][ $r['post_id'] ] ) );
+
+// ---------------------------------------------------------------------------------------------------------
+// find-posts and post types (#4)
+// ---------------------------------------------------------------------------------------------------------
+
+add_post( 90, array( 'post_type' => 'case_study', 'post_status' => 'publish', 'post_title' => 'Case' ) );
+add_post( 91, array( 'post_type' => 'legacy', 'post_status' => 'publish', 'post_title' => 'Old' ) );
+$r = Spoko_Content_MCP::find_posts( array( 'search' => 'a b' ) );
+check( 'find-posts without post_type searches every type in the list', array( 'post', 'page', 'case_study' ) === $GLOBALS['get_posts_args']['post_type'] && in_array( 90, array_column( $r['posts'], 'id' ), true ) && ! in_array( 91, array_column( $r['posts'], 'id' ), true ) );
+$r = Spoko_Content_MCP::find_posts( array( 'search' => 'a b', 'post_type' => 'any' ) );
+check( 'any is the same list', array( 'post', 'page', 'case_study' ) === $GLOBALS['get_posts_args']['post_type'] );
+$r = Spoko_Content_MCP::find_posts( array( 'search' => 'a b', 'post_type' => 'case_study' ) );
+check( 'one custom type', array( 'case_study' ) === $GLOBALS['get_posts_args']['post_type'] && array( 'case_study' ) === array_unique( array_column( $r['posts'], 'type' ) ) );
+$GLOBALS['get_posts_args'] = null;
+$r = Spoko_Content_MCP::find_posts( array( 'search' => 'a b', 'post_type' => 'legacy' ) );
+check( 'a type outside the list finds nothing and runs no query', array() === $r['posts'] && null === $GLOBALS['get_posts_args'] );
+$GLOBALS['filters']['spoko_content_mcp_post_types'] = function () { return array(); };
+$r = Spoko_Content_MCP::find_posts( array( 'search' => 'a b', 'post_type' => 'any' ) );
+check( 'an empty list finds nothing, never falls back to posts', array() === $r['posts'] && null === $GLOBALS['get_posts_args'] );
+unset( $GLOBALS['filters']['spoko_content_mcp_post_types'] );
 
 // ---------------------------------------------------------------------------------------------------------
 // Errors as an MCP client gets them (the adapter sends only the message) and find-posts dates

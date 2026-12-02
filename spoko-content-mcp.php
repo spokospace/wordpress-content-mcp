@@ -554,7 +554,8 @@ final class Spoko_Content_MCP {
 			),
 		);
 
-		if ( self::create_drafts_enabled() ) {
+		// Without a post type there is nothing to create, and an empty enum is not a usable schema.
+		if ( $post_types && self::create_drafts_enabled() ) {
 			$terms                                   = array(
 				'type'     => 'array',
 				'items'    => array( 'type' => array( 'string', 'integer' ) ),
@@ -655,8 +656,8 @@ final class Spoko_Content_MCP {
 	}
 
 	/**
-	 * Post types the tools work on: posts, pages and every custom post type the block editor can open (show_in_rest
-	 * and editor support), narrowed or extended by the filter spoko_content_mcp_post_types (README "Post types").
+	 * Post types the tools work on: posts, pages and every custom post type the block editor can open (show_ui,
+	 * show_in_rest and editor support), narrowed or extended by the filter spoko_content_mcp_post_types (README "Post types").
 	 * It also feeds the post_type enums built at registration, so the filter must not depend on the current user.
 	 *
 	 * @return string[]
@@ -666,6 +667,7 @@ final class Spoko_Content_MCP {
 			get_post_types(
 				array(
 					'_builtin'     => false,
+					'show_ui'      => true,
 					'show_in_rest' => true,
 				)
 			),
@@ -721,9 +723,23 @@ final class Spoko_Content_MCP {
 	 * @return bool
 	 */
 	public static function can_create_input_post( $input = array() ): bool {
-		$type   = isset( $input['post_type'] ) ? (string) $input['post_type'] : 'post';
+		$type   = self::draft_type( (array) $input );
 		$object = in_array( $type, self::post_types(), true ) ? get_post_type_object( $type ) : null;
 		return $object && current_user_can( $object->cap->create_posts );
+	}
+
+	/**
+	 * create-draft's post type: the one sent, else post, else (when a site filtered post out) the first type the
+	 * tools work on.
+	 *
+	 * @param array $input Ability input.
+	 */
+	private static function draft_type( array $input ): string {
+		if ( isset( $input['post_type'] ) ) {
+			return (string) $input['post_type'];
+		}
+		$types = self::post_types();
+		return in_array( 'post', $types, true ) || array() === $types ? 'post' : $types[0];
 	}
 
 	/* ---------------------------------------------------------------------
@@ -2016,7 +2032,7 @@ final class Spoko_Content_MCP {
 	 * @return array|WP_Error
 	 */
 	public static function create_draft( $input = array() ) {
-		$type       = isset( $input['post_type'] ) ? (string) $input['post_type'] : 'post';
+		$type       = self::draft_type( $input );
 		$dry_run    = ! empty( $input['dry_run'] );
 		$source_key = isset( $input['source_key'] ) ? (string) $input['source_key'] : '';
 
@@ -2061,6 +2077,12 @@ final class Spoko_Content_MCP {
 				$warnings[] = array(
 					'code'    => 'polylang_inactive',
 					'message' => 'Polylang is not active, so lang was ignored.',
+				);
+				$lang       = '';
+			} elseif ( function_exists( 'pll_is_translated_post_type' ) && ! pll_is_translated_post_type( $type ) ) {
+				$warnings[] = array(
+					'code'    => 'polylang_untranslated_type',
+					'message' => sprintf( 'Polylang does not translate the post type "%s", so lang was ignored.', $type ),
 				);
 				$lang       = '';
 			} else {
@@ -2194,12 +2216,14 @@ final class Spoko_Content_MCP {
 				$result['content_filtered_on_save'] = $result['content_filtered_on_save'] || $hash !== $result['content_hash'];
 				$result['content_hash']             = $hash;
 
+				// Empty for a post type that is not publicly viewable: it has no preview.
+				$preview = get_preview_post_link( $saved );
 				return array(
 					'saved'        => true,
 					'post_id'      => $post_id,
 					'status'       => $saved->post_status,
 					'edit_link'    => get_edit_post_link( $post_id, 'raw' ),
-					'preview_link' => get_preview_post_link( $saved ),
+					'preview_link' => $preview ? $preview : null,
 				) + $result;
 			}
 		);

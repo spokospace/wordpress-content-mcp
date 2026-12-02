@@ -141,14 +141,16 @@ as one without permission for the post, still comes back as the adapter's plain-
 ### Post types
 
 The tools work on posts, pages and every custom post type the block editor can open: registered
-with `show_in_rest` and support for `editor` (case studies, docs, products…). Core's other types
+with an edit screen (`show_ui`), `show_in_rest` and support for `editor` (case studies, docs,
+products…). Core's other types
 (attachments, synced patterns, templates, navigation menus) stay out. `find-posts` and
 `create-draft` list the types in their `post_type` field; a post of any other type is `not_found`.
 Each call still checks the user's capabilities for that type (`edit_post`, and the type's
 `create_posts` for `create-draft`).
 
 The filter `spoko_content_mcp_post_types` narrows or extends the list; attachments and types that are
-not registered are always dropped:
+not registered are always dropped. When the list has no `post`, a `create-draft` call without
+`post_type` uses the first type in it; when the list is empty, `create-draft` is not registered:
 
 ```php
 // Only posts and case studies.
@@ -299,13 +301,13 @@ does for `insert-blocks`, and maps the front matter to the fields:
 | `excerpt` | `excerpt`, `description` | Plain text. |
 | `categories`, `tags` | `categories`, `tags` | Existing terms by name, slug or ID. Unknown ones refuse the call (`unknown_term`); terms are not created. |
 | `featured_media` | `image`, `cover` | An image attachment ID from `find-media` (`bad_media` otherwise). |
-| `lang` | `lang` | Polylang language slug; ignored with a warning without Polylang. |
+| `lang` | `lang` | Polylang language slug; ignored with a warning without Polylang (`polylang_inactive`) or for a post type Polylang does not translate (`polylang_untranslated_type`). |
 | `source_key` | file path | A second call with the same key returns `draft_exists` with the post's ID instead of a second draft. |
 
 Images have to be in the media library already; `warnings` lists images that are not
 (`image_not_in_library`) and blocks the site does not have (`unknown_block`), with their paths. The
 response carries `post_id`, `content_hash` (to keep editing with the block tools), `edit_link` and
-`preview_link`. `dry_run` checks everything and creates nothing. Drafts made by the tool carry the
+`preview_link` (`null` for a post type that is not publicly viewable). `dry_run` checks everything and creates nothing. Drafts made by the tool carry the
 post meta `_spoko_content_mcp_created` (and `_spoko_content_mcp_source_key`).
 
 The tool is on by default. A site that wants the agent to edit only existing posts turns it off:

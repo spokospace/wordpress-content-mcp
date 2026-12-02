@@ -509,7 +509,7 @@ $by_type = function ( $type ) {
 };
 $r = $by_type( 'case_study' );
 check( 'a custom type the block editor opens can be edited', true === $r['saved'] && array( 'Uno' ) === texts( 1 ) );
-foreach ( array( 'legacy', 'product_feed', 'attachment', 'wp_block', 'unregistered' ) as $type ) {
+foreach ( array( 'legacy', 'product_feed', 'hidden_store', 'attachment', 'wp_block', 'unregistered' ) as $type ) {
 	$r = $by_type( $type );
 	check( "post type $type is not found", is_wp_error( $r ) && 'not_found' === $r->get_error_code() );
 }

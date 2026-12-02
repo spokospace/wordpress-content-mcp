@@ -38,7 +38,7 @@ An agent that rewrites a whole post to change one paragraph can break blocks it 
 * `set-featured-image`: set, change or remove the featured image of an existing post or page.
 * `create-draft`: create a new post, page or custom post type entry as a draft, for example from a Markdown file. It never publishes.
 
-The tools work on posts, pages and every custom post type the block editor can open (registered with `show_in_rest` and `editor` support). The `spoko_content_mcp_post_types` filter narrows or extends the list; attachments are always left out.
+The tools work on posts, pages and every custom post type the block editor can open (registered with an edit screen, `show_in_rest` and `editor` support). The `spoko_content_mcp_post_types` filter narrows or extends the list; attachments are always left out.
 
 Every tool runs with the capabilities of the WordPress user the agent signs in as (`edit_post` for the post, `upload_files` for the media library, which lists only files the user may read, `delete_post` on each attachment for `delete-media`, `edit_posts`, `edit_pages` or a custom post type's own `create_posts` for `create-draft`). `replace-block`, `unwrap-block`, `delete-block` and `delete-media` are marked destructive, so MCP clients that confirm destructive tools ask before running them. Its settings screen (Settings > Spoko Content Editor) saves one option. Its other data is a short-lived lock row in the options table while a write runs, and two post meta fields on the drafts `create-draft` makes.
 
