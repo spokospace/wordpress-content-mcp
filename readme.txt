@@ -36,7 +36,7 @@ An agent that rewrites a whole post to change one paragraph can break blocks it 
 * `set-featured-image`: set, change or remove the featured image of an existing post or page.
 * `create-draft`: create a new post or page as a draft, for example from a Markdown file. It never publishes.
 
-Every tool runs with the capabilities of the WordPress user the agent signs in as (`edit_post` for the post, `upload_files` for the media library, which lists only files the user may read, `edit_posts` or `edit_pages` for `create-draft`). `replace-block`, `unwrap-block` and `delete-block` are marked destructive, so MCP clients that confirm destructive tools ask before running them. The plugin adds no settings screen. Its only data is a short-lived lock row in the options table while a write runs, and two post meta fields on the drafts `create-draft` makes.
+Every tool runs with the capabilities of the WordPress user the agent signs in as (`edit_post` for the post, `upload_files` for the media library, which lists only files the user may read, `edit_posts` or `edit_pages` for `create-draft`). `replace-block`, `unwrap-block` and `delete-block` are marked destructive, so MCP clients that confirm destructive tools ask before running them. Its settings screen (Settings > Spoko Content Editor) saves one option. Its other data is a short-lived lock row in the options table while a write runs, and two post meta fields on the drafts `create-draft` makes.
 
 = Drafts from Markdown =
 
@@ -62,7 +62,7 @@ or with the `spoko_content_mcp_allow_unfiltered_html` filter (`$allow`, `$post`)
 
 = Headless sites =
 
-If your frontend serves the uploads under its own address, `link-images` can link there instead of to WordPress. Set the address in `wp-config.php`:
+If your frontend serves the uploads under its own address, `link-images` can link there instead of to WordPress. Set the address under Settings > Spoko Content Editor, or in `wp-config.php`:
 
 `define( 'SPOKO_CONTENT_MCP_MEDIA_BASE', 'https://example.com/images' );`
 
@@ -75,7 +75,7 @@ More about the plugin, with examples: [spoko.space/wordpress-content-editor-mcp]
 1. Install and activate the [MCP Adapter](https://wordpress.org/plugins/mcp-adapter/) plugin.
 2. Install and activate Spoko Content Editor for MCP.
 3. Create a WordPress user for the agent and an application password for it (Users > Profile > Application Passwords).
-4. Point your MCP client at `https://your-site/wp-json/spoko/content`, for example with `@automattic/mcp-wordpress-remote`, using that user and application password.
+4. Point your MCP client at `https://your-site/wp-json/spoko/content`, for example with `@automattic/mcp-wordpress-remote`, using that user and application password. Settings > Spoko Content Editor shows the configuration with your site's address filled in.
 
 == Frequently Asked Questions ==
 
@@ -106,8 +106,13 @@ The tools work on block content. Classic (freeform) content is reported as such 
 3. Every save is a normal revision. Here wp-admin compares the agent's edit with the version before it, so a person can review it and restore the old text.
 4. `create-draft` turns an article (for example a Markdown file the agent converted to blocks) into a new post with existing categories and tags. The status is always `draft`.
 5. The new draft waits in wp-admin, written by the agent's own Editor account, until a person publishes it.
+6. Settings > Spoko Content Editor: this site's endpoint and the MCP client configuration to copy, the create-draft switch, and the tools an agent gets.
+7. The public media address for headless sites, and the accounts with an application password, with what each can also do through the REST API.
 
 == Changelog ==
+
+= Unreleased =
+* New settings screen, Settings > Spoko Content Editor: turn create-draft on or off and set the public media address without editing `wp-config.php` (a constant still wins and locks the field), copy the MCP client configuration with this site's endpoint, see the tools an agent gets, and see which accounts with an application password can do more through the REST API than the tools need.
 
 = 2.4.0 =
 * New tool `set-featured-image`: set, change or remove the featured image of an existing post or page, with an image from the media library. It returns the previous image, so the change can be undone.

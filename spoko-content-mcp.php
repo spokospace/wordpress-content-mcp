@@ -48,6 +48,34 @@ final class Spoko_Content_MCP {
 	const CREATED_META = '_spoko_content_mcp_created';
 
 	/**
+	 * Option holding what Settings → Spoko Content Editor saved (settings.php): an array keyed like SETTINGS.
+	 */
+	const SETTINGS_OPTION = 'spoko_content_mcp_settings';
+
+	/**
+	 * The MCP server's REST endpoint, /wp-json/<namespace>/<route> (a public contract, see BACKWARD_COMPATIBILITY.md).
+	 */
+	const REST_NAMESPACE = 'spoko';
+	const REST_ROUTE     = 'content';
+
+	/**
+	 * Settings the screen can save, each with the constant that overrides it, the filter that runs on the result
+	 * (named again at its apply_filters() call, so the public hook stays greppable) and its default.
+	 */
+	const SETTINGS = array(
+		'create_drafts' => array(
+			'constant' => 'SPOKO_CONTENT_MCP_CREATE_DRAFTS',
+			'filter'   => 'spoko_content_mcp_create_drafts',
+			'default'  => true,
+		),
+		'media_base'    => array(
+			'constant' => 'SPOKO_CONTENT_MCP_MEDIA_BASE',
+			'filter'   => 'spoko_content_mcp_media_base',
+			'default'  => '',
+		),
+	);
+
+	/**
 	 * Post types the tools work on.
 	 */
 	const POST_TYPES = array( 'post', 'page' );
@@ -146,8 +174,8 @@ final class Spoko_Content_MCP {
 	public static function register_server( $adapter ): void {
 		$adapter->create_server(
 			'spoko-content',
-			'spoko',
-			'content',
+			self::REST_NAMESPACE,
+			self::REST_ROUTE,
 			'Spoko Content',
 			'Read and edit posts and their Gutenberg blocks.',
 			self::VERSION,
@@ -550,14 +578,40 @@ final class Spoko_Content_MCP {
 	}
 
 	/**
-	 * Whether create-draft is registered. On by default; a site turns it off with the constant
-	 * SPOKO_CONTENT_MCP_CREATE_DRAFTS (false) or the filter spoko_content_mcp_create_drafts. It is read when the
-	 * abilities and the MCP server are registered, which can happen before the user is known, so the filter must
-	 * not depend on the current user (use roles and capabilities for that).
+	 * A setting's value: its constant when defined, else what the settings screen saved, else the default. Callers
+	 * run their filter on the result, so a filter still has the last word.
+	 *
+	 * @param string $key A key of SETTINGS.
+	 * @return bool|string The type of the setting's default.
+	 */
+	public static function setting( string $key ) {
+		$spec = self::SETTINGS[ $key ];
+		if ( self::setting_locked( $key ) ) {
+			$value = constant( $spec['constant'] );
+		} else {
+			$saved = get_option( self::SETTINGS_OPTION, array() );
+			$value = is_array( $saved ) && array_key_exists( $key, $saved ) ? $saved[ $key ] : $spec['default'];
+		}
+		return is_bool( $spec['default'] ) ? (bool) $value : (string) $value;
+	}
+
+	/**
+	 * Whether a setting is fixed by its constant in wp-config.php (the screen then shows it locked).
+	 *
+	 * @param string $key A key of SETTINGS.
+	 */
+	public static function setting_locked( string $key ): bool {
+		return defined( self::SETTINGS[ $key ]['constant'] );
+	}
+
+	/**
+	 * Whether create-draft is registered. On by default; a site turns it off on the settings screen, with the
+	 * constant SPOKO_CONTENT_MCP_CREATE_DRAFTS (false) or with the filter spoko_content_mcp_create_drafts. It is read
+	 * when the abilities and the MCP server are registered, which can happen before the user is known, so the filter
+	 * must not depend on the current user (use roles and capabilities for that).
 	 */
 	private static function create_drafts_enabled(): bool {
-		$enabled = ! defined( 'SPOKO_CONTENT_MCP_CREATE_DRAFTS' ) || SPOKO_CONTENT_MCP_CREATE_DRAFTS;
-		return (bool) apply_filters( 'spoko_content_mcp_create_drafts', $enabled );
+		return (bool) apply_filters( 'spoko_content_mcp_create_drafts', self::setting( 'create_drafts' ) );
 	}
 
 	/* ---------------------------------------------------------------------
@@ -2456,12 +2510,11 @@ final class Spoko_Content_MCP {
 	}
 
 	/**
-	 * The public media address without a trailing slash (SPOKO_CONTENT_MCP_MEDIA_BASE or the filter
-	 * spoko_content_mcp_media_base), or '' when none is set.
+	 * The public media address without a trailing slash (the settings screen, SPOKO_CONTENT_MCP_MEDIA_BASE or the
+	 * filter spoko_content_mcp_media_base), or '' when none is set.
 	 */
 	private static function public_media_base(): string {
-		$public = defined( 'SPOKO_CONTENT_MCP_MEDIA_BASE' ) ? (string) SPOKO_CONTENT_MCP_MEDIA_BASE : '';
-		return rtrim( (string) apply_filters( 'spoko_content_mcp_media_base', $public ), '/' );
+		return rtrim( (string) apply_filters( 'spoko_content_mcp_media_base', self::setting( 'media_base' ) ), '/' );
 	}
 
 	/* ---------------------------------------------------------------------
@@ -2776,6 +2829,12 @@ final class Spoko_Content_MCP {
 }
 
 Spoko_Content_MCP::init();
+
+// The settings screen exists only in wp-admin; the settings themselves are read through Spoko_Content_MCP::setting().
+if ( is_admin() ) {
+	require_once __DIR__ . '/settings.php';
+	Spoko_Content_MCP_Settings::init( __FILE__ );
+}
 
 // The GitHub build updates itself from GitHub releases. The WordPress.org build ships without
 // updater.php and gets its updates from WordPress.org.
