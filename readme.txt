@@ -25,7 +25,7 @@ An agent that rewrites a whole post to change one paragraph can break blocks it 
 
 = Tools =
 
-* `find-posts`: search posts and pages by title, slug or ID.
+* `find-posts`: search posts, pages and custom post types by title, slug or ID.
 * `get-outline`: the block tree with paths, names and text previews, plus the content hash.
 * `get-blocks`: the markup of blocks by path.
 * `validate-post`: report broken block structure.
@@ -36,9 +36,11 @@ An agent that rewrites a whole post to change one paragraph can break blocks it 
 * `link-images`: link every unlinked image of a post to its full-size file, so a lightbox can open it.
 * `replace-media`: point the images of a post from one attachment to another in one save, for example from duplicate copies back to the originals.
 * `set-featured-image`: set, change or remove the featured image of an existing post or page.
-* `create-draft`: create a new post or page as a draft, for example from a Markdown file. It never publishes.
+* `create-draft`: create a new post, page or custom post type entry as a draft, for example from a Markdown file. It never publishes.
 
-Every tool runs with the capabilities of the WordPress user the agent signs in as (`edit_post` for the post, `upload_files` for the media library, which lists only files the user may read, `delete_post` on each attachment for `delete-media`, `edit_posts` or `edit_pages` for `create-draft`). `replace-block`, `unwrap-block`, `delete-block` and `delete-media` are marked destructive, so MCP clients that confirm destructive tools ask before running them. Its settings screen (Settings > Spoko Content Editor) saves one option. Its other data is a short-lived lock row in the options table while a write runs, and two post meta fields on the drafts `create-draft` makes.
+The tools work on posts, pages and every custom post type the block editor can open (registered with an edit screen, `show_in_rest` and `editor` support). The `spoko_content_mcp_post_types` filter narrows or extends the list; attachments are always left out.
+
+Every tool runs with the capabilities of the WordPress user the agent signs in as (`edit_post` for the post, `upload_files` for the media library, which lists only files the user may read, `delete_post` on each attachment for `delete-media`, `edit_posts`, `edit_pages` or a custom post type's own `create_posts` for `create-draft`). `replace-block`, `unwrap-block`, `delete-block` and `delete-media` are marked destructive, so MCP clients that confirm destructive tools ask before running them. Its settings screen (Settings > Spoko Content Editor) saves one option. Its other data is a short-lived lock row in the options table while a write runs, and two post meta fields on the drafts `create-draft` makes.
 
 = Drafts from Markdown =
 

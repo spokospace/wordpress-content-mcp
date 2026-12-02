@@ -44,7 +44,7 @@ touch, or overwrite an edit someone made a minute ago. This plugin gives it smal
 - A WordPress user for the agent (an application password). The tools run with that user's own
   capabilities: `edit_post` for the post, `upload_files` for `find-media` and `find-media-usage`,
   `upload_files` plus `delete_post` on each attachment for `delete-media`, `edit_posts` (or
-  `edit_pages`) for `create-draft`. Give it the smallest role that works (Contributor to prepare
+  `edit_pages`, or a custom post type's own `create_posts`) for `create-draft`. Give it the smallest role that works (Contributor to prepare
   drafts, Author for its own posts, Editor for everyone's), never an administrator account.
 
 ## Install
@@ -85,7 +85,8 @@ tools.
 
 - **Connect an MCP client:** this site's endpoint, the configuration above with it filled in, and
   whether the MCP Adapter is active.
-- **Tools:** create-draft on or off, and the list of tools an agent gets now, read or write.
+- **Tools:** create-draft on or off, the list of tools an agent gets now, read or write, and the
+  post types they work on.
 - **Media:** the public media address for headless sites (see [link-images](#link-images)).
 - **Accounts with an application password:** each user's role and what it can also do through the
   REST API with that password (change settings, save raw HTML, delete other people's posts,
@@ -103,7 +104,7 @@ screen saves one option, `spoko_content_mcp_settings`. Raw HTML for the agent
 
 | Tool | Writes | What it does |
 |---|---|---|
-| `find-posts` | no | Search posts and pages by title text, slug or ID; shows each one's featured image ID. |
+| `find-posts` | no | Search posts, pages and [custom post types](#post-types) by title text, slug or ID; shows each one's featured image ID. |
 | `get-outline` | no | Block tree with paths, names and text previews, plus `content_hash`. |
 | `get-blocks` | no | Serialized markup of blocks by path, plus `content_hash`. |
 | `validate-post` | no | Report broken block structure. |
@@ -118,7 +119,7 @@ screen saves one option, `spoko_content_mcp_settings`. Raw HTML for the agent
 | `replace-media` | yes | Point the images of a post from one attachment to another, in one save. |
 | `set-featured-image` | yes | Set, change or remove the featured image of an existing post. |
 | `delete-media` | yes | Permanently delete up to 100 attachments and their files, skipping any that are still used. |
-| `create-draft` | yes | Create a new post or page as a draft, e.g. from a Markdown file. Never publishes. |
+| `create-draft` | yes | Create a new post, page or custom post type entry as a draft, e.g. from a Markdown file. Never publishes. |
 
 `replace-block`, `unwrap-block`, `delete-block` and `delete-media` are marked destructive (`destructiveHint`), so MCP
 clients that confirm destructive tools ask before running them.
@@ -142,6 +143,30 @@ with the error `code`, a `message` and, where there is any, `data`:
 
 (The MCP Adapter on its own would send only the message.) A call refused before the tool runs, such
 as one without permission for the post, still comes back as the adapter's plain-text message.
+
+### Post types
+
+The tools work on posts, pages and every custom post type the block editor can open: registered
+with an edit screen (`show_ui`), `show_in_rest` and support for `editor` (case studies, docs,
+products…). Core's other types
+(attachments, synced patterns, templates, navigation menus) stay out. `find-posts` and
+`create-draft` list the types in their `post_type` field; a post of any other type is `not_found`.
+Each call still checks the user's capabilities for that type (`edit_post`, and the type's
+`create_posts` for `create-draft`).
+
+The filter `spoko_content_mcp_post_types` narrows or extends the list; attachments and types that are
+not registered are always dropped. When the list has no `post`, a `create-draft` call without
+`post_type` uses the first type in it; when the list is empty, `create-draft` is not registered:
+
+```php
+// Only posts and case studies.
+add_filter( 'spoko_content_mcp_post_types', function ( $types ) {
+	return array( 'post', 'case_study' );
+} );
+```
+
+The list is read when the tools are registered, so register custom post types on `init` (as usual)
+and keep the filter independent of the current user.
 
 ### link-images
 
@@ -266,7 +291,7 @@ deleted and listed in `deleted` as `{id, file}`. With `dry_run: true` nothing is
 
 Puts an article written elsewhere (typically a Markdown file with front matter) into WordPress as a
 **draft**. The status is always `draft` and is not an input, so the tool needs `edit_posts`
-(`edit_pages` for a page) and never `publish_posts`: a Contributor account is enough. A person reviews
+(`edit_pages` for a page, the type's own `create_posts` for a custom post type) and never `publish_posts`: a Contributor account is enough. A person reviews
 and publishes the draft in WordPress.
 
 The agent converts the Markdown body to block markup itself (`core/paragraph`, `core/heading`,
@@ -277,18 +302,18 @@ does for `insert-blocks`, and maps the front matter to the fields:
 |---|---|---|
 | `title` (required) | `title` | Plain text. |
 | `markup` (required) | the body | Block markup, filtered like every other write (see [Safety](#safety)). |
-| `post_type` | | `post` (default) or `page`. |
+| `post_type` | | `post` (default), `page` or a [custom post type](#post-types). |
 | `slug` | `slug` | A warning (`slug_taken`) when another post already uses it. |
 | `excerpt` | `excerpt`, `description` | Plain text. |
 | `categories`, `tags` | `categories`, `tags` | Existing terms by name, slug or ID. Unknown ones refuse the call (`unknown_term`); terms are not created. |
 | `featured_media` | `image`, `cover` | An image attachment ID from `find-media` (`bad_media` otherwise). |
-| `lang` | `lang` | Polylang language slug; ignored with a warning without Polylang. |
+| `lang` | `lang` | Polylang language slug; ignored with a warning without Polylang (`polylang_inactive`) or for a post type Polylang does not translate (`polylang_untranslated_type`). |
 | `source_key` | file path | A second call with the same key returns `draft_exists` with the post's ID instead of a second draft. |
 
 Images have to be in the media library already; `warnings` lists images that are not
 (`image_not_in_library`) and blocks the site does not have (`unknown_block`), with their paths. The
 response carries `post_id`, `content_hash` (to keep editing with the block tools), `edit_link` and
-`preview_link`. `dry_run` checks everything and creates nothing. Drafts made by the tool carry the
+`preview_link` (`null` for a post type that is not publicly viewable). `dry_run` checks everything and creates nothing. Drafts made by the tool carry the
 post meta `_spoko_content_mcp_created` (and `_spoko_content_mcp_source_key`).
 
 The tool is on by default. A site that wants the agent to edit only existing posts turns it off:

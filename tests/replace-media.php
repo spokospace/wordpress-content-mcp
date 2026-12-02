@@ -98,6 +98,7 @@ function wp_attachment_is_image( $id ) { return isset( $GLOBALS['meta'][ $id ] )
 function wp_get_attachment_metadata( $id ) { return $GLOBALS['meta'][ $id ] ?? false; }
 function wp_get_attachment_url( $id ) { return isset( $GLOBALS['meta'][ $id ] ) ? 'http://cms.example.com/images/' . $GLOBALS['meta'][ $id ]['file'] : false; }
 
+require __DIR__ . '/post-types-stub.php';
 require $argv[2];
 
 $GLOBALS['filters']['spoko_content_mcp_media_base']    = function () { return 'https://example.com/images'; };

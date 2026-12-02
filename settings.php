@@ -371,6 +371,17 @@ final class Spoko_Content_MCP_Settings {
 				<?php endforeach; ?>
 			</tbody>
 		</table>
+		<p>
+			<?php
+			echo esc_html(
+				sprintf(
+					/* translators: %s: comma-separated post type names, e.g. "post, page, case_study". */
+					__( 'Post types the tools work on (filter spoko_content_mcp_post_types): %s.', 'spoko-content-mcp' ),
+					implode( ', ', Spoko_Content_MCP::post_types() )
+				)
+			);
+			?>
+		</p>
 		<?php
 	}
 
