@@ -45,7 +45,7 @@ Every tool runs with the capabilities of the WordPress user the agent signs in a
 
 = Drafts from Markdown =
 
-`create-draft` puts an article written elsewhere into WordPress as a draft. The agent converts the Markdown to blocks and maps the front matter to the tool's fields: title, slug, excerpt, existing categories and tags, a featured image from the media library and, with Polylang, the language. The status is always draft, so the agent's user needs `edit_posts` and never `publish_posts`; a Contributor account is enough, and a person publishes. The markup is filtered and checked like every other write, `dry_run` creates nothing, and a `source_key` (for example the file path) keeps a retried call from making a second draft.
+`create-draft` puts an article written elsewhere into WordPress as a draft. The agent converts the Markdown to blocks and maps the front matter to the tool's fields: title, slug, excerpt, existing categories and tags, a featured image from the media library and, with Polylang, the language. With Polylang, `translation_of` makes the draft a translation of an existing post the user can edit, in a language the post has no translation in yet; `find-posts` filters by language and lists each post's translations. The status is always draft, so the agent's user needs `edit_posts` and never `publish_posts`; a Contributor account is enough, and a person publishes. The markup is filtered and checked like every other write, `dry_run` creates nothing, and a `source_key` (for example the file path) keeps a retried call from making a second draft.
 
 A site that wants the agent to edit only existing posts turns it off:
 
