@@ -455,7 +455,16 @@ the screen's sanitizer, the client configuration and the capabilities listed per
 `updater.php` checks the updater against stubbed GitHub responses. `media-usage.php` covers
 `find-media-usage` and `delete-media` with a stub `$wpdb` that applies the plugin's `LIKE` filters to
 sample rows: every kind of place, revisions and longer names that must not count, and each skip
-reason. All exit 0 when everything passes.
+reason. With `SPOKO_TEST_DB` it runs the same rows and checks through WordPress's own `wpdb` on a real
+MySQL or MariaDB server (`tests/media-usage-db.php` drops and recreates `wp_posts`, `wp_postmeta` and
+`wp_options` in that database; use a throwaway one), so the SQL, `esc_like` and the server's `LIKE` are
+tested too:
+
+```bash
+SPOKO_TEST_DB=root@127.0.0.1:3306/spoko_test php tests/media-usage.php /path/to/wordpress
+```
+
+Passed on MariaDB 11.8 and MySQL 9.4 for 2.6.0. All exit 0 when everything passes.
 
 ## Changelog
 

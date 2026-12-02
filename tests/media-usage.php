@@ -6,6 +6,10 @@
  * The stub $wpdb runs the plugin's LIKE filters over the rows below, so a needle the SQL misses fails the test.
  *
  * Run: php tests/media-usage.php
+ *
+ * The same rows and checks against a real MySQL or MariaDB server, through WordPress's own wpdb (tests/media-usage-db.php
+ * creates the tables in the given database, which it empties first):
+ * SPOKO_TEST_DB=user[:password]@host:port/database php tests/media-usage.php /path/to/wordpress
  */
 
 define( 'ABSPATH', __DIR__ . '/' );
@@ -132,62 +136,67 @@ function wp_delete_attachment( $id, $force ) {
 }
 
 $GLOBALS['queries'] = 0;
-$GLOBALS['wpdb']    = new class() {
-	public $posts    = 'wp_posts';
-	public $postmeta = 'wp_postmeta';
-	public $options  = 'wp_options';
-	private $args    = array();
+if ( getenv( 'SPOKO_TEST_DB' ) ) {
+	// The same rows in a real database, queried by WordPress's own wpdb (see the file header).
+	require __DIR__ . '/media-usage-db.php';
+} else {
+	$GLOBALS['wpdb']    = new class() {
+		public $posts    = 'wp_posts';
+		public $postmeta = 'wp_postmeta';
+		public $options  = 'wp_options';
+		private $args    = array();
 
-	public function esc_like( $text ) { return addcslashes( $text, '_%\\' ); }
-	public function prepare( $query, ...$args ) {
-		$this->args = is_array( $args[0] ?? null ) ? $args[0] : $args;
-		if ( substr_count( $query, '%s' ) !== count( $this->args ) ) {
-			throw new Exception( 'placeholder count' );
+		public function esc_like( $text ) { return addcslashes( $text, '_%\\' ); }
+		public function prepare( $query, ...$args ) {
+			$this->args = is_array( $args[0] ?? null ) ? $args[0] : $args;
+			if ( substr_count( $query, '%s' ) !== count( $this->args ) ) {
+				throw new Exception( 'placeholder count' );
+			}
+			return $query;
 		}
-		return $query;
-	}
-	// As MySQL: a %...% LIKE with the default case-insensitive collation.
-	private function like( $value ) {
-		foreach ( $this->args as $like ) {
-			if ( false !== stripos( $value, stripcslashes( substr( $like, 1, -1 ) ) ) ) {
-				return true;
+		// As MySQL: a %...% LIKE with the default case-insensitive collation.
+		private function like( $value ) {
+			foreach ( $this->args as $like ) {
+				if ( false !== stripos( $value, stripcslashes( substr( $like, 1, -1 ) ) ) ) {
+					return true;
+				}
 			}
+			return false;
 		}
-		return false;
-	}
-	public function get_results( $query ) {
-		++$GLOBALS['queries'];
-		$rows = array();
-		if ( false !== strpos( $query, 'FROM wp_posts WHERE' ) ) {
-			foreach ( $GLOBALS['posts'] as $post ) {
-				if ( 'revision' !== $post->post_type && $this->like( $post->post_content ) ) {
-					$rows[] = $post;
+		public function get_results( $query ) {
+			++$GLOBALS['queries'];
+			$rows = array();
+			if ( false !== strpos( $query, 'FROM wp_posts WHERE' ) ) {
+				foreach ( $GLOBALS['posts'] as $post ) {
+					if ( 'revision' !== $post->post_type && $this->like( $post->post_content ) ) {
+						$rows[] = $post;
+					}
+				}
+			} elseif ( false !== strpos( $query, "'_thumbnail_id'" ) ) {
+				foreach ( $GLOBALS['postmeta'] as $m ) {
+					$post = $GLOBALS['posts'][ $m[0] ];
+					if ( '_thumbnail_id' === $m[1] && 'revision' !== $post->post_type && in_array( $m[2], $this->args, true ) ) {
+						$rows[] = (object) ( (array) $post + array( 'meta_value' => $m[2] ) );
+					}
+				}
+			} elseif ( false !== strpos( $query, 'FROM wp_postmeta' ) ) {
+				foreach ( $GLOBALS['postmeta'] as $m ) {
+					$post = $GLOBALS['posts'][ $m[0] ];
+					if ( ! in_array( $post->post_type, array( 'revision', 'attachment' ), true ) && $this->like( $m[2] ) ) {
+						$rows[] = (object) array_merge( (array) $post, array( 'meta_key' => $m[1], 'meta_value' => $m[2] ) );
+					}
+				}
+			} elseif ( false !== strpos( $query, 'FROM wp_options' ) ) {
+				foreach ( $GLOBALS['options'] as $name => $value ) {
+					if ( 0 === strpos( $name, 'widget_' ) || 0 === strpos( $name, 'theme_mods_' ) ) {
+						$rows[] = (object) array( 'option_name' => $name, 'option_value' => $value );
+					}
 				}
 			}
-		} elseif ( false !== strpos( $query, "'_thumbnail_id'" ) ) {
-			foreach ( $GLOBALS['postmeta'] as $m ) {
-				$post = $GLOBALS['posts'][ $m[0] ];
-				if ( '_thumbnail_id' === $m[1] && 'revision' !== $post->post_type && in_array( $m[2], $this->args, true ) ) {
-					$rows[] = (object) ( (array) $post + array( 'meta_value' => $m[2] ) );
-				}
-			}
-		} elseif ( false !== strpos( $query, 'FROM wp_postmeta' ) ) {
-			foreach ( $GLOBALS['postmeta'] as $m ) {
-				$post = $GLOBALS['posts'][ $m[0] ];
-				if ( ! in_array( $post->post_type, array( 'revision', 'attachment' ), true ) && $this->like( $m[2] ) ) {
-					$rows[] = (object) array_merge( (array) $post, array( 'meta_key' => $m[1], 'meta_value' => $m[2] ) );
-				}
-			}
-		} elseif ( false !== strpos( $query, 'FROM wp_options' ) ) {
-			foreach ( $GLOBALS['options'] as $name => $value ) {
-				if ( 0 === strpos( $name, 'widget_' ) || 0 === strpos( $name, 'theme_mods_' ) ) {
-					$rows[] = (object) array( 'option_name' => $name, 'option_value' => $value );
-				}
-			}
+			return $rows;
 		}
-		return $rows;
-	}
-};
+	};
+}
 
 require dirname( __DIR__ ) . '/spoko-content-mcp.php';
 

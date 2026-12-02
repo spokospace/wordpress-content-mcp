@@ -23,7 +23,7 @@ the plugin from GitHub releases; the WordPress.org build ships without it. Requi
 | `find-media-usage`, `delete-media` | `find_media_usage()`, `delete_media()`, `media_usage()`, `usage_patterns()`, `media_files()`; `README.md` "find-media-usage" and "delete-media" | SQL `LIKE` only narrows the rows (built with `esc_like` and `prepare`); `usage_patterns()` decides, so keep both in step when a new kind of reference is added. Revisions never count, an attachment's own row and meta never count for it. `delete-media` deletes only after `media_usage()` found nothing; per-ID checks skip, never abort the batch. |
 | Self-updates from GitHub | `updater.php`, `tests/updater.php`, `bin/release.sh` | A release is used only with the asset `spoko-content-mcp.zip` and a higher numeric tag. Escape release text before it reaches wp-admin (`esc_html`). |
 | Releases and versioning | `README.md` "Updates and releases", `bin/release.sh`, `readme.txt` | The `Version:` header, `const VERSION` and `readme.txt` `Stable tag` must match (`release.sh` refuses otherwise). User-visible changes get a changelog entry in both `README.md` and `readme.txt`. |
-| Tests | `tests/link-images.php`, `tests/replace-media.php`, `tests/write-path.php`, `tests/agent-html.php`, `tests/create-draft.php`, `tests/settings.php`, `tests/updater.php`, `tests/media-usage.php`, `README.md` "Tests" | Plain PHP scripts with stubbed WordPress functions, no PHPUnit; they print PASS/FAIL lines and exit non-zero on failure. `link-images.php`, `write-path.php`, `agent-html.php` and `create-draft.php` need a WordPress checkout (its block parser; kses and the HTML API for `agent-html.php`). |
+| Tests | `tests/link-images.php`, `tests/replace-media.php`, `tests/write-path.php`, `tests/agent-html.php`, `tests/create-draft.php`, `tests/settings.php`, `tests/updater.php`, `tests/media-usage.php` (with `tests/media-usage-db.php`), `README.md` "Tests" | Plain PHP scripts with stubbed WordPress functions, no PHPUnit; they print PASS/FAIL lines and exit non-zero on failure. `link-images.php`, `write-path.php`, `agent-html.php` and `create-draft.php` need a WordPress checkout (its block parser; kses and the HTML API for `agent-html.php`). |
 | Docs and WordPress.org listing | `README.md`, `readme.txt`, `art/` | `readme.txt` is the WordPress.org page. Keep both in sync for user-facing changes. |
 
 ## Conventions observed in the code
@@ -47,6 +47,8 @@ Run in order (`.ai/agentic.config.json` → `validation.commands`); any non-zero
 7. `php tests/create-draft.php "${WP_ROOT:?set WP_ROOT to a WordPress checkout}" spoko-content-mcp.php`
 8. `php tests/settings.php`
 9. `php tests/media-usage.php`
+
+After changing SQL in `media_usage()`, also run `SPOKO_TEST_DB=user@host:port/throwaway_db php tests/media-usage.php "$WP_ROOT"` against a real MySQL/MariaDB (not part of the gate: it needs a server).
 
 For permission, kses or save behavior, also test on a real WordPress with the MCP Adapter active
 (the unit scripts stub `current_user_can()` and `wp_update_post()`).
