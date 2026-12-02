@@ -109,6 +109,7 @@ screen saves one option, `spoko_content_mcp_settings`. Raw HTML for the agent
 | `get-outline` | no | Block tree with paths, names and text previews, plus `content_hash`. |
 | `get-blocks` | no | Serialized markup of blocks by path, plus `content_hash`. |
 | `validate-post` | no | Report broken block structure. |
+| `check-links` | no | Check the links and images of one post: missing or unpublished posts, deleted attachments, missing files, `#fragment` targets, and other sites over HTTP. |
 | `find-media` | no | Search the media library by title or file name: IDs, URLs, image sizes. |
 | `find-media-usage` | no | For up to 100 attachments, every place that uses their files or IDs: posts of any status, featured images, post meta, widgets, theme mods, site icon. |
 | `replace-block` | yes | Replace the block at a path with new markup. |
@@ -330,9 +331,10 @@ add_filter( 'spoko_content_mcp_create_drafts', '__return_false' );
 The switch is read when the tools are registered, before the user is known, so it is per site. To keep
 a particular agent from creating drafts, give its WordPress user a role without `edit_posts`.
 
-`warnings` also carries the internal part of the [link and image check](#link-and-image-check)
-(`link_broken`, `link_not_public`, `link_missing_file`, `link_no_attachment`, `link_mismatch`,
-`link_unchecked`, each with its block path).
+`warnings` also carries the [link and image check](#link-and-image-check) (`link_broken`,
+`link_not_public`, `link_missing_file`, `link_no_attachment`, `link_mismatch`, `link_redirect`,
+`link_unchecked`, each with its block path). Links to other sites are requested only with
+`check_external: true`, so creating a draft stays fast.
 
 ## Publishing
 
@@ -437,8 +439,16 @@ live fires `transition_post_status` as any publish does, so rebuild hooks of hea
 ### Link and image check
 
 One post at a time, at the moment it is written or sent for publishing, so a problem is fixed before
-readers see it. `create-draft` (in `warnings`), `request-publish`, the review page and `publish-post`
-run it. Internal links and media are checked in the database and on disk, without HTTP:
+readers see it. It does not crawl the site; site-wide reports stay with other tools. The tool
+`check-links` (read only, `edit_post` on the post) runs it on any post, published ones included, so an
+agent can also go through old posts: `check-links`, then `replace-block` on the reported path. Input:
+`post_id`, `external` (default `true`), `fresh` (skip the cache), `all` (list the links that are ok
+too). Output: `summary` (counts per result) and `links`, each with `path`, `block`, `attribute`, `url`,
+`result`, `reason`, `status` (the HTTP code, when there was one) and `redirect_to`. `create-draft` (in
+`warnings`), `request-publish` (stored with the request), the review page ("Check links again") and
+`publish-post` run the same check.
+
+Internal links and media are checked in the database and on disk, without HTTP:
 
 | Result | When |
 |---|---|
@@ -447,11 +457,28 @@ run it. Internal links and media are checked in the database and on disk, withou
 | `no_attachment` | an image, cover, media-text, file, video, audio or gallery block, or the featured image, names an attachment ID that does not exist |
 | `missing_file` | a media library URL or an attachment whose file is not in the uploads folder (a size variant such as `-300x200` counts as present when its original is) |
 | `mismatch` | a `core/image` whose `id` names a different file than its `src` |
-| `unchecked` | an embed (`embed`), a relative link (`relative`), a link to this site that is not a post or a file (`not_a_post`: an archive, a feed) |
+| `unchecked` | an embed (`embed`), a relative link (`relative`) |
 
-`mailto:`, `tel:` and other non-web links have nothing to check. Links to other sites are not
-requested yet. On a headless site whose frontend has its own host, map frontend URLs to posts so
-they are checked in the database too:
+`mailto:`, `tel:` and other non-web links have nothing to check. Links to other sites, and addresses
+of this site that are not a post or a file (an archive, a feed), are requested with `HEAD`
+(WordPress's `wp_http_validate_url()` first, so private and local addresses are never requested),
+in parallel, at most 3 at a time per host, 5 seconds per request and 20 seconds per check; what does
+not fit is `unchecked` (`budget`). Results are cached for 24 hours per URL (transient
+`spoko_content_mcp_link_<md5>`).
+
+| Response | Result |
+|---|---|
+| 2xx; 302, 303, 307 (temporary redirects are often deliberate) | `ok` |
+| 301, 308 to another URL | `redirect`, with `redirect_to` to put in instead |
+| 404, 410 | `broken` |
+| 405, 501 to `HEAD` | retried once with `GET` and `Range: bytes=0-0` |
+| 401, 403, 429 | `unchecked` (`blocked_by_server`): many sites refuse bots |
+| 5xx, timeout, DNS or TLS errors | `unchecked` (`server_error`, `timeout`, `no_response`): may be temporary |
+| a private or local address | `unchecked` (`unsafe_address`), never requested |
+
+A site turns external requests off with `add_filter( 'spoko_content_mcp_check_external', '__return_false' );`
+(they are then `unchecked`, `disabled`). On a headless site whose frontend has its own host, map
+frontend URLs to posts so they are checked in the database instead:
 
 ```php
 add_filter( 'spoko_content_mcp_internal_url', fn ( int $post_id, string $url ) => $post_id, 10, 2 );
@@ -541,13 +568,12 @@ as batches of edits, persistent block IDs or SEO plugin fields, look at GravityK
 ## Roadmap
 
 Done: drafts (`create-draft`), review and approval (`request-publish` and the review page),
-direct publishing and scheduling (`publish-post`, opt-in), an internal link and image check.
+direct publishing and scheduling (`publish-post`, opt-in), the link and image check (`check-links`).
 Next, with the same hash, dry-run and revision rules
 (design: [`.ai/specs/2026-12-01-create-draft-from-markdown.md`](.ai/specs/2026-12-01-create-draft-from-markdown.md)):
 
 - approving edits to posts that are already live, on the same review page
   ([#9](https://github.com/spokospace/wordpress-content-mcp/issues/9));
-- the link check: a `check-links` tool for any post, and links to other sites checked over HTTP;
 - updating a draft's title, slug, excerpt, terms and featured image;
 - creating categories and tags;
 - [Polylang](https://wordpress.org/plugins/polylang/) translations: pairing posts as translations
@@ -641,7 +667,8 @@ iframes, PDF objects and inline SVG. `create-draft.php` covers `create-draft`: t
 permissions, filtering, terms, the featured image, `source_key` duplicates and their lock, warnings.
 `publishing.php` covers the publish modes, `request-publish`, the review page's decisions (nonce,
 the approver's rights, the fingerprint, approve, schedule, send back), `publish-post`, dates, the
-queue and the link and image check.
+queue, the link and image check and `check-links` with stubbed HTTP responses (status codes,
+`HEAD` → `GET`, private addresses, the per-host limit, the cache, the time budget).
 `settings.php` checks the settings: constant before saved option before default, filters last,
 the screen's sanitizer, the client configuration and the capabilities listed per account.
 `updater.php` checks the updater against stubbed GitHub responses. `media-usage.php` covers

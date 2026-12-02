@@ -540,6 +540,33 @@ final class Spoko_Content_MCP {
 				'permission_callback' => array( __CLASS__, 'can_edit_input_post' ),
 				'meta'                => array( 'annotations' => self::read_only() ),
 			),
+			'spoko-content/check-links'   => array(
+				'label'               => 'Check links and images',
+				'description'         => 'Check the links and images of one post, published or not: links to posts that do not exist (broken) or are not public (not_public), deleted attachments (no_attachment), missing files (missing_file), an image whose id and file disagree (mismatch), #fragments without a target, and links to other sites over HTTP (404/410 broken, 301/308 redirect with redirect_to to put in instead; 401, 403, 429 and timeouts are unchecked, not broken). Each finding has the block path, so it can be fixed with replace-block. Only problems are listed unless all is true. Results of other sites are cached for a day; fresh skips the cache.',
+				'input_schema'        => array(
+					'type'       => 'object',
+					'properties' => array(
+						'post_id'  => $post_id,
+						'external' => array(
+							'type'        => 'boolean',
+							'description' => 'Check links to other sites over HTTP.',
+							'default'     => true,
+						),
+						'fresh'    => array(
+							'type'        => 'boolean',
+							'description' => 'Request other sites again instead of using results cached in the last 24 hours.',
+						),
+						'all'      => array(
+							'type'        => 'boolean',
+							'description' => 'List every link, also those that are ok.',
+						),
+					),
+					'required'   => array( 'post_id' ),
+				),
+				'execute_callback'    => array( __CLASS__, 'check_links' ),
+				'permission_callback' => array( __CLASS__, 'can_edit_input_post' ),
+				'meta'                => array( 'annotations' => self::read_only() ),
+			),
 			'spoko-content/find-media'    => array(
 				'label'               => 'Find media',
 				'description'         => 'Search the media library by file name or title. Returns attachment IDs, URLs and image sizes for use in image and video blocks.',
@@ -646,6 +673,10 @@ final class Spoko_Content_MCP {
 							'description' => 'Stable identifier of the source, e.g. the Markdown file path. A second create with the same key returns draft_exists with the existing post_id.',
 							'minLength'   => 1,
 							'maxLength'   => 191,
+						),
+						'check_external' => array(
+							'type'        => 'boolean',
+							'description' => 'Also check links to other sites over HTTP (slower). Links and images of this site are always checked.',
 						),
 						'dry_run'        => $dry_run,
 					),
@@ -946,6 +977,26 @@ final class Spoko_Content_MCP {
 			'post_id'      => $post->ID,
 			'content_hash' => self::hash( $post->post_content ),
 			'problems'     => self::find_problems( $post->post_content ),
+		);
+	}
+
+	/**
+	 * check-links: the link and image check of one post (links.php).
+	 *
+	 * @param array $input Ability input.
+	 * @return array|WP_Error
+	 */
+	public static function check_links( $input = array() ) {
+		$post = self::load_post( $input );
+		if ( is_wp_error( $post ) ) {
+			return $post;
+		}
+		$report = Spoko_Content_MCP_Links::check_post( $post, (bool) ( $input['external'] ?? true ), ! empty( $input['fresh'] ) );
+		return array(
+			'post_id'      => $post->ID,
+			'content_hash' => self::hash( $post->post_content ),
+			'summary'      => $report['summary'],
+			'links'        => empty( $input['all'] ) ? Spoko_Content_MCP_Links::problems( $report ) : $report['links'],
 		);
 	}
 
@@ -2192,7 +2243,7 @@ final class Spoko_Content_MCP {
 		}
 
 		self::collect_block_warnings( $tree, array(), $warnings );
-		self::collect_link_warnings( $content, $featured, $warnings );
+		self::collect_link_warnings( $content, $featured, ! empty( $input['check_external'] ), $warnings );
 
 		$meta = array( self::CREATED_META => time() );
 		if ( '' !== $source_key ) {
@@ -2508,22 +2559,23 @@ final class Spoko_Content_MCP {
 	}
 
 	/**
-	 * create-draft's link and image check, internal links and media only (no HTTP, so creating stays fast): links to
+	 * create-draft's link and image check, internal links and media (HTTP only with check_external): links to
 	 * posts that do not exist or are not public, deleted attachments, missing files, #fragments without a target.
 	 * Images already reported as image_not_in_library are not reported twice.
 	 *
 	 * @param string $content   The draft's content.
 	 * @param int    $thumbnail Its featured image.
+	 * @param bool   $external  Also request links to other sites (check_external).
 	 * @param array  $warnings  Collected warnings.
 	 */
-	private static function collect_link_warnings( string $content, int $thumbnail, array &$warnings ): void {
+	private static function collect_link_warnings( string $content, int $thumbnail, bool $external, array &$warnings ): void {
 		$known = array();
 		foreach ( $warnings as $warning ) {
 			if ( 'image_not_in_library' === $warning['code'] ) {
 				$known[ $warning['path'] ] = true;
 			}
 		}
-		foreach ( Spoko_Content_MCP_Links::problems( Spoko_Content_MCP_Links::check( $content, $thumbnail ) ) as $link ) {
+		foreach ( Spoko_Content_MCP_Links::problems( Spoko_Content_MCP_Links::check( $content, $thumbnail, $external ) ) as $link ) {
 			// The image itself (its id or src) was reported already; its caption links and srcset were not.
 			if ( isset( $known[ $link['path'] ] ) && in_array( $link['attribute'], array( 'id', 'src' ), true ) ) {
 				continue;

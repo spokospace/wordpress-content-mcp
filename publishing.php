@@ -170,6 +170,8 @@ final class Spoko_Content_MCP_Publishing {
 	 * @return array|WP_Error
 	 */
 	public static function request_publish( $input = array() ) {
+		// Other sites are requested before the write lock is taken, so a slow one does not hold the post.
+		Spoko_Content_MCP_Links::prefetch( get_post( (int) $input['post_id'] ) );
 		return Spoko_Content_MCP::locked_write(
 			$input,
 			static function ( $post ) use ( $input ) {
@@ -186,7 +188,7 @@ final class Spoko_Content_MCP_Publishing {
 					$date = $post->post_date_gmt;
 				}
 
-				$links   = Spoko_Content_MCP_Links::problems( Spoko_Content_MCP_Links::check_post( $post ) );
+				$links   = Spoko_Content_MCP_Links::problems( Spoko_Content_MCP_Links::check_post( $post, true ) );
 				$request = array(
 					'id'        => wp_generate_uuid4(),
 					'state'     => 'requested',
@@ -258,6 +260,7 @@ final class Spoko_Content_MCP_Publishing {
 	 * @return array|WP_Error
 	 */
 	public static function publish_post( $input = array() ) {
+		Spoko_Content_MCP_Links::prefetch( get_post( (int) $input['post_id'] ) );
 		return Spoko_Content_MCP::locked_write(
 			$input,
 			static function ( $post ) use ( $input ) {
@@ -270,7 +273,7 @@ final class Spoko_Content_MCP_Publishing {
 				}
 				list( $action, $date ) = $prepared;
 
-				$links = 'publish' === $action ? Spoko_Content_MCP_Links::problems( Spoko_Content_MCP_Links::check_post( $post ) ) : array();
+				$links = 'publish' === $action ? Spoko_Content_MCP_Links::problems( Spoko_Content_MCP_Links::check_post( $post, true ) ) : array();
 				$dead  = Spoko_Content_MCP_Links::broken( $links );
 				/**
 				 * Whether broken links and images stop publish-post. Off by default: a server that is down for a
@@ -335,6 +338,10 @@ final class Spoko_Content_MCP_Publishing {
 		if ( ! self::can_approve( $post_id ) ) {
 			return new WP_Error( 'cannot_publish', 'You are not allowed to publish this post.' );
 		}
+		if ( 'recheck' === $decision ) {
+			// Other sites again, before the lock (see Spoko_Content_MCP_Links::prefetch()).
+			Spoko_Content_MCP_Links::prefetch( get_post( $post_id ), true );
+		}
 		return Spoko_Content_MCP::with_lock(
 			(string) $post_id,
 			static function () use ( $post_id, $decision, $form ) {
@@ -345,7 +352,7 @@ final class Spoko_Content_MCP_Publishing {
 					return new WP_Error( 'no_request', 'This request was already decided or replaced by a newer one.' );
 				}
 				if ( 'recheck' === $decision ) {
-					$request['links'] = Spoko_Content_MCP_Links::problems( Spoko_Content_MCP_Links::check_post( $post ) );
+					$request['links'] = Spoko_Content_MCP_Links::problems( Spoko_Content_MCP_Links::check_post( $post, true ) );
 					update_post_meta( $post_id, self::REQUEST_META, wp_slash( $request ) );
 					return 'rechecked';
 				}

@@ -1,11 +1,13 @@
 <?php
 /**
  * The link and image check of one post: every link, image and media reference in its blocks, and its featured
- * image. Internal links and media are checked in the database and on disk (no HTTP): a link to a post that does not
- * exist or is not public, an attachment that was deleted, a file missing from the uploads folder, an image whose id
- * and file disagree, a #fragment with no target. Links to other sites are listed as unchecked.
+ * image. Internal links and media are checked in the database and on disk: a link to a post that does not exist or
+ * is not public, an attachment that was deleted, a file missing from the uploads folder, an image whose id and file
+ * disagree, a #fragment with no target. With $external, links to other sites (and addresses of this site that are
+ * not a post or a file) are requested with HEAD, in parallel, within a time budget, and cached for a day.
  *
- * Used by create-draft (warnings), request-publish (stored with the request), the review page and publish-post.
+ * Used by check-links, create-draft (warnings), request-publish (stored with the request), the review page and
+ * publish-post.
  *
  * @package spoko-content-mcp
  */
@@ -24,7 +26,25 @@ final class Spoko_Content_MCP_Links {
 	 * Reasons of an "unchecked" result that are not worth showing: nothing was wrong, the link was simply not
 	 * looked at (another site, or a scheme such as mailto: that has nothing to check).
 	 */
-	const QUIET = array( 'external' );
+	const QUIET = array( 'external', 'disabled' );
+
+	/**
+	 * Seconds one request may take.
+	 */
+	const HTTP_TIMEOUT = 5;
+
+	/**
+	 * Requests sent at once to one host, and in all.
+	 */
+	const PER_HOST  = 3;
+	const PER_ROUND = 12;
+
+	/**
+	 * Seconds an external result is cached (transient spoko_content_mcp_link_<md5 of the URL>); results that may be
+	 * temporary (unchecked: timeouts, server errors, refusals) only for an hour.
+	 */
+	const CACHE_TTL        = 86400;
+	const CACHE_TTL_UNSURE = 3600;
 
 	/**
 	 * Block attributes that hold media: attachment IDs, and URLs.
@@ -47,13 +67,41 @@ final class Spoko_Content_MCP_Links {
 	private static $seen = array();
 
 	/**
+	 * Seconds all external requests of one check may take together; what does not fit is unchecked (budget).
+	 *
+	 * @var float
+	 */
+	private static $http_budget = 20.0;
+
+	/**
+	 * External results of this request, by URL, budget ones included: a check run before a write lock is taken
+	 * (prefetch()) answers the same check under the lock without HTTP.
+	 *
+	 * @var array<string, array>
+	 */
+	private static $http_memo = array();
+
+	/**
 	 * Checks one saved post: its content and its featured image.
 	 *
 	 * @param WP_Post $post The post.
 	 * @return array array( 'summary' => counts per result, 'links' => every finding ).
 	 */
-	public static function check_post( $post ): array {
-		return self::check( (string) $post->post_content, (int) get_post_thumbnail_id( $post ) );
+	public static function check_post( $post, bool $external = false, bool $fresh = false ): array {
+		return self::check( (string) $post->post_content, (int) get_post_thumbnail_id( $post ), $external, $fresh );
+	}
+
+	/**
+	 * Requests the post's external links now, before a caller takes the post's write lock, so the check it runs
+	 * under the lock (check_post() with $external) needs no HTTP and the lock is not held for up to the budget.
+	 *
+	 * @param WP_Post|null $post  The post.
+	 * @param bool         $fresh Skip the cache.
+	 */
+	public static function prefetch( $post, bool $fresh = false ): void {
+		if ( $post ) {
+			self::check_post( $post, true, $fresh );
+		}
 	}
 
 	/**
@@ -61,12 +109,14 @@ final class Spoko_Content_MCP_Links {
 	 *
 	 * @param string $content   Serialized blocks.
 	 * @param int    $thumbnail Featured image ID, 0 for none.
+	 * @param bool   $external  Also request links to other sites over HTTP.
+	 * @param bool   $fresh     Skip the cache of external results.
 	 * @return array array( 'summary' => counts per result, 'links' => every finding ).
 	 */
-	public static function check( string $content, int $thumbnail = 0 ): array {
+	public static function check( string $content, int $thumbnail = 0, bool $external = false, bool $fresh = false ): array {
 		self::$seen = array();
 		$anchors    = self::anchors( $content );
-		$links   = array();
+		$links      = array();
 		self::walk( parse_blocks( $content ), array(), $anchors, $links );
 		if ( $thumbnail ) {
 			$links[] = self::finding( 'featured_image', '', '_thumbnail_id', (string) $thumbnail, self::check_attachment( $thumbnail ) );
@@ -78,7 +128,10 @@ final class Spoko_Content_MCP_Links {
 			$key            = $link['path'] . '|' . $link['url'];
 			$unique[ $key ] = $unique[ $key ] ?? $link;
 		}
-		$links   = array_values( $unique );
+		$links = array_values( $unique );
+		if ( $external ) {
+			$links = self::check_external( $links, $fresh );
+		}
 		$summary = array_count_values( array_column( $links, 'result' ) );
 		ksort( $summary );
 		return array(
@@ -126,7 +179,8 @@ final class Spoko_Content_MCP_Links {
 	 */
 	public static function describe( array $link ): string {
 		$where = 'featured_image' === $link['path'] ? 'featured image' : 'block ' . $link['path'];
-		return sprintf( '%s at %s: %s', $link['result'], $where, '' === $link['reason'] ? $link['url'] : $link['reason'] . ' (' . $link['url'] . ')' );
+		$text  = sprintf( '%s at %s: %s', $link['result'], $where, '' === $link['reason'] ? $link['url'] : $link['reason'] . ' (' . $link['url'] . ')' );
+		return empty( $link['redirect_to'] ) ? $text : $text . ' -> ' . $link['redirect_to'];
 	}
 
 	/**
@@ -227,13 +281,198 @@ final class Spoko_Content_MCP_Links {
 	 */
 	private static function finding( string $path, string $block, string $attribute, string $url, array $result ): array {
 		return array(
-			'path'      => $path,
-			'block'     => $block,
-			'attribute' => $attribute,
-			'url'       => $url,
-			'result'    => $result[0],
-			'reason'    => $result[1] ?? '',
+			'path'        => $path,
+			'block'       => $block,
+			'attribute'   => $attribute,
+			'url'         => $url,
+			'result'      => $result[0],
+			'reason'      => $result[1] ?? '',
+			'status'      => null,
+			'redirect_to' => null,
 		);
+	}
+
+	/**
+	 * Requests the addresses no database check could answer: other sites, and addresses of this site that are not a
+	 * post or a file. A site turns this off with spoko_content_mcp_check_external (false).
+	 *
+	 * @param array[] $links Findings.
+	 * @param bool    $fresh Skip the cache.
+	 * @return array[]
+	 */
+	private static function check_external( array $links, bool $fresh ): array {
+		$targets = array();
+		foreach ( $links as $i => $link ) {
+			if ( 'unchecked' === $link['result'] && in_array( $link['reason'], array( 'external', 'not_a_post' ), true ) ) {
+				$targets[ $i ] = self::absolute( $link['url'] );
+			}
+		}
+		if ( ! $targets ) {
+			return $links;
+		}
+		$urls = array_unique( $targets );
+		/**
+		 * Whether links to other sites are requested over HTTP. When false they stay unchecked (disabled).
+		 *
+		 * @param bool $check Whether to check.
+		 */
+		$results = apply_filters( 'spoko_content_mcp_check_external', true )
+			? self::http_results( $urls, $fresh )
+			: array_fill_keys( $urls, array( 'unchecked', 'disabled', null, null ) );
+		foreach ( $targets as $i => $url ) {
+			list( $links[ $i ]['result'], $links[ $i ]['reason'], $links[ $i ]['status'], $links[ $i ]['redirect_to'] ) = $results[ $url ];
+		}
+		return $links;
+	}
+
+	/**
+	 * The address as requested: protocol-relative and root-relative ones made absolute.
+	 */
+	private static function absolute( string $url ): string {
+		$url = trim( $url );
+		if ( 0 === strpos( $url, '//' ) ) {
+			return 'https:' . $url;
+		}
+		return '' !== $url && '/' === $url[0] ? home_url( $url ) : $url;
+	}
+
+	/**
+	 * Results for external addresses, from the cache or over HTTP: HEAD requests sent in parallel, at most PER_HOST
+	 * at a time to one host, within $http_budget seconds; what does not fit is unchecked (budget). Addresses that
+	 * wp_http_validate_url() refuses (private and local networks, other ports) are never requested, nor those the
+	 * site blocks with WP_HTTP_BLOCK_EXTERNAL.
+	 *
+	 * @param string[] $urls  Absolute http(s) addresses.
+	 * @param bool     $fresh Skip the cache.
+	 * @return array<string, array> URL => array( result, reason, HTTP status or null, redirect_to or null ).
+	 */
+	private static function http_results( array $urls, bool $fresh ): array {
+		$results = array();
+		$queue   = array();
+		$http    = new WP_Http();
+		foreach ( $urls as $url ) {
+			$cached = $fresh ? false : ( self::$http_memo[ $url ] ?? get_transient( self::cache_key( $url ) ) );
+			if ( is_array( $cached ) ) {
+				$results[ $url ] = $cached;
+			} elseif ( ! wp_http_validate_url( $url ) ) {
+				$results[ $url ] = array( 'unchecked', 'unsafe_address', null, null );
+			} elseif ( $http->block_request( $url ) ) {
+				$results[ $url ] = array( 'unchecked', 'blocked_by_site', null, null );
+			} else {
+				$queue[ $url ] = 'HEAD';
+			}
+		}
+
+
+		$deadline = microtime( true ) + self::$http_budget;
+		while ( $queue && microtime( true ) + self::HTTP_TIMEOUT <= $deadline ) {
+			$round = array();
+			$hosts = array();
+			foreach ( $queue as $url => $method ) {
+				$host = strtolower( (string) wp_parse_url( $url, PHP_URL_HOST ) );
+				if ( ( $hosts[ $host ] ?? 0 ) < self::PER_HOST && count( $round ) < self::PER_ROUND ) {
+					$hosts[ $host ] = ( $hosts[ $host ] ?? 0 ) + 1;
+					$round[ $url ]  = $method;
+				}
+			}
+			foreach ( self::send( $round ) as $url => $response ) {
+				unset( $queue[ $url ] );
+				$result = self::classify( $url, $response );
+				if ( null === $result && 'HEAD' === $round[ $url ] ) {
+					// 405 or 501 to HEAD: once more with GET, asking for one byte.
+					$queue[ $url ] = 'GET';
+					continue;
+				}
+				$result                  = $result ?? array( 'unchecked', 'head_refused', (int) $response->status_code, null );
+				$results[ $url ]         = $result;
+				self::$http_memo[ $url ] = $result;
+				set_transient( self::cache_key( $url ), $result, 'unchecked' === $result[0] ? self::CACHE_TTL_UNSURE : self::CACHE_TTL );
+			}
+		}
+		foreach ( array_keys( $queue ) as $url ) {
+			$results[ $url ]         = array( 'unchecked', 'budget', null, null );
+			self::$http_memo[ $url ] = $results[ $url ];
+		}
+		return $results;
+	}
+
+	/**
+	 * Sends one round of requests in parallel.
+	 *
+	 * @param array<string, string> $round URL => method.
+	 * @return array<string, object> URL => response (status_code, headers) or exception.
+	 */
+	private static function send( array $round ): array {
+		$requests = array();
+		$proxy    = new WP_HTTP_Proxy();
+		foreach ( $round as $url => $method ) {
+			$options = array(
+				// As WP_Http: the CA bundle, unless the site turns verification off.
+				'verify' => apply_filters( 'https_ssl_verify', true, $url ) ? ABSPATH . WPINC . '/certificates/ca-bundle.crt' : false,
+			);
+			if ( $proxy->is_enabled() && $proxy->send_through_proxy( $url ) ) {
+				// The site's outbound proxy (WP_PROXY_HOST), as wp_remote_*() would use.
+				$options['proxy'] = new \WpOrg\Requests\Proxy\Http( $proxy->use_authentication() ? array( $proxy->host() . ':' . $proxy->port(), $proxy->username(), $proxy->password() ) : $proxy->host() . ':' . $proxy->port() );
+			}
+			$requests[ $url ] = array(
+				'url'     => $url,
+				'type'    => $method,
+				'headers' => 'GET' === $method ? array( 'Range' => 'bytes=0-0' ) : array(),
+				'options' => $options,
+			);
+		}
+		$responses = \WpOrg\Requests\Requests::request_multiple(
+			$requests,
+			array(
+				'timeout'          => self::HTTP_TIMEOUT,
+				'connect_timeout'  => self::HTTP_TIMEOUT,
+				'follow_redirects' => false,
+				'useragent'        => 'Spoko Content Editor for MCP/' . Spoko_Content_MCP::VERSION . ' (link check; ' . home_url() . ')',
+			)
+		);
+		return (array) $responses;
+	}
+
+	/**
+	 * What a response means for the link; null for a 405 or 501 to HEAD (try GET).
+	 *
+	 * @param string $url      The address.
+	 * @param object $response A response, or the exception of a failed request.
+	 * @return array|null array( result, reason, status, redirect_to ).
+	 */
+	private static function classify( string $url, $response ) {
+		if ( ! is_object( $response ) || ! isset( $response->status_code ) ) {
+			$reason = is_object( $response ) && method_exists( $response, 'getMessage' ) && false !== stripos( $response->getMessage(), 'timed out' ) ? 'timeout' : 'no_response';
+			return array( 'unchecked', $reason, null, null );
+		}
+		$status = (int) $response->status_code;
+		if ( 405 === $status || 501 === $status ) {
+			return null;
+		}
+		if ( 301 === $status || 308 === $status ) {
+			$location = isset( $response->headers['location'] ) ? (string) $response->headers['location'] : '';
+			$target   = '' === $location ? '' : WP_Http::make_absolute_url( $location, $url );
+			if ( '' !== $target && $target !== $url ) {
+				return array( 'redirect', 'moved', $status, $target );
+			}
+			return array( 'ok', '', $status, null );
+		}
+		if ( $status >= 200 && $status < 400 ) {
+			// 2xx, and temporary redirects (logins, language detection) that are often deliberate.
+			return array( 'ok', '', $status, null );
+		}
+		if ( 404 === $status || 410 === $status ) {
+			return array( 'broken', 'not_found', $status, null );
+		}
+		if ( in_array( $status, array( 401, 403, 429 ), true ) ) {
+			// Many sites refuse bots: not called broken.
+			return array( 'unchecked', 'blocked_by_server', $status, null );
+		}
+		return array( 'unchecked', $status >= 500 ? 'server_error' : 'http_' . $status, $status, null );
+	}
+
+	private static function cache_key( string $url ): string {
+		return 'spoko_content_mcp_link_' . md5( $url );
 	}
 
 	/**
@@ -270,11 +509,8 @@ final class Spoko_Content_MCP_Links {
 			// mailto:, tel: and the like have nothing to check; javascript: never belongs in a link.
 			return 'javascript' === strtolower( $m[1] ) ? array( 'broken', 'javascript' ) : array( 'ok' );
 		}
-		if ( 0 === strpos( $url, '//' ) ) {
-			$url = 'https:' . $url;
-		} elseif ( '/' === $url[0] ) {
-			$url = home_url( $url );
-		} elseif ( ! preg_match( '#^https?://#i', $url ) ) {
+		$url = self::absolute( $url );
+		if ( ! preg_match( '#^https?://#i', $url ) ) {
 			// "page.html" or "?p=1": where it leads depends on the page that shows it.
 			return array( 'unchecked', 'relative' );
 		}
