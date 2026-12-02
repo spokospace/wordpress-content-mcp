@@ -15,8 +15,8 @@
  *
  * Blocks are addressed by a "path": indexes into the parsed block tree joined with dots.
  * "12" is the 13th top-level block, "12.0.3" is the 4th inner block of the 1st inner block of it.
- * Every write requires the content hash returned by a read, so a stale edit can never
- * overwrite changes made in the meantime. Every write is a normal post update, so
+ * Every edit of post content requires the content hash returned by a read, so a stale edit can
+ * never overwrite changes made in the meantime. Every write is a normal post update, so
  * WordPress keeps a revision that can be restored from the editor.
  */
 
@@ -80,11 +80,6 @@ final class Spoko_Content_MCP {
 			'default'  => 'approval',
 		),
 	);
-
-	/**
-	 * Post types the tools work on.
-	 */
-	const POST_TYPES = array( 'post', 'page' );
 
 	/**
 	 * Seconds after which a write lock counts as left behind by a request that died.
@@ -175,21 +170,56 @@ final class Spoko_Content_MCP {
 	 * Registers a dedicated MCP server so every ability is a direct tool with its own schema.
 	 * Endpoint: /wp-json/spoko/content
 	 *
+	 * An adapter whose API differs from 0.5.0 is logged (log_adapter_error()) instead of causing a fatal error;
+	 * the abilities stay listed on the adapter's default server.
+	 *
 	 * @param object $adapter The MCP adapter instance.
 	 */
 	public static function register_server( $adapter ): void {
-		$adapter->create_server(
-			'spoko-content',
-			self::REST_NAMESPACE,
-			self::REST_ROUTE,
-			'Spoko Content',
-			'Read and edit posts and their Gutenberg blocks.',
-			self::VERSION,
-			array( \WP\MCP\Transport\HttpTransport::class ),
-			\WP\MCP\Infrastructure\ErrorHandling\ErrorLogMcpErrorHandler::class,
-			null,
-			array_keys( self::abilities() )
-		);
+		$transport = \WP\MCP\Transport\HttpTransport::class;
+		$handler   = \WP\MCP\Infrastructure\ErrorHandling\ErrorLogMcpErrorHandler::class;
+		$missing   = array();
+		if ( ! is_object( $adapter ) || ! method_exists( $adapter, 'create_server' ) ) {
+			$missing[] = 'create_server()';
+		}
+		foreach ( array( $transport, $handler ) as $class ) {
+			if ( ! class_exists( $class ) ) {
+				$missing[] = $class;
+			}
+		}
+		if ( $missing ) {
+			self::log_adapter_error( 'the MCP Adapter has no ' . implode( ', ', $missing ) . '.' );
+			return;
+		}
+		try {
+			$result = $adapter->create_server(
+				'spoko-content',
+				self::REST_NAMESPACE,
+				self::REST_ROUTE,
+				'Spoko Content',
+				'Read and edit posts and their Gutenberg blocks.',
+				self::VERSION,
+				array( $transport ),
+				$handler,
+				null,
+				array_keys( self::abilities() )
+			);
+		} catch ( \Throwable $e ) {
+			$result = new WP_Error( 'mcp_adapter', $e->getMessage() );
+		}
+		if ( is_wp_error( $result ) ) {
+			self::log_adapter_error( $result->get_error_message() );
+		}
+	}
+
+	/**
+	 * Logs why the /wp-json/spoko/content server could not be registered.
+	 *
+	 * @param string $reason What went wrong.
+	 */
+	private static function log_adapter_error( string $reason ): void {
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- a site admin needs the reason, and this runs in REST requests where no admin notice is shown.
+		error_log( 'Spoko Content Editor for MCP: the MCP server /wp-json/' . self::REST_NAMESPACE . '/' . self::REST_ROUTE . ' was not registered (tested with MCP Adapter 0.5.0): ' . $reason );
 	}
 
 	/**
@@ -213,9 +243,10 @@ final class Spoko_Content_MCP {
 	private static function abilities(): array {
 		$post_id = array(
 			'type'        => 'integer',
-			'description' => 'Post or page ID.',
+			'description' => 'Post ID: a post, a page or a custom post type entry (find-posts lists them).',
 			'minimum'     => 1,
 		);
+		$post_types = self::post_types();
 		$path = array(
 			'type'        => 'string',
 			'description' => 'Block path from get-outline, e.g. "12" or "12.0.3".',
@@ -252,7 +283,7 @@ final class Spoko_Content_MCP {
 		$abilities = array(
 			'spoko-content/find-posts'    => array(
 				'label'               => 'Find posts',
-				'description'         => 'Search posts and pages by title text, slug or ID. Returns IDs, titles, status, dates, links and the state of a publish request (review). With status "future" and no search it lists the publishing schedule, soonest first; with status "pending" the posts waiting for review.',
+				'description'         => 'Search posts, pages and custom post types by title text, slug or ID. Returns IDs, titles, type, status, dates, links and the state of a publish request (review). With status "future" and no search it lists the publishing schedule, soonest first; with status "pending" the posts waiting for review.',
 				'input_schema'        => array(
 					'type'       => 'object',
 					'properties' => array(
@@ -266,7 +297,7 @@ final class Spoko_Content_MCP {
 						),
 						'post_type' => array(
 							'type' => 'string',
-							'enum' => array_merge( self::POST_TYPES, array( 'any' ) ),
+							'enum' => array_merge( $post_types, array( 'any' ) ),
 						),
 						'limit'     => array(
 							'type'    => 'integer',
@@ -594,7 +625,8 @@ final class Spoko_Content_MCP {
 			),
 		);
 
-		if ( self::create_drafts_enabled() ) {
+		// Without a post type there is nothing to create, and an empty enum is not a usable schema.
+		if ( $post_types && self::create_drafts_enabled() ) {
 			$terms                                   = array(
 				'type'     => 'array',
 				'items'    => array( 'type' => array( 'string', 'integer' ) ),
@@ -602,13 +634,13 @@ final class Spoko_Content_MCP {
 			);
 			$abilities['spoko-content/create-draft'] = array(
 				'label'               => 'Create draft',
-				'description'         => 'Create a new post or page as a DRAFT from block markup. It never publishes: a person reviews and publishes the draft in WordPress. To turn a Markdown file into a draft, convert the body to block markup first (core/paragraph, core/heading, core/list with core/list-item inner blocks, core/quote, core/code with escaped content, core/table, core/image, core/separator) and map the front matter to the fields: title, slug, excerpt (or description), categories, tags, featured_media (an attachment ID from find-media), lang. Front matter keys such as date, draft, author or layout have no field and are ignored. Images must already be in the media library (find-media). Send source_key (e.g. the file path) so a retried call does not create a second draft. The response has content_hash for further edits with the block tools, and edit_link and preview_link for the person.',
+				'description'         => 'Create a new post, page or custom post type entry as a DRAFT from block markup. It never publishes: a person reviews and publishes the draft in WordPress. To turn a Markdown file into a draft, convert the body to block markup first (core/paragraph, core/heading, core/list with core/list-item inner blocks, core/quote, core/code with escaped content, core/table, core/image, core/separator) and map the front matter to the fields: title, slug, excerpt (or description), categories, tags, featured_media (an attachment ID from find-media), lang. Front matter keys such as date, draft, author or layout have no field and are ignored. Images must already be in the media library (find-media). Send source_key (e.g. the file path) so a retried call does not create a second draft. The response has content_hash for further edits with the block tools, and edit_link and preview_link for the person.',
 				'input_schema'        => array(
 					'type'                 => 'object',
 					'properties'           => array(
 						'post_type'      => array(
 							'type' => 'string',
-							'enum' => self::POST_TYPES,
+							'enum' => $post_types,
 						),
 						'title'          => array(
 							'type'      => 'string',
@@ -624,8 +656,8 @@ final class Spoko_Content_MCP {
 							'type'      => 'string',
 							'maxLength' => 1000,
 						),
-						'categories'     => array_merge( $terms, array( 'description' => 'Existing categories by name, slug or ID. Posts only.' ) ),
-						'tags'           => array_merge( $terms, array( 'description' => 'Existing tags by name, slug or ID. Posts only.' ) ),
+						'categories'     => array_merge( $terms, array( 'description' => 'Existing categories by name, slug or ID. Only for post types with categories.' ) ),
+						'tags'           => array_merge( $terms, array( 'description' => 'Existing tags by name, slug or ID. Only for post types with tags.' ) ),
 						'featured_media' => array(
 							'type'        => 'integer',
 							'description' => 'Attachment ID of an image from the media library.',
@@ -698,6 +730,34 @@ final class Spoko_Content_MCP {
 		return (bool) apply_filters( 'spoko_content_mcp_create_drafts', self::setting( 'create_drafts' ) );
 	}
 
+	/**
+	 * Post types the tools work on: posts, pages and every custom post type the block editor can open (show_ui,
+	 * show_in_rest and editor support), narrowed or extended by the filter spoko_content_mcp_post_types (README "Post types").
+	 * It also feeds the post_type enums built at registration, so the filter must not depend on the current user.
+	 *
+	 * @return string[]
+	 */
+	public static function post_types(): array {
+		$custom = array_intersect(
+			get_post_types(
+				array(
+					'_builtin'     => false,
+					'show_ui'      => true,
+					'show_in_rest' => true,
+				)
+			),
+			get_post_types_by_support( 'editor' )
+		);
+		$types  = (array) apply_filters( 'spoko_content_mcp_post_types', array_merge( array( 'post', 'page' ), array_values( $custom ) ) );
+		$valid  = array_filter(
+			$types,
+			static function ( $type ) {
+				return is_string( $type ) && 'attachment' !== $type && post_type_exists( $type );
+			}
+		);
+		return array_values( array_unique( $valid ) );
+	}
+
 	/* ---------------------------------------------------------------------
 	 * Annotations and permissions
 	 * ------------------------------------------------------------------- */
@@ -731,15 +791,30 @@ final class Spoko_Content_MCP {
 
 	/**
 	 * Permission check for create-draft: the post type's create_posts capability (edit_posts for posts,
-	 * edit_pages for pages). publish_posts is never needed, since the status is always draft.
+	 * edit_pages for pages, the type's own for a custom post type). publish_posts is never needed, since the status
+	 * is always draft.
 	 *
 	 * @param array $input Ability input.
 	 * @return bool
 	 */
 	public static function can_create_input_post( $input = array() ): bool {
-		$type   = isset( $input['post_type'] ) ? (string) $input['post_type'] : 'post';
-		$object = in_array( $type, self::POST_TYPES, true ) ? get_post_type_object( $type ) : null;
+		$type   = self::draft_type( (array) $input );
+		$object = in_array( $type, self::post_types(), true ) ? get_post_type_object( $type ) : null;
 		return $object && current_user_can( $object->cap->create_posts );
+	}
+
+	/**
+	 * create-draft's post type: the one sent, else post, else (when a site filtered post out) the first type the
+	 * tools work on.
+	 *
+	 * @param array $input Ability input.
+	 */
+	private static function draft_type( array $input ): string {
+		if ( isset( $input['post_type'] ) ) {
+			return (string) $input['post_type'];
+		}
+		$types = self::post_types();
+		return in_array( 'post', $types, true ) || array() === $types ? 'post' : $types[0];
 	}
 
 	/* ---------------------------------------------------------------------
@@ -752,7 +827,14 @@ final class Spoko_Content_MCP {
 	 */
 	public static function find_posts( $input = array() ): array {
 		$search = trim( (string) ( $input['search'] ?? '' ) );
-		$type   = isset( $input['post_type'] ) && 'any' !== $input['post_type'] ? $input['post_type'] : self::POST_TYPES;
+		$type   = self::post_types();
+		if ( isset( $input['post_type'] ) && 'any' !== $input['post_type'] ) {
+			$type = in_array( $input['post_type'], $type, true ) ? array( $input['post_type'] ) : array();
+		}
+		if ( array() === $type ) {
+			// An empty post_type would make WP_Query fall back to posts.
+			return array( 'posts' => array() );
+		}
 		$limit  = isset( $input['limit'] ) ? (int) $input['limit'] : 10;
 		$status = isset( $input['status'] ) ? (string) $input['status'] : '';
 		$args   = array(
@@ -1201,8 +1283,9 @@ final class Spoko_Content_MCP {
 	private static function link_image_block( array $block, int $post_id ) {
 		$html = $block['innerHTML'];
 
-		// A link outside the caption means the image is already linked.
-		if ( preg_match( '/<a\b/i', preg_replace( '#<figcaption\b.*?</figcaption>#is', '', $html ) ) ) {
+		// A link outside the caption means the image is already linked. If PCRE fails (null), the whole block is
+		// checked, so a caption link then counts too: skipping a block is safer than wrapping an image twice.
+		if ( preg_match( '/<a\b/i', preg_replace( '#<figcaption\b.*?</figcaption>#is', '', $html ) ?? $html ) ) {
 			return '';
 		}
 		if ( preg_match( '/<figure\b[^>]*\bclass="([^"]*)"/i', $html, $figure ) && preg_match( '/(?:^|\s)no-lightbox(?:\s|$)/', $figure[1] ) ) {
@@ -1300,7 +1383,7 @@ final class Spoko_Content_MCP {
 	 */
 	private static function with_image_class( string $tag, int $id ): string {
 		if ( preg_match( '/(?<=\s)class="([^"]*)"/i', $tag, $class, PREG_OFFSET_CAPTURE ) ) {
-			$classes = trim( preg_replace( '/(?:^|\s)wp-image-\d+(?=\s|$)/', '', $class[1][0] ) . ' wp-image-' . $id );
+			$classes = trim( ( preg_replace( '/(?:^|\s)wp-image-\d+(?=\s|$)/', '', $class[1][0] ) ?? $class[1][0] ) . ' wp-image-' . $id );
 			return substr_replace( $tag, $classes, $class[1][1], strlen( $class[1][0] ) );
 		}
 		return preg_replace( '#\s*(/?>)$#', ' class="wp-image-' . $id . '"$1', $tag, 1 );
@@ -2054,15 +2137,15 @@ final class Spoko_Content_MCP {
 	}
 
 	/**
-	 * create-draft: inserts a new post or page with status draft from block markup the agent wrote (e.g. converted
-	 * from Markdown). Everything is checked before the insert, so a refused call leaves nothing behind. The status
-	 * is not an input: publishing stays with a person.
+	 * create-draft: inserts a new post of a type from post_types() with status draft from block markup the agent
+	 * wrote (e.g. converted from Markdown). Everything is checked before the insert, so a refused call leaves nothing
+	 * behind. The status is not an input: publishing stays with a person.
 	 *
 	 * @param array $input Ability input.
 	 * @return array|WP_Error
 	 */
 	public static function create_draft( $input = array() ) {
-		$type       = isset( $input['post_type'] ) ? (string) $input['post_type'] : 'post';
+		$type       = self::draft_type( $input );
 		$dry_run    = ! empty( $input['dry_run'] );
 		$source_key = isset( $input['source_key'] ) ? (string) $input['source_key'] : '';
 
@@ -2107,6 +2190,12 @@ final class Spoko_Content_MCP {
 				$warnings[] = array(
 					'code'    => 'polylang_inactive',
 					'message' => 'Polylang is not active, so lang was ignored.',
+				);
+				$lang       = '';
+			} elseif ( function_exists( 'pll_is_translated_post_type' ) && ! pll_is_translated_post_type( $type ) ) {
+				$warnings[] = array(
+					'code'    => 'polylang_untranslated_type',
+					'message' => sprintf( 'Polylang does not translate the post type "%s", so lang was ignored.', $type ),
 				);
 				$lang       = '';
 			} else {
@@ -2241,12 +2330,14 @@ final class Spoko_Content_MCP {
 				$result['content_filtered_on_save'] = $result['content_filtered_on_save'] || $hash !== $result['content_hash'];
 				$result['content_hash']             = $hash;
 
+				// Empty for a post type that is not publicly viewable: it has no preview.
+				$preview = get_preview_post_link( $saved );
 				return array(
 					'saved'        => true,
 					'post_id'      => $post_id,
 					'status'       => $saved->post_status,
 					'edit_link'    => get_edit_post_link( $post_id, 'raw' ),
-					'preview_link' => get_preview_post_link( $saved ),
+					'preview_link' => $preview ? $preview : null,
 				) + $result;
 			}
 		);
@@ -3224,7 +3315,9 @@ final class Spoko_Content_MCP {
 	}
 
 	private static function preview( string $html, int $length = 100 ): string {
-		$text = trim( preg_replace( '/\s+/u', ' ', wp_strip_all_tags( $html ) ) );
+		$text = wp_strip_all_tags( $html );
+		// preg_replace() returns null on invalid UTF-8 (the /u flag); the text is then kept as it is.
+		$text = trim( preg_replace( '/\s+/u', ' ', $text ) ?? $text );
 		return mb_strlen( $text ) > $length ? mb_substr( $text, 0, $length ) . '…' : $text;
 	}
 
@@ -3362,7 +3455,7 @@ final class Spoko_Content_MCP {
 	 */
 	private static function load_post( array $input ) {
 		$post = get_post( (int) $input['post_id'] );
-		if ( ! $post || ! in_array( $post->post_type, self::POST_TYPES, true ) ) {
+		if ( ! $post || ! in_array( $post->post_type, self::post_types(), true ) ) {
 			return new WP_Error( 'not_found', 'Post not found.' );
 		}
 		return $post;
