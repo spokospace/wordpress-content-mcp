@@ -1,7 +1,7 @@
 # AGENTS.md
 
 Spoko Content Editor for MCP is a single-file WordPress plugin (`spoko-content-mcp.php`, class
-`Spoko_Content_MCP`) that registers thirteen Abilities API abilities and exposes them as MCP tools
+`Spoko_Content_MCP`) that registers fourteen Abilities API abilities and exposes them as MCP tools
 through the WordPress MCP Adapter at `/wp-json/spoko/content`. AI agents use them to read and edit
 posts block by block: blocks are addressed by dotted paths, every write needs the `content_hash`
 of the latest read, takes `dry_run`, and saves through `wp_update_post()` so WordPress keeps a
@@ -15,7 +15,7 @@ the plugin from GitHub releases; the WordPress.org build ships without it. Requi
 | When the task involves… | Read first | Key rules |
 |---|---|---|
 | A tool's input, permissions or annotations | `spoko-content-mcp.php` `abilities()`, `can_edit_input_post()`; `README.md` "Tools" | Every ability has an `input_schema` (validated by core before `permission_callback`) and a `permission_callback`; post tools check `edit_post` for the given `post_id`. Tool names, input fields and output fields are a public contract (`BACKWARD_COMPATIBILITY.md`). |
-| A write tool (replace, insert, delete, move, unwrap, link-images, replace-media) | `mutate()`, `save()`, `check_hash()`, `insert_at()`, `remove_at()` | Writes go through `mutate()` (load, hash check, parse, apply, validate) and `save()` (structure check, `dry_run`, `wp_update_post` with `wp_slash`). Keep the parent's `innerContent` placeholders in sync with `innerBlocks`. Never save content that `find_problems()` rejects. |
+| A write tool (replace, insert, delete, move, unwrap, link-images, replace-media, set-featured-image) | `mutate()`, `save()`, `check_hash()`, `insert_at()`, `remove_at()` | Writes go through `mutate()` (load, hash check, parse, apply, validate) and `save()` (structure check, `dry_run`, `wp_update_post` with `wp_slash`). Keep the parent's `innerContent` placeholders in sync with `innerBlocks`. Never save content that `find_problems()` rejects. |
 | `create-draft` | `create_draft()`, `can_create_input_post()`, `resolve_draft_terms()`, `with_lock()`; `.ai/specs/2026-12-01-create-draft-from-markdown.md` | Status is always `draft` and never an input (`additionalProperties: false`); `publish_posts` is never needed. Validate everything before `wp_insert_post()`, so a refused call inserts nothing. Terms are resolved to existing IDs, never created. A `source_key` create runs under the lock `src_<md5(type:key)>`. |
 | Block tree reads and paths | `parse_blocks()` usage in `get_outline()`, `get_blocks()`; `block_at()`, `path_to_indexes()`, `outline()` | Paths index the raw parsed tree, blank separators included; `outline()` hides separators but keeps their indexes. |
 | `link-images` and media URLs | `link_image_block()`, `find_attachment()`, `full_image_url()`, `media_path()`, `public_media_url()`; `README.md` "link-images" | Escape every URL written into markup with `esc_url()`. Filters `spoko_content_mcp_image_attachment`, `spoko_content_mcp_media_aliases`, `spoko_content_mcp_media_base` and the constant `SPOKO_CONTENT_MCP_MEDIA_BASE` are public. |
