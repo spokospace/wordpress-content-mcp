@@ -18,7 +18,7 @@ Spoko Content Editor for MCP gives AI agents (Claude, Cursor or any other MCP cl
 An agent that rewrites a whole post to change one paragraph can break blocks it never meant to touch, or overwrite an edit someone made a minute ago. This plugin gives it smaller, safer steps:
 
 * **Edit one block, not the whole post.** Blocks are addressed by a path (for example `12.0.3`), so a change replaces, inserts, moves or deletes exactly that block and leaves the rest of the post byte for byte.
-* **No lost edits.** Every read returns a content hash and every write needs it. If the post changed in the meantime, the write is refused. Writes to one post run one at a time, so two at once cannot both pass the check.
+* **No lost edits.** Every read returns a content hash and every edit of post content needs it. If the post changed in the meantime, the write is refused. Writes to one post run one at a time, so two at once cannot both pass the check.
 * **Look before you save.** Every write takes `dry_run`.
 * **Always a way back.** Every save is a normal post update with a revision.
 * **Valid blocks only.** Before saving, the new content is checked for broken block structure; if the edit would add a problem, nothing is saved. Problems the post already had (HTML left over from the classic editor, an unclosed block) do not block an edit: the response lists them as `existing_problems`.
@@ -115,7 +115,7 @@ The tools work on block content. Classic (freeform) content is reported as such 
 
 == Screenshots ==
 
-1. An MCP client calls `get-outline`: the post's blocks as paths with names and text previews, plus the `content_hash` every write needs.
+1. An MCP client calls `get-outline`: the post's blocks as paths with names and text previews, plus the `content_hash` every edit of post content needs.
 2. `replace-block` with `dry_run: true` changes one paragraph by its path, checks the result and saves nothing. Tools that can remove content are marked destructive.
 3. Every save is a normal revision. Here wp-admin compares the agent's edit with the version before it, so a person can review it and restore the old text.
 4. `create-draft` turns an article (for example a Markdown file the agent converted to blocks) into a new post with existing categories and tags. The status is always `draft`.

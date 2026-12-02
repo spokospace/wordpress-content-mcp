@@ -15,8 +15,8 @@
  *
  * Blocks are addressed by a "path": indexes into the parsed block tree joined with dots.
  * "12" is the 13th top-level block, "12.0.3" is the 4th inner block of the 1st inner block of it.
- * Every write requires the content hash returned by a read, so a stale edit can never
- * overwrite changes made in the meantime. Every write is a normal post update, so
+ * Every edit of post content requires the content hash returned by a read, so a stale edit can
+ * never overwrite changes made in the meantime. Every write is a normal post update, so
  * WordPress keeps a revision that can be restored from the editor.
  */
 

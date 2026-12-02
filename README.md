@@ -21,8 +21,8 @@ touch, or overwrite an edit someone made a minute ago. This plugin gives it smal
 
 - **Edit one block, not the whole post.** Blocks are addressed by a path (`12.0.3`), so a change
   replaces, inserts, moves or deletes exactly that block and leaves the rest byte for byte.
-- **No lost edits.** Every read returns a `content_hash`; every write needs it. If the post changed
-  in the meantime, the write is refused. Writes to one post run one at a time, so two at once
+- **No lost edits.** Every read returns a `content_hash`; every edit of post content needs it. If
+  the post changed in the meantime, the write is refused. Writes to one post run one at a time, so two at once
   cannot both pass the check.
 - **Look before you save.** Every write takes `dry_run`.
 - **Always a way back.** Every save is a normal post update with a revision (`revision_id`).
