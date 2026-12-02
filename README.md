@@ -67,6 +67,29 @@ MCP clients list the tools as `spoko-content-<name>`, e.g. `spoko-content-get-ou
 clients read the tool list once when they start, so restart the client after an update that adds
 tools.
 
+### Settings
+
+**Settings → Spoko Content Editor** (also the "Settings" link on the Plugins screen, for users with
+`manage_options`) shows:
+
+![Settings → Spoko Content Editor: the endpoint and client configuration for this site, the create-draft switch and the list of tools](art/wporg/screenshot-6.png)
+
+- **Connect an MCP client:** this site's endpoint, the configuration above with it filled in, and
+  whether the MCP Adapter is active.
+- **Tools:** create-draft on or off, and the list of tools an agent gets now, read or write.
+- **Media:** the public media address for headless sites (see [link-images](#link-images)).
+- **Accounts with an application password:** each user's role and what it can also do through the
+  REST API with that password (change settings, save raw HTML, delete other people's posts,
+  publish), since the password is not limited to these tools.
+
+A constant in `wp-config.php` wins over the screen and locks its field: `SPOKO_CONTENT_MCP_CREATE_DRAFTS`,
+`SPOKO_CONTENT_MCP_MEDIA_BASE`. The filters (`spoko_content_mcp_create_drafts`,
+`spoko_content_mcp_media_base`) run last, as before, and the screen notes when one is in use. The
+screen saves one option, `spoko_content_mcp_settings`. Raw HTML for the agent
+(`SPOKO_CONTENT_MCP_ALLOW_UNFILTERED_HTML`) is not on the screen: it stays a constant or a filter.
+
+![The public media address, and the accounts with an application password with what each can also do through the REST API](art/wporg/screenshot-7.png)
+
 ## Tools
 
 | Tool | Writes | What it does |
@@ -323,9 +346,10 @@ Releasing (no CI needed):
    Security on profiles.wordpress.org, not the login password. The directory assets are
    `art/wporg/*.jpg|png` and go to SVN `assets/` (not `trunk/`) with `svn:mime-type` set: the
    banner and icon (repaint them with `python art/wporg/render.py`) and the screenshots
-   `screenshot-1.png` … `screenshot-5.png`, whose captions are the numbered list under
+   `screenshot-1.png` … `screenshot-7.png`, whose captions are the numbered list under
    `== Screenshots ==` in `readme.txt` (one line per file, same number). The screenshots are
-   1280×800 shots of a throwaway WordPress Playground site with the MCP Inspector as the client;
+   1280×800 shots of a throwaway WordPress site (Playground with the MCP Inspector as the client
+   for 1–5, a local test site in English for the settings screen in 6–7);
    when a tool's output or wp-admin changes visibly, retake them and keep the captions in step.
    For new files:
 
@@ -359,6 +383,7 @@ php tests/replace-media.php /path/to/wordpress spoko-content-mcp.php
 php tests/write-path.php /path/to/wordpress spoko-content-mcp.php
 php tests/agent-html.php /path/to/wordpress spoko-content-mcp.php
 php tests/create-draft.php /path/to/wordpress spoko-content-mcp.php
+php tests/settings.php
 php tests/updater.php
 ```
 
@@ -368,11 +393,18 @@ write path: HTML filtering, the per-post write lock, `move-blocks`, tool metadat
 `agent-html.php` runs WordPress's real kses and HTML API on agent markup: allowed and refused
 iframes, PDF objects and inline SVG. `create-draft.php` covers `create-draft`: the draft-only status,
 permissions, filtering, terms, the featured image, `source_key` duplicates and their lock, warnings.
+`settings.php` checks the settings: constant before saved option before default, filters last,
+the screen's sanitizer, the client configuration and the capabilities listed per account.
 `updater.php` checks the updater against stubbed GitHub responses. All exit 0 when everything
 passes.
 
 ## Changelog
 
+- **Unreleased**: a settings screen, **Settings → Spoko Content Editor**: turn create-draft on or
+  off and set the public media address without editing `wp-config.php` (a constant still wins and
+  locks the field), copy the MCP client configuration with this site's endpoint, see the tools an
+  agent gets, and see which accounts with an application password can do more through the REST API
+  than the tools need.
 - **2.4.0**: new tool `set-featured-image`: sets, changes or removes the featured image of an
   existing post or page, with an image from the media library, and returns the previous one for
   undo. `find-posts` shows each post's `featured_media`. Restart the MCP client to see the new tool.

@@ -19,9 +19,10 @@ the plugin from GitHub releases; the WordPress.org build ships without it. Requi
 | `create-draft` | `create_draft()`, `can_create_input_post()`, `resolve_draft_terms()`, `with_lock()`; `.ai/specs/2026-12-01-create-draft-from-markdown.md` | Status is always `draft` and never an input (`additionalProperties: false`); `publish_posts` is never needed. Validate everything before `wp_insert_post()`, so a refused call inserts nothing. Terms are resolved to existing IDs, never created. A `source_key` create runs under the lock `src_<md5(type:key)>`. |
 | Block tree reads and paths | `parse_blocks()` usage in `get_outline()`, `get_blocks()`; `block_at()`, `path_to_indexes()`, `outline()` | Paths index the raw parsed tree, blank separators included; `outline()` hides separators but keeps their indexes. |
 | `link-images` and media URLs | `link_image_block()`, `find_attachment()`, `full_image_url()`, `media_path()`, `public_media_url()`; `README.md` "link-images" | Escape every URL written into markup with `esc_url()`. Filters `spoko_content_mcp_image_attachment`, `spoko_content_mcp_media_aliases`, `spoko_content_mcp_media_base` and the constant `SPOKO_CONTENT_MCP_MEDIA_BASE` are public. |
+| The settings screen | `settings.php` (`Spoko_Content_MCP_Settings`), `Spoko_Content_MCP::setting()`, `SETTINGS`, `tests/settings.php` | Order: constant, then the saved option `spoko_content_mcp_settings`, then the default; the existing filter runs on the result. A new switch is a `SETTINGS` entry plus a field and a sanitizer branch. Escape all output; the page needs `manage_options`. Raw HTML for the agent stays off the screen. |
 | Self-updates from GitHub | `updater.php`, `tests/updater.php`, `bin/release.sh` | A release is used only with the asset `spoko-content-mcp.zip` and a higher numeric tag. Escape release text before it reaches wp-admin (`esc_html`). |
 | Releases and versioning | `README.md` "Updates and releases", `bin/release.sh`, `readme.txt` | The `Version:` header, `const VERSION` and `readme.txt` `Stable tag` must match (`release.sh` refuses otherwise). User-visible changes get a changelog entry in both `README.md` and `readme.txt`. |
-| Tests | `tests/link-images.php`, `tests/replace-media.php`, `tests/write-path.php`, `tests/agent-html.php`, `tests/create-draft.php`, `tests/updater.php`, `README.md` "Tests" | Plain PHP scripts with stubbed WordPress functions, no PHPUnit; they print PASS/FAIL lines and exit non-zero on failure. `link-images.php`, `write-path.php`, `agent-html.php` and `create-draft.php` need a WordPress checkout (its block parser; kses and the HTML API for `agent-html.php`). |
+| Tests | `tests/link-images.php`, `tests/replace-media.php`, `tests/write-path.php`, `tests/agent-html.php`, `tests/create-draft.php`, `tests/settings.php`, `tests/updater.php`, `README.md` "Tests" | Plain PHP scripts with stubbed WordPress functions, no PHPUnit; they print PASS/FAIL lines and exit non-zero on failure. `link-images.php`, `write-path.php`, `agent-html.php` and `create-draft.php` need a WordPress checkout (its block parser; kses and the HTML API for `agent-html.php`). |
 | Docs and WordPress.org listing | `README.md`, `readme.txt`, `art/` | `readme.txt` is the WordPress.org page. Keep both in sync for user-facing changes. |
 
 ## Conventions observed in the code
@@ -43,6 +44,7 @@ Run in order (`.ai/agentic.config.json` → `validation.commands`); any non-zero
 5. `php tests/write-path.php "${WP_ROOT:?set WP_ROOT to a WordPress checkout}" spoko-content-mcp.php`
 6. `php tests/agent-html.php "${WP_ROOT:?set WP_ROOT to a WordPress checkout}" spoko-content-mcp.php`
 7. `php tests/create-draft.php "${WP_ROOT:?set WP_ROOT to a WordPress checkout}" spoko-content-mcp.php`
+8. `php tests/settings.php`
 
 For permission, kses or save behavior, also test on a real WordPress with the MCP Adapter active
 (the unit scripts stub `current_user_can()` and `wp_update_post()`).

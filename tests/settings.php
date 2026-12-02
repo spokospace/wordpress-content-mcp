@@ -1,0 +1,163 @@
+<?php
+/**
+ * Tests for the settings: the order constant > saved option > default, the filters still running last, the
+ * sanitizer of the settings screen, the client configuration and the extra capabilities shown per account.
+ * Runs separate PHP processes for the constants, since a constant cannot be undefined.
+ *
+ * Run: php tests/settings.php
+ */
+
+define( 'ABSPATH', __DIR__ . '/' );
+
+$GLOBALS['filters'] = array();
+$GLOBALS['options'] = array();
+$GLOBALS['errors']  = array();
+function apply_filters( $tag, $value, ...$args ) { return isset( $GLOBALS['filters'][ $tag ] ) ? $GLOBALS['filters'][ $tag ]( $value, ...$args ) : $value; }
+function add_action() {}
+function add_filter() {}
+function plugin_basename( $f ) { return 'spoko-content-mcp/spoko-content-mcp.php'; }
+function get_option( $name, $default = false ) { return $GLOBALS['options'][ $name ] ?? $default; }
+function is_admin() { return true; }
+function add_settings_error( $setting, $code, $message, $type = 'error' ) { $GLOBALS['errors'][] = $code; }
+function get_settings_errors( $setting = '' ) {
+	return array_map( function ( $code ) { return array( 'code' => $code ); }, $GLOBALS['errors'] );
+}
+function wp_json_encode( $d, $o = 0 ) { return json_encode( $d, $o ); }
+function wp_parse_url( $url, $component = -1 ) { return parse_url( $url, $component ); }
+function esc_url_raw( $url, $protocols = null ) {
+	$scheme = strtolower( (string) parse_url( $url, PHP_URL_SCHEME ) );
+	return in_array( $scheme, (array) $protocols, true ) ? $url : '';
+}
+function user_can( $user, $cap ) { return in_array( $cap, $user->allcaps, true ); }
+function __( $s ) { return $s; }
+
+$constant = getenv( 'SPOKO_TEST_CONSTANT' );
+if ( 'drafts_off' === $constant ) {
+	define( 'SPOKO_CONTENT_MCP_CREATE_DRAFTS', false );
+} elseif ( 'media' === $constant ) {
+	define( 'SPOKO_CONTENT_MCP_MEDIA_BASE', 'https://const.example.com/img' );
+}
+
+require dirname( __DIR__ ) . '/spoko-content-mcp.php';
+
+$pass = 0;
+$fail = 0;
+function check( $name, $ok ) {
+	global $pass, $fail;
+	if ( $ok ) {
+		++$pass;
+		echo "PASS $name\n";
+	} else {
+		++$fail;
+		echo "FAIL $name\n";
+	}
+}
+
+$opt = Spoko_Content_MCP::SETTINGS_OPTION;
+
+if ( 'drafts_off' === $constant ) {
+	$GLOBALS['options'][ $opt ] = array( 'create_drafts' => true );
+	check( 'the constant beats a saved option', false === Spoko_Content_MCP::setting( 'create_drafts' ) );
+	$out = Spoko_Content_MCP_Settings::sanitize( array( 'media_base' => '' ) );
+	check( 'a locked field keeps what was saved, though the disabled checkbox is not posted', true === $out['create_drafts'] );
+	echo "\n$pass passed, $fail failed\n";
+	exit( $fail ? 1 : 0 );
+}
+if ( 'media' === $constant ) {
+	$GLOBALS['options'][ $opt ] = array( 'media_base' => 'https://saved.example.com' );
+	check( 'the media constant beats a saved option', 'https://const.example.com/img' === Spoko_Content_MCP::setting( 'media_base' ) );
+	echo "\n$pass passed, $fail failed\n";
+	exit( $fail ? 1 : 0 );
+}
+
+// Defaults and saved options.
+check( 'create-draft is on by default', true === Spoko_Content_MCP::setting( 'create_drafts' ) );
+check( 'no media base by default', '' === Spoko_Content_MCP::setting( 'media_base' ) );
+$GLOBALS['options'][ $opt ] = array(
+	'create_drafts' => false,
+	'media_base'    => 'https://example.com/images',
+);
+check( 'a saved option replaces the default', false === Spoko_Content_MCP::setting( 'create_drafts' ) );
+check( 'a saved media base is used', 'https://example.com/images' === Spoko_Content_MCP::setting( 'media_base' ) );
+$GLOBALS['options'][ $opt ] = 'garbage';
+check( 'a corrupted option falls back to the defaults', true === Spoko_Content_MCP::setting( 'create_drafts' ) );
+
+// The filters keep the last word (create_drafts_enabled and public_media_base are private).
+$enabled = new ReflectionMethod( 'Spoko_Content_MCP', 'create_drafts_enabled' );
+$base    = new ReflectionMethod( 'Spoko_Content_MCP', 'public_media_base' );
+if ( PHP_VERSION_ID < 80100 ) {
+	$enabled->setAccessible( true );
+	$base->setAccessible( true );
+}
+$GLOBALS['options'][ $opt ] = array( 'create_drafts' => false, 'media_base' => 'https://example.com/images/' );
+check( 'create-draft follows the saved option', false === $enabled->invoke( null ) );
+check( 'the media base loses its trailing slash', 'https://example.com/images' === $base->invoke( null ) );
+$GLOBALS['filters']['spoko_content_mcp_create_drafts'] = function () { return true; };
+$GLOBALS['filters']['spoko_content_mcp_media_base']    = function ( $v ) { return $v . 'x'; };
+check( 'the filter overrides the saved option', true === $enabled->invoke( null ) );
+check( 'the media filter gets the saved value', 'https://example.com/images/x' === $base->invoke( null ) );
+$GLOBALS['filters'] = array();
+
+// Sanitizer.
+$GLOBALS['options'][ $opt ] = array( 'media_base' => 'https://old.example.com' );
+$out = Spoko_Content_MCP_Settings::sanitize(
+	array(
+		'create_drafts' => '1',
+		'media_base'    => ' https://example.com/images/ ',
+		'evil'          => '<script>',
+	)
+);
+check( 'only known keys are stored', array( 'create_drafts', 'media_base' ) === array_keys( $out ) );
+check( 'the checkbox becomes true', true === $out['create_drafts'] );
+check( 'the media base is trimmed, without a trailing slash', 'https://example.com/images' === $out['media_base'] );
+$out = Spoko_Content_MCP_Settings::sanitize( array() );
+check( 'an unticked checkbox turns create-draft off', false === $out['create_drafts'] );
+check( 'turning create-draft off asks to restart the client', in_array( 'restart_client', $GLOBALS['errors'], true ) );
+$GLOBALS['errors']          = array();
+$GLOBALS['options'][ $opt ] = array( 'create_drafts' => true );
+Spoko_Content_MCP_Settings::sanitize( array( 'create_drafts' => '1' ) );
+check( 'saving without a change asks for no restart', array() === $GLOBALS['errors'] );
+// create_drafts saved as off, so the media cases below (no checkbox posted) change nothing else.
+$GLOBALS['options'][ $opt ] = array( 'create_drafts' => false, 'media_base' => 'https://old.example.com' );
+check( 'an empty media base clears it', '' === $out['media_base'] );
+$GLOBALS['errors'] = array();
+$out = Spoko_Content_MCP_Settings::sanitize( array( 'media_base' => 'javascript:alert(1)' ) );
+check( 'a non-http media base is refused and the old one kept', 'https://old.example.com' === $out['media_base'] && array( 'bad_media_base' ) === $GLOBALS['errors'] );
+$GLOBALS['errors'] = array();
+$out = Spoko_Content_MCP_Settings::sanitize( array( 'media_base' => 'https://' ) );
+check( 'a media base without a host is refused', 'https://old.example.com' === $out['media_base'] && array( 'bad_media_base' ) === $GLOBALS['errors'] );
+Spoko_Content_MCP_Settings::sanitize( array( 'media_base' => 'https://' ) );
+check( 'a second sanitizer run on the same save adds no second notice', array( 'bad_media_base' ) === $GLOBALS['errors'] );
+$out = Spoko_Content_MCP_Settings::sanitize( 'not an array' );
+check( 'a non-array post is treated as empty', array( 'create_drafts' => false, 'media_base' => '' ) === $out );
+
+// Client configuration.
+$config = json_decode( Spoko_Content_MCP_Settings::client_config( 'https://cms.example.com/wp-json/spoko/content' ), true );
+check( 'the client config carries this site\'s endpoint', 'https://cms.example.com/wp-json/spoko/content' === $config['mcpServers']['spoko-content']['env']['WP_API_URL'] );
+check( 'the client config runs mcp-wordpress-remote', array( '-y', '@automattic/mcp-wordpress-remote@latest' ) === $config['mcpServers']['spoko-content']['args'] );
+
+// Extra capabilities per account.
+$contributor = (object) array( 'allcaps' => array( 'read', 'edit_posts' ) );
+$editor      = (object) array( 'allcaps' => array( 'edit_posts', 'publish_posts', 'delete_others_posts', 'unfiltered_html' ) );
+$admin       = (object) array( 'allcaps' => array( 'manage_options', 'publish_posts' ) );
+check( 'a Contributor can do nothing beyond the tools', array() === Spoko_Content_MCP_Settings::extra_caps( $contributor ) );
+check( 'an Editor shows raw HTML, deleting and publishing', 3 === count( Spoko_Content_MCP_Settings::extra_caps( $editor ) ) );
+check( 'an administrator is told never to be used for an agent', false !== strpos( Spoko_Content_MCP_Settings::extra_caps( $admin )[0], 'never use this account' ) );
+
+// The constants, each in its own process.
+foreach ( array( 'drafts_off', 'media' ) as $case ) {
+	$cmd = sprintf( '%s %s', escapeshellarg( PHP_BINARY ), escapeshellarg( __FILE__ ) );
+	putenv( "SPOKO_TEST_CONSTANT=$case" );
+	exec( $cmd, $lines, $code );
+	putenv( 'SPOKO_TEST_CONSTANT' );
+	foreach ( $lines as $line ) {
+		if ( 0 === strpos( $line, 'PASS ' ) || 0 === strpos( $line, 'FAIL ' ) ) {
+			check( "[$case] " . substr( $line, 5 ), 0 === strpos( $line, 'PASS ' ) );
+		}
+	}
+	check( "[$case] process exits 0", 0 === $code );
+	$lines = array();
+}
+
+echo "\n$pass passed, $fail failed\n";
+exit( $fail ? 1 : 0 );

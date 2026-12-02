@@ -14,6 +14,8 @@ $GLOBALS['filters'] = array();
 function apply_filters( $tag, $value, ...$args ) { return isset( $GLOBALS['filters'][ $tag ] ) ? $GLOBALS['filters'][ $tag ]( $value, ...$args ) : $value; }
 function add_action() {}
 function add_filter() {}
+function get_option( $name, $default = false ) { return $GLOBALS['options'][ $name ] ?? $default; }
+function is_admin() { return false; }
 function do_action() {}
 function esc_url( $u ) { return $u; }
 function wp_strip_all_tags( $s ) { return trim( strip_tags( $s ) ); }
