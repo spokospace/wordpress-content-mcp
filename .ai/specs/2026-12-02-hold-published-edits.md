@@ -1,6 +1,6 @@
 # Hold an agent's edits to published posts for approval
 
-Issue: #9 · Status: proposed, waiting for the owner's answers to H1–H8 · Plugin version at writing: 2.6.1 ·
+Issue: #9 · Status: accepted (H1–H8 decided by the owner, 2026-12-02; H2 after research); implementation waits for #27 phase 1b · Plugin version at writing: 2.6.1 ·
 Builds on: `.ai/specs/2026-12-01-create-draft-from-markdown.md` (Q13: the review page approves #9's held edits) and
 `.ai/specs/2026-12-01-settings-screen-and-publishing.md` (settings resolution, review page under Posts)
 
@@ -17,10 +17,26 @@ revision as for any other save. **Send back** keeps the held edit with a comment
 it. A person who edits the live post in the meantime is never overwritten silently: the page shows the conflict
 and the agent sees it in its next read.
 
-Recommended defaults (owner's call, H1–H8): storage in post meta (not a draft copy, not an autosave); switch
-**off** for sites that update, with constant, filter and a field on the settings screen; with the switch on, a
-Contributor-level agent account may propose edits to live posts, so the limit is enforced by the role and not
-only by the tool; approval waits for the #27 review page instead of a second approval UI.
+Decided (H1–H8, see Decisions): storage in protected post meta on the live post (not a draft copy, not an
+autosave), chosen after research into how other plugins do it; switch **off** by default for every site, with
+constant, filter and a field on the settings screen; with the switch on, a Contributor-level agent account may
+propose edits to any live post, so the limit is enforced by the role and not only by the tool; approval on the
+#27 review page, so the implementation starts after phase 1b is merged.
+
+## ✅ Decisions (owner, 2026-12-02)
+
+- **H1.** Yes, implemented right after #27 phase 1b is merged (likely 2.7.0).
+- **H2.** The owner asked for research before choosing, verified against documentation and core source. Result:
+  **C, protected post meta on the live post** (section "Research behind H2"). Both the plugin survey and the core
+  check rejected A (core can delete or show the wrong autosave) and found B's model behind years of compatibility
+  bugs in the two plugins that use it.
+- **H3.** Off by default for every site; settings screen field, constant and filter.
+- **H4.** With the hold on, an account with the post type's `edit_posts` may propose edits to any live post, other
+  people's included.
+- **H5.** Approval on the #27 review page (request kind `edit`); no interim approval box.
+- **H6.** A held edit enters the queue at once, on its first held write; `request-publish` only adds a note.
+- **H7.** `saved: true` plus `held: true`.
+- **H8.** `discard-held-edit` ships as an agent tool.
 
 ## 📝 Problem
 
@@ -57,19 +73,19 @@ So the content tools have exactly one place where content is read for a write (`
 | | A. Agent user's autosave | B. Draft copy ("pending revision" post) | **C. Post meta on the live post** (recommended) |
 |---|---|---|---|
 | How | `wp_create_post_autosave()` as the agent user: a `revision` post named `{id}-autosave-v1` | a second post of the same type, custom status (e.g. `spoko-held`), meta pointing at the original; approve copies it back. PublishPress Revisions works this way. | one meta row `_spoko_content_mcp_held_edit` on the live post: content, featured image, base hash, author, times |
-| Preview | core preview shows **the viewer's own** autosave, so the approving person does not see the agent's | native draft preview of the copy | plugin's preview link (below) |
-| Person can edit the proposal in the block editor before approving | no (another user's autosave is only offered to that user) | **yes**, the copy opens in Gutenberg | no: approve, then edit the live post; or send back with a comment |
+| Preview | core preview shows the newest autosave of **any** user (`_set_preview()` → `wp_get_post_autosave( $id )` without a user), so a person's own later autosave hides the agent's | native draft preview of the copy | plugin's preview link (below) |
+| Person can edit the proposal in the block editor before approving | partly: every editor sees the "more recent autosave" notice, but restoring it means editing as that person | **yes**, the copy opens in Gutenberg | no: approve, then edit the live post; or send back with a comment |
 | Other plugins see it | autosave revisions are mostly ignored | **yes**: a new post fires `wp_insert_post`, `save_post`, `transition_post_status`; SEO, translation (Polylang), cache, search-index and headless rebuild hooks react to a post that is not real; it shows in counts, exports, `find-posts`, menus' "add posts" lists unless every query excludes the status | no: one meta row, invisible to queries |
 | Hash and lock | autosave has no lock; core overwrites it when the agent user edits in the editor | two post IDs to keep in step (lock, hash, which ID the agent passes) | same post ID, same lock row, same `post_id` the agent already uses |
 | Featured image | not stored in autosaves | own `_thumbnail_id` | a field in the record |
-| Cleanup | core deletes it when that user saves the post | delete the copy (and its revisions, meta, terms) | delete one meta row |
+| Cleanup | core **silently deletes** it when the block editor opens and the autosave is older than `post_modified` (any later save of the live post, by a person or a plugin) | delete the copy (and its revisions, meta, terms) | delete one meta row |
 | Fit for later "update-draft" fields (title, excerpt, terms) | title, excerpt, content only | everything | add fields to the record |
 
 **Recommendation: C.** The plugin's tools change only the content and the featured image, so a copy of the whole
 post is more than the hold needs, and a second post is exactly what other plugins on real sites (Polylang, SEO
 plugins, the headless rebuild hooks on panel.polo.blue) would react to. The meta record keeps the post ID, the
-lock and the hash machinery as they are. A is ruled out: the approving person cannot see the agent's autosave,
-and an autosave is overwritten by the agent user's own editor session.
+lock and the hash machinery as they are. A is ruled out: core can delete the pending change silently and mixes it
+with people's own autosaves.
 
 What C gives up is **editing the proposal in Gutenberg before approving** (B's main advantage). The person can
 approve and then edit the live post (one more revision), or send it back with a comment. H2 asks whether that is
@@ -90,8 +106,37 @@ _spoko_content_mcp_held_edit = {
 }
 ```
 
-The meta key starts with `_`, so it is hidden from the Custom Fields box and the REST API, and it is not copied
-into revisions. Stored with `update_post_meta()` and `wp_slash()`.
+The meta key starts with `_`, so it is protected: hidden from the Custom Fields box and not writable there; the
+REST API does not expose it because it is not registered with `show_in_rest`. Post meta is not copied into
+revisions unless registered with `revisions_enabled` (WP 6.4+), which this key is not. Stored as a PHP array (not
+JSON, so `wp search-replace` can rewrite URLs in it during a migration) with `update_post_meta()` and `wp_slash()`
+(`update_post_meta()` unslashes, which would corrupt `\u003c`-style escapes in block attributes). Kept out of
+copies made by other plugins: `pll_copy_post_metas` (Polylang already skips protected keys; the filter is belt and
+braces) and Yoast Duplicate Post's meta exclude list (filter name to confirm at implementation).
+
+**Size.** All of a post's meta is one object cache entry (`post_meta` group), loaded on every front-end view of the
+post; memcached's default item limit is 1 MB, above which the entry silently stops being cached. A held edit
+therefore refuses content whose serialized record exceeds 512 KB (`held_too_large`, filter
+`spoko_content_mcp_held_max_bytes`), and the record is deleted as soon as it is approved or discarded.
+
+### Research behind H2
+
+Two independent checks (2026-12-02), one surveying plugins, one reading WordPress 7.1.5 core source:
+
+- **PublishPress Revisions** stores each pending revision as its own `wp_posts` row (same type, `post_mime_type`
+  `pending-revision`, `_rvy_base_post_id`). Its changelog shows years of fixes for that model: Polylang language not
+  stored on the revision, WPML queue and database errors, Rank Math and Yoast failures, ACF fields cleared, the live
+  post's featured image cleared on submit, revisions in search results, previews visible to anonymous users.
+- **Yoast Duplicate Post, Rewrite & Republish** makes a copy with an internal status, copies terms and meta back into
+  the original ID with revisions turned off, then deletes the copy. Polylang had to ship a dedicated integration
+  for it (translation groups broke, `_dp_*` meta synced to translations); WPML created copies in the wrong language;
+  CoSchedule lost data on the copy's deletion.
+- **Core**: Trac #23314 ("Allow published posts to be revised without being updated immediately") is still open.
+  Autosaves: see the A column. Meta revisioning (6.4+) only snapshots and restores live values; it cannot stage one.
+- **Precedent for C**: Beaver Builder keeps unpublished layout changes in post meta on the live post
+  (`_fl_builder_draft` next to `_fl_builder_data`).
+- **Why C here**: the tools change only content and the featured image; on the owner's sites Polylang and a headless
+  rebuild hook react to posts, not to protected meta (`update_post_meta()` fires no `save_post` or status transition).
 
 ## 📝 Which posts are held, and when (H3, H4)
 
@@ -182,9 +227,13 @@ has held: true: tell the person and give them review_url; never open it yourself
 ## 📝 Preview link
 
 `preview_link` = `add_query_arg( array( 'spoko_held' => <record id> ), get_preview_post_link( $post ) )`. When that
-query var is present, the main query is for that post and the **viewer** has `edit_post` on it, a `the_posts`
-filter swaps in the held content (and the `_thumbnail_id` read via `get_post_metadata`), adds
-`X-Robots-Tag: noindex` and `nocache_headers()`. No nonce in the link: the agent creates it and a person opens it,
+query var is present (read from `$_GET`; a registered query var is not needed), the main query is for that post
+and the **viewer** has `edit_post` on it, a `the_posts` filter replaces the post with a **clone** carrying the held
+content (never the same object changed in place: WP_Query then caches the changed object in the `posts` cache group
+for everyone), the `_thumbnail_id` read is swapped via `get_post_metadata` for that request only, and the response
+gets `X-Robots-Tag: noindex`, `nocache_headers()` and `DONOTCACHEPAGE`. For a published post `redirect_canonical`
+turns `is_preview` off without a preview nonce, so the plugin does not rely on `is_preview()`. Code that calls
+`get_post()` on its own (SEO plugins' meta descriptions) still sees the live content; the preview is for the body. No nonce in the link: the agent creates it and a person opens it,
 and nonces are per user; the capability check is the gate, and showing content changes nothing. A record ID that
 is no longer current shows the current held version with a notice, never the live one under a held label.
 
@@ -204,7 +253,7 @@ kind of request to that page, `edit`, and does not build its own:
   else (H6). `request-publish` on a live post with a held edit only attaches a `note` for the reviewer (and is
   refused on a live post without one: `nothing_held`).
 - **Page.** Title and status of the live post; who proposed it and when; the agent's note; the content diff
-  live → held with `wp_text_diff()` (the same renderer as the core Revisions screen), and the featured image
+  live → held with `wp_text_diff()` (the same renderer as the core Revisions screen; it escapes the compared text, but its `title` arguments are printed raw, so they go through `esc_html()`), and the featured image
   before/after; the structure check of the held content; links to the preview and to the live post; a warning
   block when the live post changed since the hold started (next section).
 - **Approve and apply.** Under the post's lock: reload the post and the record, refuse when the record's `id` is
@@ -274,10 +323,11 @@ Under Safety, one bullet, with no stronger claim than the code makes:
 `readme.txt` gets the same bullet and the switch under its FAQ; `BACKWARD_COMPATIBILITY.md` lists the constant, the
 filter, the option key, the meta keys `_spoko_content_mcp_held_edit` and `_spoko_content_mcp_applied`, the new
 output fields (`held`, `review_url`, `preview_link`, `held_edit`, `live_changed`), the read input `version`, the
-tool `discard-held-edit`, the error codes `nothing_held` and the `stale_hash` variant, and the query var
+tool `discard-held-edit`, the filter `spoko_content_mcp_held_max_bytes`, the error codes `nothing_held`,
+`held_too_large` and the `stale_hash` variant, and the query var
 `spoko_held`. All additive: with the switch off and no records, every tool behaves byte for byte as today.
 
-## ❓ Open questions for the owner (recommendation first)
+## ❓ Questions as asked (recommendation first)
 
 - **H1. Is the hold wanted at all for v2.7, or later?** Recommended: yes, as designed here, after #27 phase 1b is
   merged. The issue itself said "not needed for the first public version".
@@ -313,8 +363,10 @@ tool `discard-held-edit`, the error codes `nothing_held` and the `stale_hash` va
   error shown, record kept.
 - **kses at approval**: the held content was filtered for the agent account when written; the approving person's
   save filters again only if that person lacks `unfiltered_html`, as WordPress always does.
-- **Large content**: the record holds one copy of the content (same `markup` limit as today: 1,000,000 characters
-  per call; the content itself is as large as the post).
+- **Large content**: the record holds one copy of the content; above 512 KB serialized the write is refused with
+  `held_too_large` (nothing stored) and the agent tells the person to make that edit in the editor.
+- **Migration with `wp search-replace`**: the record is a PHP array, so URLs inside it are rewritten like other meta;
+  `base_hash` then no longer matches if the live content changed too, which shows as `live_changed`.
 
 ## 📝 Risks & impact
 
@@ -326,7 +378,9 @@ tool `discard-held-edit`, the error codes `nothing_held` and the `stale_hash` va
   record-id fingerprint).
 - **Review page renders agent text**: diff output from `wp_text_diff()` is escaped; the note through `esc_html()`;
   the content itself only through the diff and the preview.
-- **Preview leaks**: only viewers with `edit_post` see held content; the link is `noindex`, `nocache`.
+- **Preview leaks**: only viewers with `edit_post` see held content; the link is `noindex`, `nocache`, `DONOTCACHEPAGE`.
+  A page cache that serves logged-in users by URL alone could still cache it; the README notes it.
+- **Object cache**: a held record adds its size to the post's meta cache entry while it exists; capped at 512 KB.
 - Risk label: `risk-medium` (changes the destination of existing write paths when the switch is on).
 
 ## 📋 Phasing
@@ -343,6 +397,8 @@ tool `discard-held-edit`, the error codes `nothing_held` and the `stale_hash` va
    `stale_hash` on the live hash; edit back to live drops the hold; `dry_run` stores nothing; featured image held;
    Contributor may propose but not approve; approve refused on a changed record id, refused on `live_changed`
    without the tick, applies with it; send back keeps the record; discard restores live hash; preview swaps content
-   only for a viewer with `edit_post`; `media_usage()` counts held content and held thumbnail.
+   only for a viewer with `edit_post` and never changes the cached post object; `held_too_large` above the cap
+   stores nothing; `wp_slash()` keeps `<` escapes byte for byte; `media_usage()` counts held content and held
+   thumbnail.
 3. **Later**: block-level merge on conflict; bulk approve; held changes to title/excerpt/terms when `update-draft`
    lands; approving in the chat if MCP elicitation reaches clients.
