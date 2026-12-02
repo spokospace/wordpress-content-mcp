@@ -71,7 +71,7 @@ tools.
 
 | Tool | Writes | What it does |
 |---|---|---|
-| `find-posts` | no | Search posts and pages by title text, slug or ID. |
+| `find-posts` | no | Search posts and pages by title text, slug or ID; shows each one's featured image ID. |
 | `get-outline` | no | Block tree with paths, names and text previews, plus `content_hash`. |
 | `get-blocks` | no | Serialized markup of blocks by path, plus `content_hash`. |
 | `validate-post` | no | Report broken block structure. |
@@ -83,6 +83,7 @@ tools.
 | `unwrap-block` | yes | Replace a container (e.g. a group) with its inner blocks. |
 | `link-images` | yes | Link every unlinked image of a post to its full-size file. |
 | `replace-media` | yes | Point the images of a post from one attachment to another, in one save. |
+| `set-featured-image` | yes | Set, change or remove the featured image of an existing post. |
 | `create-draft` | yes | Create a new post or page as a draft, e.g. from a Markdown file. Never publishes. |
 
 `replace-block`, `unwrap-block` and `delete-block` are marked destructive (`destructiveHint`), so MCP
@@ -168,6 +169,15 @@ columns included:
   it.
 
 `from` and `to` must be images the user may read. A second run with the same pairs saves nothing.
+
+### set-featured-image
+
+Sets the featured image (post thumbnail) of an existing post or page: `featured_media` is an
+attachment ID from `find-media`, `0` removes it. The image must be in the media library and
+readable by the user, and the post type must support thumbnails (the checks `create-draft` uses).
+Featured images have no revisions, so the result carries `previous`: call the tool again with that
+ID to undo. Setting the image the post already has saves nothing. `find-posts` shows the current
+one as `featured_media` (0 when none). Headless frontends often use it as the cover and `og:image`.
 
 ### create-draft
 
@@ -363,6 +373,9 @@ passes.
 
 ## Changelog
 
+- **2.4.0**: new tool `set-featured-image`: sets, changes or removes the featured image of an
+  existing post or page, with an image from the media library, and returns the previous one for
+  undo. `find-posts` shows each post's `featured_media`. Restart the MCP client to see the new tool.
 - **2.3.0**: new tool `replace-media`: points the image blocks of a post from one attachment to
   another in one save, e.g. from duplicates an import plugin made back to the originals. Each `src`
   and `href` gets the file of the new attachment with the same dimensions; the block ID and its

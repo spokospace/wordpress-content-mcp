@@ -3,7 +3,7 @@
  * Plugin Name:       Spoko Content Editor for MCP
  * Plugin URI:        https://spoko.space/wordpress-content-editor-mcp/
  * Description:       Lets AI agents read and edit posts and their Gutenberg blocks safely, through the WordPress MCP Adapter.
- * Version:           2.3.0
+ * Version:           2.4.0
  * Requires at least: 6.9
  * Requires PHP:      7.4
  * Requires Plugins:  mcp-adapter
@@ -29,7 +29,7 @@ final class Spoko_Content_MCP {
 	/**
 	 * Must match the Version header (bin/release.sh refuses to build when they differ).
 	 */
-	const VERSION = '2.3.0';
+	const VERSION = '2.4.0';
 
 	/**
 	 * Option name prefix of the write lock rows: the post ID follows, or "src_" and a hash of the source key for
@@ -427,6 +427,26 @@ final class Spoko_Content_MCP {
 				'permission_callback' => array( __CLASS__, 'can_edit_input_post' ),
 				'meta'                => array( 'annotations' => self::write( false ) ),
 			),
+			'spoko-content/set-featured-image' => array(
+				'label'               => 'Set the featured image',
+				'description'         => 'Set, change or remove the featured image (post thumbnail) of an existing post or page. featured_media is an attachment ID from find-media; 0 removes the featured image. The response has the previous ID, so the change can be undone with another call (featured images have no revisions). find-posts shows the current one. Run with dry_run first.',
+				'input_schema'        => array(
+					'type'       => 'object',
+					'properties' => array(
+						'post_id'        => $post_id,
+						'featured_media' => array(
+							'type'        => 'integer',
+							'description' => 'Attachment ID of an image in the media library, or 0 to remove the featured image.',
+							'minimum'     => 0,
+						),
+						'dry_run'        => $dry_run,
+					),
+					'required'   => array( 'post_id', 'featured_media' ),
+				),
+				'execute_callback'    => array( __CLASS__, 'set_featured_image' ),
+				'permission_callback' => array( __CLASS__, 'can_edit_input_post' ),
+				'meta'                => array( 'annotations' => self::write( false ) ),
+			),
 			'spoko-content/validate-post' => array(
 				'label'               => 'Validate post blocks',
 				'description'         => 'Check a post for broken block structure: stray freeform HTML between blocks and unbalanced block comments.',
@@ -624,6 +644,8 @@ final class Spoko_Content_MCP {
 				'modified' => self::modified_gmt( $post ),
 				'link'     => get_permalink( $post ),
 				'lang'     => function_exists( 'pll_get_post_language' ) ? pll_get_post_language( $post->ID ) : null,
+				// 0 when the post has none.
+				'featured_media' => (int) get_post_thumbnail_id( $post ),
 			);
 		}
 
@@ -1184,6 +1206,56 @@ final class Spoko_Content_MCP {
 		}
 		$path = self::media_path( $url );
 		return null === $path ? $url : $public . '/' . $path;
+	}
+
+	/**
+	 * Sets, changes or removes the featured image of a post (set-featured-image).
+	 *
+	 * @param array $input Ability input.
+	 * @return array|WP_Error
+	 */
+	public static function set_featured_image( $input = array() ) {
+		$post = self::load_post( $input );
+		if ( is_wp_error( $post ) ) {
+			return $post;
+		}
+		$id = (int) $input['featured_media'];
+		if ( $id ) {
+			$bad = self::check_featured_media( $id, $post->post_type );
+			if ( $bad ) {
+				return $bad;
+			}
+		}
+
+		$dry_run = ! empty( $input['dry_run'] );
+		// Under the post's write lock, like every other write, so "previous" is the image this call replaced.
+		return self::with_lock(
+			$dry_run ? null : (string) $post->ID,
+			static function () use ( $post, $id, $dry_run ) {
+				$previous = (int) get_post_thumbnail_id( $post->ID );
+				$result   = array(
+					'post_id'        => $post->ID,
+					'featured_media' => $id,
+					'previous'       => $previous,
+				);
+				if ( $previous === $id || $dry_run ) {
+					return $result + array(
+						'dry_run' => $dry_run,
+						'saved'   => false,
+					);
+				}
+
+				$lost = self::check_lock();
+				if ( $lost ) {
+					return $lost;
+				}
+				$done = $id ? set_post_thumbnail( $post->ID, $id ) : delete_post_thumbnail( $post->ID );
+				if ( ! $done ) {
+					return new WP_Error( 'featured_media_not_set', sprintf( 'WordPress did not change the featured image of post %d.', $post->ID ) );
+				}
+				return $result + array( 'saved' => true );
+			}
+		);
 	}
 
 	/**

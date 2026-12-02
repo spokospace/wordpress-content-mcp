@@ -37,6 +37,14 @@ function set_post_thumbnail( $post_id, $id ) {
 	$GLOBALS['thumbnails'][ $post_id ] = $id;
 	return true;
 }
+function get_post_thumbnail_id( $post_id ) { return $GLOBALS['thumbnails'][ $post_id ] ?? 0; }
+function delete_post_thumbnail( $post_id ) {
+	if ( ! empty( $GLOBALS['thumbnail_fails'] ) ) {
+		return false;
+	}
+	unset( $GLOBALS['thumbnails'][ $post_id ] );
+	return true;
+}
 function home_url( $path = '' ) { return 'https://cms.example.com' . $path; }
 // The site runs at UTC+1.
 function get_gmt_from_date( $date ) { return gmdate( 'Y-m-d H:i:s', strtotime( $date . ' UTC' ) - 3600 ); }
@@ -512,6 +520,39 @@ $draft = new WP_Post( (object) array( 'post_modified' => '2026-12-01 13:05:00', 
 check( 'a never-edited draft gets its modified date from local time', '2026-12-01 12:05:00' === private_call( 'modified_gmt', $draft ) );
 $edited = new WP_Post( (object) array( 'post_modified' => '2026-12-01 13:05:00', 'post_modified_gmt' => '2026-12-01 12:05:00' ) );
 check( 'a GMT date that is set is kept', '2026-12-01 12:05:00' === private_call( 'modified_gmt', $edited ) );
+
+// ---------------------------------------------------------------------------------------------------------
+// set-featured-image on an existing post
+// ---------------------------------------------------------------------------------------------------------
+
+$GLOBALS['thumbnail_fails'] = false;
+$GLOBALS['unreadable']      = array();
+add_post( 80, array( 'post_type' => 'post', 'post_status' => 'publish' ) );
+unset( $GLOBALS['thumbnails'][80] );
+function featured( $id, $extra = array() ) {
+	return Spoko_Content_MCP::set_featured_image( array( 'post_id' => 80, 'featured_media' => $id ) + $extra );
+}
+$ability = private_call( 'abilities' )['spoko-content/set-featured-image'];
+check( 'set-featured-image needs edit_post for the post', array( 'Spoko_Content_MCP', 'can_edit_input_post' ) === $ability['permission_callback'] );
+$r = featured( 50, array( 'dry_run' => true ) );
+check( 'dry run reports and changes nothing', true === $r['dry_run'] && false === $r['saved'] && 50 === $r['featured_media'] && 0 === $r['previous'] && ! isset( $GLOBALS['thumbnails'][80] ) );
+$r = featured( 50 );
+check( 'featured image set on an existing post', true === $r['saved'] && 0 === $r['previous'] && 50 === $GLOBALS['thumbnails'][80] );
+$r = featured( 52 );
+check( 'changed, with the previous ID for undo', true === $r['saved'] && 50 === $r['previous'] && 52 === $GLOBALS['thumbnails'][80] );
+$r = featured( 52 );
+check( 'same image again saves nothing', false === $r['saved'] && 52 === $r['previous'] );
+check( 'a PDF is refused', 'bad_media' === featured( 51 )->code && 52 === $GLOBALS['thumbnails'][80] );
+check( 'a missing attachment is refused', 'bad_media' === featured( 999 )->code );
+$GLOBALS['unreadable'] = array( 52, 60 );
+check( 'an unreadable image is refused', 'bad_media' === featured( 52 )->code );
+$GLOBALS['unreadable'] = array();
+check( 'an unknown post is refused', 'not_found' === Spoko_Content_MCP::set_featured_image( array( 'post_id' => 12345, 'featured_media' => 50 ) )->code );
+$GLOBALS['thumbnail_fails'] = true;
+check( 'a refusal by WordPress is an error', 'featured_media_not_set' === featured( 50 )->code );
+$GLOBALS['thumbnail_fails'] = false;
+$r = featured( 0 );
+check( '0 removes it', true === $r['saved'] && 52 === $r['previous'] && 0 === $r['featured_media'] && ! isset( $GLOBALS['thumbnails'][80] ) );
 
 // ---------------------------------------------------------------------------------------------------------
 // The constant turns it off (defined last: a constant cannot be undefined again).
