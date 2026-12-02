@@ -8,6 +8,7 @@
       "for f in *.php tests/*.php; do php -l \"$f\" >/dev/null || exit 1; done",
       "php tests/updater.php",
       "php tests/link-images.php \"${WP_ROOT:?set WP_ROOT to a WordPress checkout}\" spoko-content-mcp.php",
+      "php tests/replace-media.php \"${WP_ROOT:?set WP_ROOT to a WordPress checkout}\" spoko-content-mcp.php",
       "php tests/write-path.php \"${WP_ROOT:?set WP_ROOT to a WordPress checkout}\" spoko-content-mcp.php",
       "php tests/agent-html.php \"${WP_ROOT:?set WP_ROOT to a WordPress checkout}\" spoko-content-mcp.php",
       "php tests/create-draft.php \"${WP_ROOT:?set WP_ROOT to a WordPress checkout}\" spoko-content-mcp.php"
