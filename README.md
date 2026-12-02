@@ -105,7 +105,7 @@ screen saves one option, `spoko_content_mcp_settings`. Raw HTML for the agent
 
 | Tool | Writes | What it does |
 |---|---|---|
-| `find-posts` | no | Search posts, pages and [custom post types](#post-types) by title text, slug or ID, or list them by `status` (`draft`, `pending`, `future`: the publishing schedule); shows each one's date, featured image ID and publish request (`review`). |
+| `find-posts` | no | Search posts, pages and [custom post types](#post-types) by title text, slug or ID, or list them by `status` (`draft`, `pending`, `future`: the publishing schedule); shows each one's date, featured image ID and publish request (`review`). With Polylang, `lang` limits the search to one language (all languages without it) and `translations` maps each language to the ID of that translation. |
 | `get-outline` | no | Block tree with paths, names and text previews, plus `content_hash`. |
 | `get-blocks` | no | Serialized markup of blocks by path, plus `content_hash`. |
 | `validate-post` | no | Report broken block structure. |
@@ -312,6 +312,7 @@ does for `insert-blocks`, and maps the front matter to the fields:
 | `categories`, `tags` | `categories`, `tags` | Existing terms by name, slug or ID. Unknown ones refuse the call (`unknown_term`); terms are not created. |
 | `featured_media` | `image`, `cover` | An image attachment ID from `find-media` (`bad_media` otherwise). |
 | `lang` | `lang` | Polylang language slug; ignored with a warning without Polylang (`polylang_inactive`) or for a post type Polylang does not translate (`polylang_untranslated_type`). |
+| `translation_of` | `translation_of` | Polylang: the ID of the post this draft translates (from `find-posts`). Needs `lang` and `edit_post` on the original, which must be the same post type and in another language. The draft joins the original's translation group; the original is not changed. `translation_exists` (with the translation's `post_id` when you may edit it) when the group already has `lang`; `bad_translation` for the other refusals; ignored with the same warnings as `lang`. The response has `translation_of` and `translations`. |
 | `source_key` | file path | A second call with the same key returns `draft_exists` with the post's ID instead of a second draft. |
 
 Images have to be in the media library already; `warnings` lists images that are not
@@ -568,16 +569,16 @@ as batches of edits, persistent block IDs or SEO plugin fields, look at GravityK
 ## Roadmap
 
 Done: drafts (`create-draft`), review and approval (`request-publish` and the review page),
-direct publishing and scheduling (`publish-post`, opt-in), the link and image check (`check-links`).
+direct publishing and scheduling (`publish-post`, opt-in), the link and image check (`check-links`),
+[Polylang](https://wordpress.org/plugins/polylang/) translations (`create-draft` with `translation_of`,
+`find-posts` by language).
 Next, with the same hash, dry-run and revision rules
 (design: [`.ai/specs/2026-12-01-create-draft-from-markdown.md`](.ai/specs/2026-12-01-create-draft-from-markdown.md)):
 
 - approving edits to posts that are already live, on the same review page
   ([#9](https://github.com/spokospace/wordpress-content-mcp/issues/9));
 - updating a draft's title, slug, excerpt, terms and featured image;
-- creating categories and tags;
-- [Polylang](https://wordpress.org/plugins/polylang/) translations: pairing posts as translations
-  of each other (only when Polylang is active).
+- creating categories and tags.
 
 Moving posts to the trash stays with a person.
 
