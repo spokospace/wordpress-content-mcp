@@ -374,7 +374,8 @@ a particular agent from creating drafts, give its WordPress user a role without 
   when revisions are enabled for the post type (and `WP_POST_REVISIONS` is not `false` or `0`).
 
 This plugin keeps to a small tool set on the official Abilities API and MCP Adapter, with no
-server of its own, and puts a content hash and a dry run on every write. If you need more, such
+server of its own. Edits to post content need the content hash of the latest read, and every
+write takes a dry run. If you need more, such
 as batches of edits, persistent block IDs or SEO plugin fields, look at GravityKit's
 [Block MCP](https://github.com/GravityKit/block-mcp).
 

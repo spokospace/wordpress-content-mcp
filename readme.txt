@@ -107,7 +107,7 @@ The plugin needs the MCP Adapter installed as a plugin in `wp-content/plugins/mc
 
 = How does it compare to Block MCP? =
 
-This plugin keeps to a small tool set on the official Abilities API and MCP Adapter, with no server of its own, and a content hash and a dry run on every write. For more, such as batches of edits, persistent block IDs or SEO plugin fields, see GravityKit's [Block MCP](https://github.com/GravityKit/block-mcp).
+This plugin keeps to a small tool set on the official Abilities API and MCP Adapter, with no server of its own. Edits to post content need the content hash of the latest read, and every write takes a dry run. For more, such as batches of edits, persistent block IDs or SEO plugin fields, see GravityKit's [Block MCP](https://github.com/GravityKit/block-mcp).
 
 = Does it work with the classic editor? =
 
