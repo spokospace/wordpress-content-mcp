@@ -546,6 +546,8 @@ unset( $GLOBALS['force_status'] );
 
 $r = create( array( 'lang' => 'pl' ) );
 check( 'without Polylang lang is ignored with a warning', array( 'polylang_inactive' ) === warning_codes( $r ) && null === $r['lang'] );
+$r = create( array( 'lang' => 'pl', 'translation_of' => 1 ) );
+check( 'without Polylang translation_of is ignored with a warning', array( 'polylang_inactive', 'polylang_inactive' ) === warning_codes( $r ) && null === $r['translation_of'] && true === $r['saved'] );
 
 // Declared inside a block, so they exist only from here on (top-level functions exist from the start).
 if ( true ) {
@@ -554,6 +556,16 @@ if ( true ) {
 	// Tags 10 (en) and 12 (pl) are translations of each other; 11 is English only; categories are not translated.
 	function pll_get_term_language( $id ) { return array( 10 => 'en', 11 => 'en', 12 => 'pl' )[ $id ] ?? false; }
 	function pll_get_term( $id, $lang ) { return array( 10 => array( 'en' => 10, 'pl' => 12 ), 11 => array( 'en' => 11 ), 12 => array( 'en' => 10, 'pl' => 12 ) )[ $id ][ $lang ] ?? false; }
+	function pll_get_post_language( $id ) { return $GLOBALS['languages'][ $id ] ?? false; }
+	// Translation groups: post ID => group (language => post ID), shared by every post of the group.
+	function pll_get_post_translations( $id ) { return $GLOBALS['groups'][ $id ] ?? ( isset( $GLOBALS['languages'][ $id ] ) ? array( $GLOBALS['languages'][ $id ] => $id ) : array() ); }
+	function pll_save_post_translations( $group ) {
+		$GLOBALS['saved_groups'][] = $group;
+		foreach ( $group as $id ) {
+			$GLOBALS['groups'][ $id ] = $group;
+		}
+		return $group;
+	}
 }
 $before = inserted_count();
 $r      = create( array( 'lang' => 'de' ) );
@@ -566,6 +578,49 @@ $r      = create( array( 'lang' => 'pl', 'tags' => array( '2024' ) ) );
 check( 'a tag with no translation in that language is unknown', is_wp_error( $r ) && 'unknown_term' === $r->code && $before === inserted_count() );
 $r = create( array( 'lang' => 'pl' ) );
 check( 'the language is set on the draft', 'pl' === ( $GLOBALS['languages'][ $r['post_id'] ] ?? null ) && 'pl' === $r['lang'] && array() === $r['warnings'] );
+
+// translation_of: pairing with the original.
+add_post( 300, array( 'post_type' => 'post', 'post_status' => 'publish' ) );
+$GLOBALS['languages'][300] = 'en';
+add_post( 301, array( 'post_type' => 'post', 'post_status' => 'publish' ) );
+$GLOBALS['languages'][301] = 'de';
+$GLOBALS['groups'][300]    = array( 'en' => 300, 'de' => 301 );
+$GLOBALS['groups'][301]    = array( 'en' => 300, 'de' => 301 );
+$GLOBALS['saved_groups']   = array();
+$before = inserted_count();
+$r      = create( array( 'lang' => 'pl', 'translation_of' => 300, 'dry_run' => true ) );
+check( 'dry run: the group it would join, nothing saved', true === $r['dry_run'] && array( 'pl' => 0, 'en' => 300, 'de' => 301 ) === (array) $r['translations'] && $before === inserted_count() && array() === $GLOBALS['saved_groups'] );
+$r = create( array( 'lang' => 'pl', 'translation_of' => 300 ) );
+check( 'the draft joins the original\'s group, the other translations stay', array( 'en' => 300, 'de' => 301, 'pl' => $r['post_id'] ) === $GLOBALS['saved_groups'][0] && 300 === $r['translation_of'] );
+check( 'the response lists the group', array( 'en' => 300, 'de' => 301, 'pl' => $r['post_id'] ) === (array) $r['translations'] );
+check( 'the original\'s content is not touched', 1 === count( $GLOBALS['saved_groups'] ) );
+$paired = $r['post_id'];
+$before = inserted_count();
+$r      = create( array( 'lang' => 'pl', 'translation_of' => 300 ) );
+check( 'a second translation into the same language is refused, with the existing one', is_wp_error( $r ) && 'translation_exists' === $r->code && $paired === $r->data['post_id'] && $before === inserted_count() );
+$GLOBALS['posts'][ $paired ]->post_status = 'trash';
+$r = create( array( 'lang' => 'pl', 'translation_of' => 300, 'dry_run' => true ) );
+check( 'a trashed translation frees the slot', ! is_wp_error( $r ) );
+$GLOBALS['posts'][ $paired ]->post_status = 'draft';
+$GLOBALS['uneditable'] = array( $paired );
+$r = create( array( 'lang' => 'pl', 'translation_of' => 300 ) );
+check( 'someone else\'s translation is named without its ID', is_wp_error( $r ) && 'translation_exists' === $r->code && '' === $r->data );
+$GLOBALS['uneditable'] = array();
+$r = create( array( 'translation_of' => 300 ) );
+check( 'translation_of needs lang', is_wp_error( $r ) && 'bad_translation' === $r->code );
+$r = create( array( 'lang' => 'en', 'translation_of' => 300 ) );
+check( 'the original\'s own language is refused', is_wp_error( $r ) && 'bad_translation' === $r->code );
+add_post( 302, array( 'post_type' => 'post', 'post_status' => 'publish' ) );
+$r = create( array( 'lang' => 'pl', 'translation_of' => 302 ) );
+check( 'an original without a language is refused', is_wp_error( $r ) && 'bad_translation' === $r->code );
+$GLOBALS['uneditable'] = array( 300 );
+$r = create( array( 'lang' => 'pl', 'translation_of' => 300 ) );
+check( 'an original the user may not edit is refused like a missing one', is_wp_error( $r ) && 'bad_translation' === $r->code && false === strpos( $r->message, 'publish' ) );
+$GLOBALS['uneditable'] = array();
+$r = create( array( 'post_type' => 'page', 'lang' => 'pl', 'translation_of' => 300 ) );
+check( 'an original of another post type is refused', is_wp_error( $r ) && 'bad_translation' === $r->code );
+$r = create( array( 'lang' => 'pl', 'translation_of' => 99999 ) );
+check( 'a missing original is refused', is_wp_error( $r ) && 'bad_translation' === $r->code );
 
 // ---------------------------------------------------------------------------------------------------------
 // Errors as an MCP client gets them (the adapter sends only the message) and find-posts dates

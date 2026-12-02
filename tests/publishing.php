@@ -90,6 +90,7 @@ class WP_Post {
 	public $ID = 0; public $post_type = 'post'; public $post_status = 'draft'; public $post_content = ''; public $post_title = 'A title';
 	public $post_name = ''; public $post_excerpt = ''; public $post_author = 7; public $post_parent = 0; public $post_mime_type = '';
 	public $post_date = '0000-00-00 00:00:00'; public $post_date_gmt = '0000-00-00 00:00:00'; public $meta = array();
+	public $post_modified = '2026-12-01 10:00:00'; public $post_modified_gmt = '2026-12-01 09:00:00';
 	public function __construct( $post = null ) { foreach ( $post ? get_object_vars( $post ) : array() as $k => $v ) { $this->$k = $v; } }
 }
 
@@ -119,10 +120,14 @@ function wp_update_post( $postarr, $wp_error = false ) {
 	}
 	return $postarr['ID'];
 }
+define( 'OBJECT', 'OBJECT' );
+function get_the_title( $post ) { return $post->post_title; }
+function get_page_by_path( $path ) { return null; }
 function get_posts( $args ) {
-	$found = array();
+	$GLOBALS['get_posts_args'] = $args;
+	$found                     = array();
 	foreach ( $GLOBALS['posts'] as $post ) {
-		if ( $post->post_type === $args['post_type'] && in_array( $post->post_status, (array) $args['post_status'], true ) && ! in_array( $post->ID, $args['post__not_in'] ?? array(), true ) ) {
+		if ( in_array( $post->post_type, (array) $args['post_type'], true ) && in_array( $post->post_status, (array) $args['post_status'], true ) && ! in_array( $post->ID, $args['post__not_in'] ?? array(), true ) ) {
 			$found[] = clone $post;
 		}
 	}
@@ -632,6 +637,27 @@ check( 'the budget stops after the round that fits', 1 === count( $GLOBALS['http
 check( 'three of five fit into the one round, two are over budget', 3 === ( $results[''] ?? 0 ) && 2 === ( $results['budget'] ?? 0 ) );
 $budget->setValue( null, 20.0 );
 $GLOBALS['http_delay'] = 0;
+
+// ---------------------------------------------------------------------------------------------------------
+// find-posts: the schedule, the review field, languages
+// ---------------------------------------------------------------------------------------------------------
+
+$GLOBALS['user'] = 3;
+$r    = Spoko_Content_MCP::find_posts( array( 'status' => 'future' ) );
+$args = $GLOBALS['get_posts_args'];
+check( 'find-posts status future: only scheduled posts, soonest first, no search needed', array( 'future' ) === $args['post_status'] && 'date' === $args['orderby'] && 'ASC' === $args['order'] && ! isset( $args['s'] ) );
+check( 'every language unless one is asked for', '' === $args['lang'] );
+check( 'without Polylang translations is null', null === $r['posts'][0]['translations'] );
+check( 'each post has its date and review field', array_key_exists( 'date', $r['posts'][0] ) && array_key_exists( 'review', $r['posts'][0] ) );
+if ( true ) {
+	function pll_get_post_language( $id ) { return 'en'; }
+	function pll_get_post_translations( $id ) { return array( 'en' => $id, 'pl' => 999 ); }
+}
+$r = Spoko_Content_MCP::find_posts( array( 'search' => 'x', 'lang' => 'pl' ) );
+check( 'lang filters by language', 'pl' === $GLOBALS['get_posts_args']['lang'] );
+$r = Spoko_Content_MCP::find_posts( array( 'status' => 'draft' ) );
+check( 'with Polylang each post lists its translations', 999 === $r['posts'][0]['translations']->pl );
+$GLOBALS['user'] = 7;
 
 echo "\n$pass passed, $fail failed\n";
 exit( $fail ? 1 : 0 );

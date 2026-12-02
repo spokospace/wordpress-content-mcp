@@ -252,7 +252,7 @@ final class Spoko_Content_MCP {
 		$abilities = array(
 			'spoko-content/find-posts'    => array(
 				'label'               => 'Find posts',
-				'description'         => 'Search posts and pages by title text, slug or ID. Returns IDs, titles, status, dates, links and the state of a publish request (review). With status "future" and no search it lists the publishing schedule, soonest first; with status "pending" the posts waiting for review.',
+				'description'         => 'Search posts and pages by title text, slug or ID. Returns IDs, titles, status, dates, links, the language and its translations (Polylang) and the state of a publish request (review). With status "future" and no search it lists the publishing schedule, soonest first; with status "pending" the posts waiting for review.',
 				'input_schema'        => array(
 					'type'       => 'object',
 					'properties' => array(
@@ -263,6 +263,11 @@ final class Spoko_Content_MCP {
 						'status'    => array(
 							'type' => 'string',
 							'enum' => array( 'draft', 'pending', 'future' ),
+						),
+						'lang'      => array(
+							'type'        => 'string',
+							'description' => 'Polylang language slug: only posts in this language. Without it, every language. Ignored when Polylang is not active.',
+							'maxLength'   => 20,
 						),
 						'post_type' => array(
 							'type' => 'string',
@@ -636,6 +641,11 @@ final class Spoko_Content_MCP {
 							'description' => 'Polylang language slug, e.g. "pl". Ignored when Polylang is not active.',
 							'maxLength'   => 20,
 						),
+						'translation_of' => array(
+							'type'        => 'integer',
+							'description' => 'Polylang: ID of the post this draft translates (e.g. from find-posts). Needs lang, a language the original does not have a translation in yet. The draft joins the original\'s translation group; the original\'s content is not touched.',
+							'minimum'     => 1,
+						),
 						'source_key'     => array(
 							'type'        => 'string',
 							'description' => 'Stable identifier of the source, e.g. the Markdown file path. A second create with the same key returns draft_exists with the existing post_id.',
@@ -760,6 +770,8 @@ final class Spoko_Content_MCP {
 			'post_status'    => '' === $status ? array( 'publish', 'draft', 'pending', 'future', 'private' ) : array( $status ),
 			'posts_per_page' => $limit,
 			'orderby'        => 'modified',
+			// Polylang: every language unless one is asked for (Polylang alone would pick the current one).
+			'lang'           => isset( $input['lang'] ) ? trim( (string) $input['lang'] ) : '',
 		);
 		if ( 'future' === $status ) {
 			// The publishing schedule, soonest first.
@@ -790,6 +802,8 @@ final class Spoko_Content_MCP {
 				'date'     => self::date_gmt( $post ),
 				'link'     => get_permalink( $post ),
 				'lang'     => function_exists( 'pll_get_post_language' ) ? pll_get_post_language( $post->ID ) : null,
+				// Polylang: language => post ID of every translation, this post included; null without Polylang.
+				'translations' => function_exists( 'pll_get_post_translations' ) ? (object) pll_get_post_translations( $post->ID ) : null,
 				// 0 when the post has none.
 				'featured_media' => (int) get_post_thumbnail_id( $post ),
 				// The latest publish request (request-publish) and what became of it; null when there was none.
@@ -2117,6 +2131,22 @@ final class Spoko_Content_MCP {
 			}
 		}
 
+		$original = 0;
+		if ( isset( $input['translation_of'] ) ) {
+			if ( ! function_exists( 'pll_save_post_translations' ) ) {
+				$warnings[] = array(
+					'code'    => 'polylang_inactive',
+					'message' => 'Polylang is not active, so translation_of was ignored.',
+				);
+			} else {
+				$original = (int) $input['translation_of'];
+				$bad      = self::check_translation_slot( $original, $type, $lang );
+				if ( $bad ) {
+					return $bad;
+				}
+			}
+		}
+
 		// After lang: on a Polylang site the terms are taken in the draft's language.
 		$terms = self::resolve_draft_terms( $type, $input, $lang );
 		if ( is_wp_error( $terms ) ) {
@@ -2188,19 +2218,32 @@ final class Spoko_Content_MCP {
 			'tags'                     => $terms['post_tag'] ?? array(),
 			'featured_media'           => $featured ? $featured : null,
 			'lang'                     => '' === $lang ? null : $lang,
+			'translation_of'           => $original ? $original : null,
+			'translations'             => $original ? (object) ( array( $lang => 0 ) + pll_get_post_translations( $original ) ) : null,
 			'content_hash'             => self::hash( $content ),
 			'content_filtered_on_save' => $markup_filtered,
 			'warnings'                 => $warnings,
 		);
 
-		// Two creates with one source_key must not both pass the duplicate check: they take a lock on the key. A dry
-		// run saves nothing and takes none.
+		// Two creates with one source_key must not both pass the duplicate check: they take a lock on the key. Two
+		// translations of one post into one language take a lock on that slot instead. A dry run saves nothing and
+		// takes none.
+		$lock = null;
+		if ( ! $dry_run && '' !== $source_key ) {
+			$lock = self::source_lock_key( $type, $source_key );
+		} elseif ( ! $dry_run && $original ) {
+			$lock = self::source_lock_key( $type, 'translation:' . $original . ':' . $lang );
+		}
 		return self::with_lock(
-			'' === $source_key || $dry_run ? null : self::source_lock_key( $type, $source_key ),
-			static function () use ( $type, $source_key, $dry_run, $postarr, $featured, $lang, $result ) {
+			$lock,
+			static function () use ( $type, $source_key, $dry_run, $postarr, $featured, $lang, $original, $result ) {
 				$exists = self::source_key_taken( $type, $source_key );
 				if ( $exists ) {
 					return $exists;
+				}
+				$taken = $original ? self::check_translation_slot( $original, $type, $lang ) : null;
+				if ( $taken ) {
+					return $taken;
 				}
 				if ( $dry_run ) {
 					return array(
@@ -2227,6 +2270,13 @@ final class Spoko_Content_MCP {
 				if ( '' !== $lang ) {
 					pll_set_post_language( $post_id, $lang );
 				}
+				if ( $original ) {
+					// Join the original's group: its other translations stay as they are.
+					$group          = pll_get_post_translations( $original );
+					$group[ $lang ] = $post_id;
+					pll_save_post_translations( $group );
+					$result['translations'] = (object) pll_get_post_translations( $post_id );
+				}
 
 				$saved = get_post( $post_id );
 				$hash  = self::hash( $saved->post_content );
@@ -2250,6 +2300,49 @@ final class Spoko_Content_MCP {
 				) + $result;
 			}
 		);
+	}
+
+	/**
+	 * create-draft's translation_of (Polylang): the original is a post of the same type the user may edit, it has a
+	 * language other than lang, and its group has no translation in lang yet.
+	 *
+	 * @param int    $original The post being translated.
+	 * @param string $type     The draft's post type.
+	 * @param string $lang     The draft's language.
+	 * @return WP_Error|null
+	 */
+	private static function check_translation_slot( int $original, string $type, string $lang ) {
+		if ( '' === $lang ) {
+			return new WP_Error( 'bad_translation', 'translation_of needs lang: the language of the new draft.' );
+		}
+		$post = get_post( $original );
+		if ( ! $post || $type !== $post->post_type || 'trash' === $post->post_status || ! current_user_can( 'edit_post', $original ) ) {
+			// One message for missing and other people's posts, so the error does not tell which IDs exist.
+			return new WP_Error( 'bad_translation', sprintf( 'Post %d is not a %s you can edit, so the draft cannot be paired with it.', $original, $type ) );
+		}
+		$from = (string) pll_get_post_language( $original );
+		if ( '' === $from ) {
+			return new WP_Error( 'bad_translation', sprintf( 'Post %d has no language yet. A person sets it in WordPress first.', $original ) );
+		}
+		if ( $from === $lang ) {
+			return new WP_Error( 'bad_translation', sprintf( 'Post %d is already in "%s". A translation needs another language.', $original, $lang ) );
+		}
+		$existing = (int) ( pll_get_post_translations( $original )[ $lang ] ?? 0 );
+		$found    = $existing ? get_post( $existing ) : null;
+		if ( $found && 'trash' !== $found->post_status ) {
+			if ( ! current_user_can( 'edit_post', $existing ) ) {
+				return new WP_Error( 'translation_exists', sprintf( 'Post %d already has a "%s" translation.', $original, $lang ) );
+			}
+			return new WP_Error(
+				'translation_exists',
+				sprintf( 'Post %d already has a "%s" translation: post %d (status %s). Edit that one with the block tools instead.', $original, $lang, $existing, $found->post_status ),
+				array(
+					'post_id' => $existing,
+					'status'  => $found->post_status,
+				)
+			);
+		}
+		return null;
 	}
 
 	/**
@@ -2704,7 +2797,7 @@ final class Spoko_Content_MCP {
 		} while ( microtime( true ) < $deadline );
 
 		if ( self::is_source_lock( $name ) ) {
-			return new WP_Error( 'post_busy', 'Another create-draft call with this source_key is still running. Retry in a moment.' );
+			return new WP_Error( 'post_busy', 'Another create-draft call with this source_key (or translating the same post into the same language) is still running. Retry in a moment.' );
 		}
 		return new WP_Error( 'post_busy', 'Another write to this post is still running. Read the post again and retry.' );
 	}
