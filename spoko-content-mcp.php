@@ -15,8 +15,8 @@
  *
  * Blocks are addressed by a "path": indexes into the parsed block tree joined with dots.
  * "12" is the 13th top-level block, "12.0.3" is the 4th inner block of the 1st inner block of it.
- * Every write requires the content hash returned by a read, so a stale edit can never
- * overwrite changes made in the meantime. Every write is a normal post update, so
+ * Every edit of post content requires the content hash returned by a read, so a stale edit can
+ * never overwrite changes made in the meantime. Every write is a normal post update, so
  * WordPress keeps a revision that can be restored from the editor.
  */
 
@@ -73,12 +73,13 @@ final class Spoko_Content_MCP {
 			'filter'   => 'spoko_content_mcp_media_base',
 			'default'  => '',
 		),
+		// off, approval or direct (Spoko_Content_MCP_Publishing::mode()).
+		'publish_mode'  => array(
+			'constant' => 'SPOKO_CONTENT_MCP_PUBLISH',
+			'filter'   => 'spoko_content_mcp_publish_mode',
+			'default'  => 'approval',
+		),
 	);
-
-	/**
-	 * Post types the tools work on.
-	 */
-	const POST_TYPES = array( 'post', 'page' );
 
 	/**
 	 * Seconds after which a write lock counts as left behind by a request that died.
@@ -169,21 +170,56 @@ final class Spoko_Content_MCP {
 	 * Registers a dedicated MCP server so every ability is a direct tool with its own schema.
 	 * Endpoint: /wp-json/spoko/content
 	 *
+	 * An adapter whose API differs from 0.5.0 is logged (log_adapter_error()) instead of causing a fatal error;
+	 * the abilities stay listed on the adapter's default server.
+	 *
 	 * @param object $adapter The MCP adapter instance.
 	 */
 	public static function register_server( $adapter ): void {
-		$adapter->create_server(
-			'spoko-content',
-			self::REST_NAMESPACE,
-			self::REST_ROUTE,
-			'Spoko Content',
-			'Read and edit posts and their Gutenberg blocks.',
-			self::VERSION,
-			array( \WP\MCP\Transport\HttpTransport::class ),
-			\WP\MCP\Infrastructure\ErrorHandling\ErrorLogMcpErrorHandler::class,
-			null,
-			array_keys( self::abilities() )
-		);
+		$transport = \WP\MCP\Transport\HttpTransport::class;
+		$handler   = \WP\MCP\Infrastructure\ErrorHandling\ErrorLogMcpErrorHandler::class;
+		$missing   = array();
+		if ( ! is_object( $adapter ) || ! method_exists( $adapter, 'create_server' ) ) {
+			$missing[] = 'create_server()';
+		}
+		foreach ( array( $transport, $handler ) as $class ) {
+			if ( ! class_exists( $class ) ) {
+				$missing[] = $class;
+			}
+		}
+		if ( $missing ) {
+			self::log_adapter_error( 'the MCP Adapter has no ' . implode( ', ', $missing ) . '.' );
+			return;
+		}
+		try {
+			$result = $adapter->create_server(
+				'spoko-content',
+				self::REST_NAMESPACE,
+				self::REST_ROUTE,
+				'Spoko Content',
+				'Read and edit posts and their Gutenberg blocks.',
+				self::VERSION,
+				array( $transport ),
+				$handler,
+				null,
+				array_keys( self::abilities() )
+			);
+		} catch ( \Throwable $e ) {
+			$result = new WP_Error( 'mcp_adapter', $e->getMessage() );
+		}
+		if ( is_wp_error( $result ) ) {
+			self::log_adapter_error( $result->get_error_message() );
+		}
+	}
+
+	/**
+	 * Logs why the /wp-json/spoko/content server could not be registered.
+	 *
+	 * @param string $reason What went wrong.
+	 */
+	private static function log_adapter_error( string $reason ): void {
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- a site admin needs the reason, and this runs in REST requests where no admin notice is shown.
+		error_log( 'Spoko Content Editor for MCP: the MCP server /wp-json/' . self::REST_NAMESPACE . '/' . self::REST_ROUTE . ' was not registered (tested with MCP Adapter 0.5.0): ' . $reason );
 	}
 
 	/**
@@ -207,9 +243,10 @@ final class Spoko_Content_MCP {
 	private static function abilities(): array {
 		$post_id = array(
 			'type'        => 'integer',
-			'description' => 'Post or page ID.',
+			'description' => 'Post ID: a post, a page or a custom post type entry (find-posts lists them).',
 			'minimum'     => 1,
 		);
+		$post_types = self::post_types();
 		$path = array(
 			'type'        => 'string',
 			'description' => 'Block path from get-outline, e.g. "12" or "12.0.3".',
@@ -246,17 +283,26 @@ final class Spoko_Content_MCP {
 		$abilities = array(
 			'spoko-content/find-posts'    => array(
 				'label'               => 'Find posts',
-				'description'         => 'Search posts and pages by title text, slug or ID. Returns IDs, titles, status and links.',
+				'description'         => 'Search posts, pages and custom post types by title text, slug or ID. Returns IDs, titles, type, status, dates, links, the language and its translations (Polylang) and the state of a publish request (review). With status "future" and no search it lists the publishing schedule, soonest first; with status "pending" the posts waiting for review.',
 				'input_schema'        => array(
 					'type'       => 'object',
 					'properties' => array(
 						'search'    => array(
 							'type'        => 'string',
-							'description' => 'Text to search for in titles and content, a slug, or a numeric ID.',
+							'description' => 'Text to search for in titles and content, a slug, or a numeric ID. Empty or left out: the latest posts.',
+						),
+						'status'    => array(
+							'type' => 'string',
+							'enum' => array( 'draft', 'pending', 'future' ),
+						),
+						'lang'      => array(
+							'type'        => 'string',
+							'description' => 'Polylang language slug: only posts in this language. Without it, every language. Ignored when Polylang is not active.',
+							'maxLength'   => 20,
 						),
 						'post_type' => array(
 							'type' => 'string',
-							'enum' => array_merge( self::POST_TYPES, array( 'any' ) ),
+							'enum' => array_merge( $post_types, array( 'any' ) ),
 						),
 						'limit'     => array(
 							'type'    => 'integer',
@@ -264,7 +310,6 @@ final class Spoko_Content_MCP {
 							'maximum' => 50,
 						),
 					),
-					'required'   => array( 'search' ),
 				),
 				'execute_callback'    => array( __CLASS__, 'find_posts' ),
 				'permission_callback' => static function () {
@@ -500,6 +545,33 @@ final class Spoko_Content_MCP {
 				'permission_callback' => array( __CLASS__, 'can_edit_input_post' ),
 				'meta'                => array( 'annotations' => self::read_only() ),
 			),
+			'spoko-content/check-links'   => array(
+				'label'               => 'Check links and images',
+				'description'         => 'Check the links and images of one post, published or not: links to posts that do not exist (broken) or are not public (not_public), deleted attachments (no_attachment), missing files (missing_file), an image whose id and file disagree (mismatch), #fragments without a target, and links to other sites over HTTP (404/410 broken, 301/308 redirect with redirect_to to put in instead; 401, 403, 429 and timeouts are unchecked, not broken). Each finding has the block path, so it can be fixed with replace-block. Only problems are listed unless all is true. Results of other sites are cached for a day; fresh skips the cache.',
+				'input_schema'        => array(
+					'type'       => 'object',
+					'properties' => array(
+						'post_id'  => $post_id,
+						'external' => array(
+							'type'        => 'boolean',
+							'description' => 'Check links to other sites over HTTP.',
+							'default'     => true,
+						),
+						'fresh'    => array(
+							'type'        => 'boolean',
+							'description' => 'Request other sites again instead of using results cached in the last 24 hours.',
+						),
+						'all'      => array(
+							'type'        => 'boolean',
+							'description' => 'List every link, also those that are ok.',
+						),
+					),
+					'required'   => array( 'post_id' ),
+				),
+				'execute_callback'    => array( __CLASS__, 'check_links' ),
+				'permission_callback' => array( __CLASS__, 'can_edit_input_post' ),
+				'meta'                => array( 'annotations' => self::read_only() ),
+			),
 			'spoko-content/find-media'    => array(
 				'label'               => 'Find media',
 				'description'         => 'Search the media library by file name or title. Returns attachment IDs, URLs and image sizes for use in image and video blocks.',
@@ -558,7 +630,8 @@ final class Spoko_Content_MCP {
 			),
 		);
 
-		if ( self::create_drafts_enabled() ) {
+		// Without a post type there is nothing to create, and an empty enum is not a usable schema.
+		if ( $post_types && self::create_drafts_enabled() ) {
 			$terms                                   = array(
 				'type'     => 'array',
 				'items'    => array( 'type' => array( 'string', 'integer' ) ),
@@ -566,13 +639,13 @@ final class Spoko_Content_MCP {
 			);
 			$abilities['spoko-content/create-draft'] = array(
 				'label'               => 'Create draft',
-				'description'         => 'Create a new post or page as a DRAFT from block markup. It never publishes: a person reviews and publishes the draft in WordPress. To turn a Markdown file into a draft, convert the body to block markup first (core/paragraph, core/heading, core/list with core/list-item inner blocks, core/quote, core/code with escaped content, core/table, core/image, core/separator) and map the front matter to the fields: title, slug, excerpt (or description), categories, tags, featured_media (an attachment ID from find-media), lang. Front matter keys such as date, draft, author or layout have no field and are ignored. Images must already be in the media library (find-media). Send source_key (e.g. the file path) so a retried call does not create a second draft. The response has content_hash for further edits with the block tools, and edit_link and preview_link for the person.',
+				'description'         => 'Create a new post, page or custom post type entry as a DRAFT from block markup. It never publishes: a person reviews and publishes the draft in WordPress. To turn a Markdown file into a draft, convert the body to block markup first (core/paragraph, core/heading, core/list with core/list-item inner blocks, core/quote, core/code with escaped content, core/table, core/image, core/separator) and map the front matter to the fields: title, slug, excerpt (or description), categories, tags, featured_media (an attachment ID from find-media), lang. Front matter keys such as date, draft, author or layout have no field and are ignored. Images must already be in the media library (find-media). Send source_key (e.g. the file path) so a retried call does not create a second draft. The response has content_hash for further edits with the block tools, and edit_link and preview_link for the person.',
 				'input_schema'        => array(
 					'type'                 => 'object',
 					'properties'           => array(
 						'post_type'      => array(
 							'type' => 'string',
-							'enum' => self::POST_TYPES,
+							'enum' => $post_types,
 						),
 						'title'          => array(
 							'type'      => 'string',
@@ -588,8 +661,8 @@ final class Spoko_Content_MCP {
 							'type'      => 'string',
 							'maxLength' => 1000,
 						),
-						'categories'     => array_merge( $terms, array( 'description' => 'Existing categories by name, slug or ID. Posts only.' ) ),
-						'tags'           => array_merge( $terms, array( 'description' => 'Existing tags by name, slug or ID. Posts only.' ) ),
+						'categories'     => array_merge( $terms, array( 'description' => 'Existing categories by name, slug or ID. Only for post types with categories.' ) ),
+						'tags'           => array_merge( $terms, array( 'description' => 'Existing tags by name, slug or ID. Only for post types with tags.' ) ),
 						'featured_media' => array(
 							'type'        => 'integer',
 							'description' => 'Attachment ID of an image from the media library.',
@@ -600,11 +673,20 @@ final class Spoko_Content_MCP {
 							'description' => 'Polylang language slug, e.g. "pl". Ignored when Polylang is not active.',
 							'maxLength'   => 20,
 						),
+						'translation_of' => array(
+							'type'        => 'integer',
+							'description' => 'Polylang: ID of the post this draft translates (e.g. from find-posts). Needs lang, a language the original does not have a translation in yet. The draft joins the original\'s translation group; the original\'s content is not touched.',
+							'minimum'     => 1,
+						),
 						'source_key'     => array(
 							'type'        => 'string',
 							'description' => 'Stable identifier of the source, e.g. the Markdown file path. A second create with the same key returns draft_exists with the existing post_id.',
 							'minLength'   => 1,
 							'maxLength'   => 191,
+						),
+						'check_external' => array(
+							'type'        => 'boolean',
+							'description' => 'Also check links to other sites over HTTP (slower). Links and images of this site are always checked.',
 						),
 						'dry_run'        => $dry_run,
 					),
@@ -618,7 +700,7 @@ final class Spoko_Content_MCP {
 			);
 		}
 
-		return $abilities;
+		return $abilities + Spoko_Content_MCP_Publishing::abilities();
 	}
 
 	/**
@@ -658,6 +740,34 @@ final class Spoko_Content_MCP {
 		return (bool) apply_filters( 'spoko_content_mcp_create_drafts', self::setting( 'create_drafts' ) );
 	}
 
+	/**
+	 * Post types the tools work on: posts, pages and every custom post type the block editor can open (show_ui,
+	 * show_in_rest and editor support), narrowed or extended by the filter spoko_content_mcp_post_types (README "Post types").
+	 * It also feeds the post_type enums built at registration, so the filter must not depend on the current user.
+	 *
+	 * @return string[]
+	 */
+	public static function post_types(): array {
+		$custom = array_intersect(
+			get_post_types(
+				array(
+					'_builtin'     => false,
+					'show_ui'      => true,
+					'show_in_rest' => true,
+				)
+			),
+			get_post_types_by_support( 'editor' )
+		);
+		$types  = (array) apply_filters( 'spoko_content_mcp_post_types', array_merge( array( 'post', 'page' ), array_values( $custom ) ) );
+		$valid  = array_filter(
+			$types,
+			static function ( $type ) {
+				return is_string( $type ) && 'attachment' !== $type && post_type_exists( $type );
+			}
+		);
+		return array_values( array_unique( $valid ) );
+	}
+
 	/* ---------------------------------------------------------------------
 	 * Annotations and permissions
 	 * ------------------------------------------------------------------- */
@@ -691,15 +801,30 @@ final class Spoko_Content_MCP {
 
 	/**
 	 * Permission check for create-draft: the post type's create_posts capability (edit_posts for posts,
-	 * edit_pages for pages). publish_posts is never needed, since the status is always draft.
+	 * edit_pages for pages, the type's own for a custom post type). publish_posts is never needed, since the status
+	 * is always draft.
 	 *
 	 * @param array $input Ability input.
 	 * @return bool
 	 */
 	public static function can_create_input_post( $input = array() ): bool {
-		$type   = isset( $input['post_type'] ) ? (string) $input['post_type'] : 'post';
-		$object = in_array( $type, self::POST_TYPES, true ) ? get_post_type_object( $type ) : null;
+		$type   = self::draft_type( (array) $input );
+		$object = in_array( $type, self::post_types(), true ) ? get_post_type_object( $type ) : null;
 		return $object && current_user_can( $object->cap->create_posts );
+	}
+
+	/**
+	 * create-draft's post type: the one sent, else post, else (when a site filtered post out) the first type the
+	 * tools work on.
+	 *
+	 * @param array $input Ability input.
+	 */
+	private static function draft_type( array $input ): string {
+		if ( isset( $input['post_type'] ) ) {
+			return (string) $input['post_type'];
+		}
+		$types = self::post_types();
+		return in_array( 'post', $types, true ) || array() === $types ? 'post' : $types[0];
 	}
 
 	/* ---------------------------------------------------------------------
@@ -711,21 +836,37 @@ final class Spoko_Content_MCP {
 	 * @return array
 	 */
 	public static function find_posts( $input = array() ): array {
-		$search = trim( (string) $input['search'] );
-		$type   = isset( $input['post_type'] ) && 'any' !== $input['post_type'] ? $input['post_type'] : self::POST_TYPES;
+		$search = trim( (string) ( $input['search'] ?? '' ) );
+		$type   = self::post_types();
+		if ( isset( $input['post_type'] ) && 'any' !== $input['post_type'] ) {
+			$type = in_array( $input['post_type'], $type, true ) ? array( $input['post_type'] ) : array();
+		}
+		if ( array() === $type ) {
+			// An empty post_type would make WP_Query fall back to posts.
+			return array( 'posts' => array() );
+		}
 		$limit  = isset( $input['limit'] ) ? (int) $input['limit'] : 10;
+		$status = isset( $input['status'] ) ? (string) $input['status'] : '';
 		$args   = array(
 			'post_type'      => $type,
-			'post_status'    => array( 'publish', 'draft', 'pending', 'future', 'private' ),
+			'post_status'    => '' === $status ? array( 'publish', 'draft', 'pending', 'future', 'private' ) : array( $status ),
 			'posts_per_page' => $limit,
 			'orderby'        => 'modified',
+			// Polylang: every language unless one is asked for (Polylang alone would pick the current one).
+			'lang'           => isset( $input['lang'] ) ? trim( (string) $input['lang'] ) : '',
 		);
+		if ( 'future' === $status ) {
+			// The publishing schedule, soonest first.
+			$args['orderby'] = 'date';
+			$args['order']   = 'ASC';
+		}
 
+		// No search: the latest posts (or the schedule).
 		if ( ctype_digit( $search ) ) {
 			$args['p'] = (int) $search;
-		} elseif ( false === strpos( $search, ' ' ) && get_page_by_path( $search, OBJECT, $type ) ) {
+		} elseif ( '' !== $search && false === strpos( $search, ' ' ) && get_page_by_path( $search, OBJECT, $type ) ) {
 			$args['name'] = $search;
-		} else {
+		} elseif ( '' !== $search ) {
 			$args['s'] = $search;
 		}
 
@@ -740,10 +881,15 @@ final class Spoko_Content_MCP {
 				'type'     => $post->post_type,
 				'status'   => $post->post_status,
 				'modified' => self::modified_gmt( $post ),
+				'date'     => self::date_gmt( $post ),
 				'link'     => get_permalink( $post ),
 				'lang'     => function_exists( 'pll_get_post_language' ) ? pll_get_post_language( $post->ID ) : null,
+				// Polylang: language => post ID of every translation, this post included; null without Polylang.
+				'translations' => function_exists( 'pll_get_post_translations' ) ? (object) pll_get_post_translations( $post->ID ) : null,
 				// 0 when the post has none.
 				'featured_media' => (int) get_post_thumbnail_id( $post ),
+				// The latest publish request (request-publish) and what became of it; null when there was none.
+				'review'         => Spoko_Content_MCP_Publishing::review_field( $post->ID ),
 			);
 		}
 
@@ -759,6 +905,13 @@ final class Spoko_Content_MCP {
 			return $post->post_modified_gmt;
 		}
 		return get_gmt_from_date( $post->post_modified );
+	}
+
+	/**
+	 * The publication date in UTC; null for a draft whose date is not set yet.
+	 */
+	public static function date_gmt( WP_Post $post ) {
+		return '0000-00-00 00:00:00' === $post->post_date_gmt ? null : $post->post_date_gmt;
 	}
 
 	/**
@@ -838,6 +991,26 @@ final class Spoko_Content_MCP {
 			'post_id'      => $post->ID,
 			'content_hash' => self::hash( $post->post_content ),
 			'problems'     => self::find_problems( $post->post_content ),
+		);
+	}
+
+	/**
+	 * check-links: the link and image check of one post (links.php).
+	 *
+	 * @param array $input Ability input.
+	 * @return array|WP_Error
+	 */
+	public static function check_links( $input = array() ) {
+		$post = self::load_post( $input );
+		if ( is_wp_error( $post ) ) {
+			return $post;
+		}
+		$report = Spoko_Content_MCP_Links::check_post( $post, (bool) ( $input['external'] ?? true ), ! empty( $input['fresh'] ) );
+		return array(
+			'post_id'      => $post->ID,
+			'content_hash' => self::hash( $post->post_content ),
+			'summary'      => $report['summary'],
+			'links'        => empty( $input['all'] ) ? Spoko_Content_MCP_Links::problems( $report ) : $report['links'],
 		);
 	}
 
@@ -1124,8 +1297,9 @@ final class Spoko_Content_MCP {
 	private static function link_image_block( array $block, int $post_id ) {
 		$html = $block['innerHTML'];
 
-		// A link outside the caption means the image is already linked.
-		if ( preg_match( '/<a\b/i', preg_replace( '#<figcaption\b.*?</figcaption>#is', '', $html ) ) ) {
+		// A link outside the caption means the image is already linked. If PCRE fails (null), the whole block is
+		// checked, so a caption link then counts too: skipping a block is safer than wrapping an image twice.
+		if ( preg_match( '/<a\b/i', preg_replace( '#<figcaption\b.*?</figcaption>#is', '', $html ) ?? $html ) ) {
 			return '';
 		}
 		if ( preg_match( '/<figure\b[^>]*\bclass="([^"]*)"/i', $html, $figure ) && preg_match( '/(?:^|\s)no-lightbox(?:\s|$)/', $figure[1] ) ) {
@@ -1223,7 +1397,7 @@ final class Spoko_Content_MCP {
 	 */
 	private static function with_image_class( string $tag, int $id ): string {
 		if ( preg_match( '/(?<=\s)class="([^"]*)"/i', $tag, $class, PREG_OFFSET_CAPTURE ) ) {
-			$classes = trim( preg_replace( '/(?:^|\s)wp-image-\d+(?=\s|$)/', '', $class[1][0] ) . ' wp-image-' . $id );
+			$classes = trim( ( preg_replace( '/(?:^|\s)wp-image-\d+(?=\s|$)/', '', $class[1][0] ) ?? $class[1][0] ) . ' wp-image-' . $id );
 			return substr_replace( $tag, $classes, $class[1][1], strlen( $class[1][0] ) );
 		}
 		return preg_replace( '#\s*(/?>)$#', ' class="wp-image-' . $id . '"$1', $tag, 1 );
@@ -1613,7 +1787,7 @@ final class Spoko_Content_MCP {
 	 * Path of a URL inside the media library (see media_path()), also when it is on the public media address;
 	 * cleaned as clean_media_path() does. null for any other URL.
 	 */
-	private static function library_file( string $url ) {
+	public static function library_file( string $url ) {
 		$path = self::media_path( $url );
 		if ( null === $path && '' !== self::public_media_base() ) {
 			$path = self::strip_media_base( $url, array( self::public_media_base() ) );
@@ -1977,15 +2151,15 @@ final class Spoko_Content_MCP {
 	}
 
 	/**
-	 * create-draft: inserts a new post or page with status draft from block markup the agent wrote (e.g. converted
-	 * from Markdown). Everything is checked before the insert, so a refused call leaves nothing behind. The status
-	 * is not an input: publishing stays with a person.
+	 * create-draft: inserts a new post of a type from post_types() with status draft from block markup the agent
+	 * wrote (e.g. converted from Markdown). Everything is checked before the insert, so a refused call leaves nothing
+	 * behind. The status is not an input: publishing stays with a person.
 	 *
 	 * @param array $input Ability input.
 	 * @return array|WP_Error
 	 */
 	public static function create_draft( $input = array() ) {
-		$type       = isset( $input['post_type'] ) ? (string) $input['post_type'] : 'post';
+		$type       = self::draft_type( $input );
 		$dry_run    = ! empty( $input['dry_run'] );
 		$source_key = isset( $input['source_key'] ) ? (string) $input['source_key'] : '';
 
@@ -2032,10 +2206,37 @@ final class Spoko_Content_MCP {
 					'message' => 'Polylang is not active, so lang was ignored.',
 				);
 				$lang       = '';
+			} elseif ( function_exists( 'pll_is_translated_post_type' ) && ! pll_is_translated_post_type( $type ) ) {
+				$warnings[] = array(
+					'code'    => 'polylang_untranslated_type',
+					'message' => sprintf( 'Polylang does not translate the post type "%s", so lang was ignored.', $type ),
+				);
+				$lang       = '';
 			} else {
 				$languages = (array) pll_languages_list( array( 'fields' => 'slug' ) );
 				if ( ! in_array( $lang, $languages, true ) ) {
 					return new WP_Error( 'unknown_language', sprintf( 'Unknown language "%s". Use one of: %s.', $lang, implode( ', ', $languages ) ) );
+				}
+			}
+		}
+
+		$original = 0;
+		if ( isset( $input['translation_of'] ) ) {
+			if ( ! function_exists( 'pll_save_post_translations' ) ) {
+				$warnings[] = array(
+					'code'    => 'polylang_inactive',
+					'message' => 'Polylang is not active, so translation_of was ignored.',
+				);
+			} elseif ( function_exists( 'pll_is_translated_post_type' ) && ! pll_is_translated_post_type( $type ) ) {
+				$warnings[] = array(
+					'code'    => 'polylang_untranslated_type',
+					'message' => sprintf( 'Polylang does not translate the post type "%s", so translation_of was ignored.', $type ),
+				);
+			} else {
+				$original = (int) $input['translation_of'];
+				$bad      = self::check_translation_slot( $original, $type, $lang );
+				if ( $bad ) {
+					return $bad;
 				}
 			}
 		}
@@ -2077,6 +2278,7 @@ final class Spoko_Content_MCP {
 		}
 
 		self::collect_block_warnings( $tree, array(), $warnings );
+		self::collect_link_warnings( $content, $featured, ! empty( $input['check_external'] ), $warnings );
 
 		$meta = array( self::CREATED_META => time() );
 		if ( '' !== $source_key ) {
@@ -2110,19 +2312,32 @@ final class Spoko_Content_MCP {
 			'tags'                     => $terms['post_tag'] ?? array(),
 			'featured_media'           => $featured ? $featured : null,
 			'lang'                     => '' === $lang ? null : $lang,
+			'translation_of'           => $original ? $original : null,
+			'translations'             => $original ? (object) ( array( $lang => 0 ) + pll_get_post_translations( $original ) ) : null,
 			'content_hash'             => self::hash( $content ),
 			'content_filtered_on_save' => $markup_filtered,
 			'warnings'                 => $warnings,
 		);
 
-		// Two creates with one source_key must not both pass the duplicate check: they take a lock on the key. A dry
-		// run saves nothing and takes none.
+		// Two creates with one source_key must not both pass the duplicate check: they take a lock on the key. Two
+		// translations of one post into one language take a lock on that slot instead. A dry run saves nothing and
+		// takes none.
+		$lock = null;
+		if ( ! $dry_run && '' !== $source_key ) {
+			$lock = self::source_lock_key( $type, $source_key );
+		} elseif ( ! $dry_run && $original ) {
+			$lock = self::source_lock_key( $type, 'translation:' . $original . ':' . $lang );
+		}
 		return self::with_lock(
-			'' === $source_key || $dry_run ? null : self::source_lock_key( $type, $source_key ),
-			static function () use ( $type, $source_key, $dry_run, $postarr, $featured, $lang, $result ) {
+			$lock,
+			static function () use ( $type, $source_key, $dry_run, $postarr, $featured, $lang, $original, $result ) {
 				$exists = self::source_key_taken( $type, $source_key );
 				if ( $exists ) {
 					return $exists;
+				}
+				$taken = $original ? self::check_translation_slot( $original, $type, $lang ) : null;
+				if ( $taken ) {
+					return $taken;
 				}
 				if ( $dry_run ) {
 					return array(
@@ -2149,6 +2364,13 @@ final class Spoko_Content_MCP {
 				if ( '' !== $lang ) {
 					pll_set_post_language( $post_id, $lang );
 				}
+				if ( $original ) {
+					// Join the original's group: its other translations stay as they are.
+					$group          = pll_get_post_translations( $original );
+					$group[ $lang ] = $post_id;
+					pll_save_post_translations( $group );
+					$result['translations'] = (object) pll_get_post_translations( $post_id );
+				}
 
 				$saved = get_post( $post_id );
 				$hash  = self::hash( $saved->post_content );
@@ -2163,15 +2385,60 @@ final class Spoko_Content_MCP {
 				$result['content_filtered_on_save'] = $result['content_filtered_on_save'] || $hash !== $result['content_hash'];
 				$result['content_hash']             = $hash;
 
+				// Empty for a post type that is not publicly viewable: it has no preview.
+				$preview = get_preview_post_link( $saved );
 				return array(
 					'saved'        => true,
 					'post_id'      => $post_id,
 					'status'       => $saved->post_status,
 					'edit_link'    => get_edit_post_link( $post_id, 'raw' ),
-					'preview_link' => get_preview_post_link( $saved ),
+					'preview_link' => $preview ? $preview : null,
 				) + $result;
 			}
 		);
+	}
+
+	/**
+	 * create-draft's translation_of (Polylang): the original is a post of the same type the user may edit, it has a
+	 * language other than lang, and its group has no translation in lang yet.
+	 *
+	 * @param int    $original The post being translated.
+	 * @param string $type     The draft's post type.
+	 * @param string $lang     The draft's language.
+	 * @return WP_Error|null
+	 */
+	private static function check_translation_slot( int $original, string $type, string $lang ) {
+		if ( '' === $lang ) {
+			return new WP_Error( 'bad_translation', 'translation_of needs lang: the language of the new draft.' );
+		}
+		$post = get_post( $original );
+		if ( ! $post || $type !== $post->post_type || 'trash' === $post->post_status || ! current_user_can( 'edit_post', $original ) ) {
+			// One message for missing and other people's posts, so the error does not tell which IDs exist.
+			return new WP_Error( 'bad_translation', sprintf( 'Post %d is not a %s you can edit, so the draft cannot be paired with it.', $original, $type ) );
+		}
+		$from = (string) pll_get_post_language( $original );
+		if ( '' === $from ) {
+			return new WP_Error( 'bad_translation', sprintf( 'Post %d has no language yet. A person sets it in WordPress first.', $original ) );
+		}
+		if ( $from === $lang ) {
+			return new WP_Error( 'bad_translation', sprintf( 'Post %d is already in "%s". A translation needs another language.', $original, $lang ) );
+		}
+		$existing = (int) ( pll_get_post_translations( $original )[ $lang ] ?? 0 );
+		$found    = $existing ? get_post( $existing ) : null;
+		if ( $found && 'trash' !== $found->post_status ) {
+			if ( ! current_user_can( 'edit_post', $existing ) ) {
+				return new WP_Error( 'translation_exists', sprintf( 'Post %d already has a "%s" translation.', $original, $lang ) );
+			}
+			return new WP_Error(
+				'translation_exists',
+				sprintf( 'Post %d already has a "%s" translation: post %d (status %s). Edit that one with the block tools instead.', $original, $lang, $existing, $found->post_status ),
+				array(
+					'post_id' => $existing,
+					'status'  => $found->post_status,
+				)
+			);
+		}
+		return null;
 	}
 
 	/**
@@ -2390,6 +2657,38 @@ final class Spoko_Content_MCP {
 	}
 
 	/**
+	 * create-draft's link and image check, internal links and media (HTTP only with check_external): links to
+	 * posts that do not exist or are not public, deleted attachments, missing files, #fragments without a target.
+	 * Images already reported as image_not_in_library are not reported twice.
+	 *
+	 * @param string $content   The draft's content.
+	 * @param int    $thumbnail Its featured image.
+	 * @param bool   $external  Also request links to other sites (check_external).
+	 * @param array  $warnings  Collected warnings.
+	 */
+	private static function collect_link_warnings( string $content, int $thumbnail, bool $external, array &$warnings ): void {
+		$known = array();
+		foreach ( $warnings as $warning ) {
+			if ( 'image_not_in_library' === $warning['code'] ) {
+				$known[ $warning['path'] ] = true;
+			}
+		}
+		foreach ( Spoko_Content_MCP_Links::problems( Spoko_Content_MCP_Links::check( $content, $thumbnail, $external ) ) as $link ) {
+			// The image itself (its id or src) was reported already; its caption links and srcset were not.
+			if ( isset( $known[ $link['path'] ] ) && in_array( $link['attribute'], array( 'id', 'src' ), true ) ) {
+				continue;
+			}
+			$warnings[] = array(
+				'code'    => 'link_' . $link['result'],
+				'path'    => $link['path'],
+				'url'     => $link['url'],
+				'reason'  => $link['reason'],
+				'message' => Spoko_Content_MCP_Links::describe( $link ),
+			);
+		}
+	}
+
+	/**
 	 * Whether a URL points into the media library: under the uploads base, a media alias or the public media base
 	 * (the address link-images writes on headless sites), also as a root-relative path.
 	 */
@@ -2477,7 +2776,7 @@ final class Spoko_Content_MCP {
 	 * @param callable $write Receives the WP_Post and returns the result array or a WP_Error.
 	 * @return array|WP_Error
 	 */
-	private static function locked_write( array $input, callable $write ) {
+	public static function locked_write( array $input, callable $write ) {
 		$post_id = (int) $input['post_id'];
 		// A dry run saves nothing, so it takes no lock and never waits for one.
 		return self::with_lock(
@@ -2506,7 +2805,7 @@ final class Spoko_Content_MCP {
 	 * @param callable    $work Returns the result array or a WP_Error.
 	 * @return array|WP_Error
 	 */
-	private static function with_lock( $key, callable $work ) {
+	public static function with_lock( $key, callable $work ) {
 		$token = null === $key ? null : self::acquire_lock( $key );
 		if ( is_wp_error( $token ) ) {
 			return $token;
@@ -2594,7 +2893,7 @@ final class Spoko_Content_MCP {
 		} while ( microtime( true ) < $deadline );
 
 		if ( self::is_source_lock( $name ) ) {
-			return new WP_Error( 'post_busy', 'Another create-draft call with this source_key is still running. Retry in a moment.' );
+			return new WP_Error( 'post_busy', 'Another create-draft call with this source_key (or translating the same post into the same language) is still running. Retry in a moment.' );
 		}
 		return new WP_Error( 'post_busy', 'Another write to this post is still running. Read the post again and retry.' );
 	}
@@ -2607,7 +2906,7 @@ final class Spoko_Content_MCP {
 	 *
 	 * @return WP_Error|null
 	 */
-	private static function check_lock() {
+	public static function check_lock() {
 		if ( null === self::$lock ) {
 			return null;
 		}
@@ -3114,7 +3413,9 @@ final class Spoko_Content_MCP {
 	}
 
 	private static function preview( string $html, int $length = 100 ): string {
-		$text = trim( preg_replace( '/\s+/u', ' ', wp_strip_all_tags( $html ) ) );
+		$text = wp_strip_all_tags( $html );
+		// preg_replace() returns null on invalid UTF-8 (the /u flag); the text is then kept as it is.
+		$text = trim( preg_replace( '/\s+/u', ' ', $text ) ?? $text );
 		return mb_strlen( $text ) > $length ? mb_substr( $text, 0, $length ) . '…' : $text;
 	}
 
@@ -3123,7 +3424,7 @@ final class Spoko_Content_MCP {
 	 *
 	 * @return string[]
 	 */
-	private static function find_problems( string $content, ?array $blocks = null ): array {
+	public static function find_problems( string $content, ?array $blocks = null ): array {
 		return self::describe_problems( self::structure( $content, $blocks ) );
 	}
 
@@ -3252,7 +3553,7 @@ final class Spoko_Content_MCP {
 	 */
 	private static function load_post( array $input ) {
 		$post = get_post( (int) $input['post_id'] );
-		if ( ! $post || ! in_array( $post->post_type, self::POST_TYPES, true ) ) {
+		if ( ! $post || ! in_array( $post->post_type, self::post_types(), true ) ) {
 			return new WP_Error( 'not_found', 'Post not found.' );
 		}
 		return $post;
@@ -3273,7 +3574,7 @@ final class Spoko_Content_MCP {
 		);
 	}
 
-	private static function hash( string $content ): string {
+	public static function hash( string $content ): string {
 		return md5( $content );
 	}
 
@@ -3284,10 +3585,17 @@ final class Spoko_Content_MCP {
 
 Spoko_Content_MCP::init();
 
+// The link check, and publishing (request-publish, publish-post, the request record find-posts reads).
+require_once __DIR__ . '/links.php';
+require_once __DIR__ . '/publishing.php';
+
 // The settings screen exists only in wp-admin; the settings themselves are read through Spoko_Content_MCP::setting().
 if ( is_admin() ) {
 	require_once __DIR__ . '/settings.php';
 	Spoko_Content_MCP_Settings::init( __FILE__ );
+	// The review page where a person approves a publish request (Posts → Agent requests).
+	require_once __DIR__ . '/review.php';
+	Spoko_Content_MCP_Review::init();
 }
 
 // The GitHub build updates itself from GitHub releases. The WordPress.org build ships without

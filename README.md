@@ -21,8 +21,8 @@ touch, or overwrite an edit someone made a minute ago. This plugin gives it smal
 
 - **Edit one block, not the whole post.** Blocks are addressed by a path (`12.0.3`), so a change
   replaces, inserts, moves or deletes exactly that block and leaves the rest byte for byte.
-- **No lost edits.** Every read returns a `content_hash`; every write needs it. If the post changed
-  in the meantime, the write is refused. Writes to one post run one at a time, so two at once
+- **No lost edits.** Every read returns a `content_hash`; every edit of post content needs it. If
+  the post changed in the meantime, the write is refused. Writes to one post run one at a time, so two at once
   cannot both pass the check.
 - **Look before you save.** Every write takes `dry_run`.
 - **Always a way back.** Every save is a normal post update with a revision (`revision_id`).
@@ -34,11 +34,17 @@ touch, or overwrite an edit someone made a minute ago. This plugin gives it smal
 ## Requirements
 
 - WordPress 6.9+ (Abilities API in core), PHP 7.4+
-- The [MCP Adapter](https://github.com/WordPress/mcp-adapter) plugin
+- The [MCP Adapter](https://github.com/WordPress/mcp-adapter) plugin, tested with 0.5.0. The
+  plugin header says `Requires Plugins: mcp-adapter`, which WordPress checks only against a plugin
+  installed in `wp-content/plugins/mcp-adapter`. If the adapter is loaded another way (as a
+  Composer package inside a theme or another plugin), WordPress does not see it and refuses to
+  activate this plugin; install the adapter as a plugin in that directory instead. If a later
+  adapter changes the API this plugin calls, `/wp-json/spoko/content` is not registered and the
+  reason is written to the PHP error log; the tools stay listed on the adapter's default server.
 - A WordPress user for the agent (an application password). The tools run with that user's own
   capabilities: `edit_post` for the post, `upload_files` for `find-media` and `find-media-usage`,
   `upload_files` plus `delete_post` on each attachment for `delete-media`, `edit_posts` (or
-  `edit_pages`) for `create-draft`. Give it the smallest role that works (Contributor to prepare
+  `edit_pages`, or a custom post type's own `create_posts`) for `create-draft`. Give it the smallest role that works (Contributor to prepare
   drafts, Author for its own posts, Editor for everyone's), never an administrator account.
 
 ## Install
@@ -79,15 +85,17 @@ tools.
 
 - **Connect an MCP client:** this site's endpoint, the configuration above with it filled in, and
   whether the MCP Adapter is active.
-- **Tools:** create-draft on or off, and the list of tools an agent gets now, read or write.
+- **Tools:** create-draft on or off, the publish mode (`off`, `approval`, `direct`, see
+  [Publishing](#publishing)), the list of tools an agent gets now, read or write, and the post
+  types they work on.
 - **Media:** the public media address for headless sites (see [link-images](#link-images)).
 - **Accounts with an application password:** each user's role and what it can also do through the
   REST API with that password (change settings, save raw HTML, delete other people's posts,
   publish), since the password is not limited to these tools.
 
 A constant in `wp-config.php` wins over the screen and locks its field: `SPOKO_CONTENT_MCP_CREATE_DRAFTS`,
-`SPOKO_CONTENT_MCP_MEDIA_BASE`. The filters (`spoko_content_mcp_create_drafts`,
-`spoko_content_mcp_media_base`) run last, as before, and the screen notes when one is in use. The
+`SPOKO_CONTENT_MCP_PUBLISH`, `SPOKO_CONTENT_MCP_MEDIA_BASE`. The filters (`spoko_content_mcp_create_drafts`,
+`spoko_content_mcp_publish_mode`, `spoko_content_mcp_media_base`) run last, as before, and the screen notes when one is in use. The
 screen saves one option, `spoko_content_mcp_settings`. Raw HTML for the agent
 (`SPOKO_CONTENT_MCP_ALLOW_UNFILTERED_HTML`) is not on the screen: it stays a constant or a filter.
 
@@ -97,10 +105,11 @@ screen saves one option, `spoko_content_mcp_settings`. Raw HTML for the agent
 
 | Tool | Writes | What it does |
 |---|---|---|
-| `find-posts` | no | Search posts and pages by title text, slug or ID; shows each one's featured image ID. |
+| `find-posts` | no | Search posts, pages and [custom post types](#post-types) by title text, slug or ID, or list them by `status` (`draft`, `pending`, `future`: the publishing schedule); shows each one's date, featured image ID and publish request (`review`). With Polylang, `lang` limits the search to one language (all languages without it) and `translations` maps each language to the ID of that translation. |
 | `get-outline` | no | Block tree with paths, names and text previews, plus `content_hash`. |
 | `get-blocks` | no | Serialized markup of blocks by path, plus `content_hash`. |
 | `validate-post` | no | Report broken block structure. |
+| `check-links` | no | Check the links and images of one post: missing or unpublished posts, deleted attachments, missing files, `#fragment` targets, and other sites over HTTP. |
 | `find-media` | no | Search the media library by title or file name: IDs, URLs, image sizes. |
 | `find-media-usage` | no | For up to 100 attachments, every place that uses their files or IDs: posts of any status, featured images, post meta, widgets, theme mods, site icon. |
 | `replace-block` | yes | Replace the block at a path with new markup. |
@@ -112,9 +121,11 @@ screen saves one option, `spoko_content_mcp_settings`. Raw HTML for the agent
 | `replace-media` | yes | Point the images of a post from one attachment to another, in one save. |
 | `set-featured-image` | yes | Set, change or remove the featured image of an existing post. |
 | `delete-media` | yes | Permanently delete up to 100 attachments and their files, skipping any that are still used. |
-| `create-draft` | yes | Create a new post or page as a draft, e.g. from a Markdown file. Never publishes. |
+| `create-draft` | yes | Create a new post, page or custom post type entry as a draft, e.g. from a Markdown file. Never publishes. |
+| `request-publish` | status only | Ask a person to publish or schedule a prepared post: it becomes Pending Review and the agent gets a review link (`approval` and `direct` mode). |
+| `publish-post` | status only | Publish, schedule, reschedule or unschedule a post without a person (`direct` mode only, off by default). |
 
-`replace-block`, `unwrap-block`, `delete-block` and `delete-media` are marked destructive (`destructiveHint`), so MCP
+`replace-block`, `unwrap-block`, `delete-block`, `delete-media` and `publish-post` are marked destructive (`destructiveHint`), so MCP
 clients that confirm destructive tools ask before running them.
 
 A block's **path** is its index in the parsed block tree, joined with dots: `12` is the 13th
@@ -136,6 +147,30 @@ with the error `code`, a `message` and, where there is any, `data`:
 
 (The MCP Adapter on its own would send only the message.) A call refused before the tool runs, such
 as one without permission for the post, still comes back as the adapter's plain-text message.
+
+### Post types
+
+The tools work on posts, pages and every custom post type the block editor can open: registered
+with an edit screen (`show_ui`), `show_in_rest` and support for `editor` (case studies, docs,
+products…). Core's other types
+(attachments, synced patterns, templates, navigation menus) stay out. `find-posts` and
+`create-draft` list the types in their `post_type` field; a post of any other type is `not_found`.
+Each call still checks the user's capabilities for that type (`edit_post`, and the type's
+`create_posts` for `create-draft`).
+
+The filter `spoko_content_mcp_post_types` narrows or extends the list; attachments and types that are
+not registered are always dropped. When the list has no `post`, a `create-draft` call without
+`post_type` uses the first type in it; when the list is empty, `create-draft` is not registered:
+
+```php
+// Only posts and case studies.
+add_filter( 'spoko_content_mcp_post_types', function ( $types ) {
+	return array( 'post', 'case_study' );
+} );
+```
+
+The list is read when the tools are registered, so register custom post types on `init` (as usual)
+and keep the filter independent of the current user.
 
 ### link-images
 
@@ -260,7 +295,7 @@ deleted and listed in `deleted` as `{id, file}`. With `dry_run: true` nothing is
 
 Puts an article written elsewhere (typically a Markdown file with front matter) into WordPress as a
 **draft**. The status is always `draft` and is not an input, so the tool needs `edit_posts`
-(`edit_pages` for a page) and never `publish_posts`: a Contributor account is enough. A person reviews
+(`edit_pages` for a page, the type's own `create_posts` for a custom post type) and never `publish_posts`: a Contributor account is enough. A person reviews
 and publishes the draft in WordPress.
 
 The agent converts the Markdown body to block markup itself (`core/paragraph`, `core/heading`,
@@ -271,18 +306,19 @@ does for `insert-blocks`, and maps the front matter to the fields:
 |---|---|---|
 | `title` (required) | `title` | Plain text. |
 | `markup` (required) | the body | Block markup, filtered like every other write (see [Safety](#safety)). |
-| `post_type` | | `post` (default) or `page`. |
+| `post_type` | | `post` (default), `page` or a [custom post type](#post-types). |
 | `slug` | `slug` | A warning (`slug_taken`) when another post already uses it. |
 | `excerpt` | `excerpt`, `description` | Plain text. |
 | `categories`, `tags` | `categories`, `tags` | Existing terms by name, slug or ID. Unknown ones refuse the call (`unknown_term`); terms are not created. |
 | `featured_media` | `image`, `cover` | An image attachment ID from `find-media` (`bad_media` otherwise). |
-| `lang` | `lang` | Polylang language slug; ignored with a warning without Polylang. |
+| `lang` | `lang` | Polylang language slug; ignored with a warning without Polylang (`polylang_inactive`) or for a post type Polylang does not translate (`polylang_untranslated_type`). |
+| `translation_of` | `translation_of` | Polylang: the ID of the post this draft translates (from `find-posts`). Needs `lang` and `edit_post` on the original, which must be the same post type and in another language. The draft joins the original's translation group; the original is not changed. `translation_exists` (with the translation's `post_id` when you may edit it) when the group already has `lang`; `bad_translation` for the other refusals; ignored with the same warnings as `lang`. The response has `translation_of` and `translations`. |
 | `source_key` | file path | A second call with the same key returns `draft_exists` with the post's ID instead of a second draft. |
 
 Images have to be in the media library already; `warnings` lists images that are not
 (`image_not_in_library`) and blocks the site does not have (`unknown_block`), with their paths. The
 response carries `post_id`, `content_hash` (to keep editing with the block tools), `edit_link` and
-`preview_link`. `dry_run` checks everything and creates nothing. Drafts made by the tool carry the
+`preview_link` (`null` for a post type that is not publicly viewable). `dry_run` checks everything and creates nothing. Drafts made by the tool carry the
 post meta `_spoko_content_mcp_created` (and `_spoko_content_mcp_source_key`).
 
 The tool is on by default. A site that wants the agent to edit only existing posts turns it off:
@@ -295,6 +331,159 @@ add_filter( 'spoko_content_mcp_create_drafts', '__return_false' );
 
 The switch is read when the tools are registered, before the user is known, so it is per site. To keep
 a particular agent from creating drafts, give its WordPress user a role without `edit_posts`.
+
+`warnings` also carries the [link and image check](#link-and-image-check) (`link_broken`,
+`link_not_public`, `link_missing_file`, `link_no_attachment`, `link_mismatch`, `link_redirect`,
+`link_unchecked`, each with its block path). Links to other sites are requested only with
+`check_external: true`, so creating a draft stays fast.
+
+## Publishing
+
+By default an agent can prepare a post and **ask**; a person approves in WordPress, and only then
+does the post go live. Three publish modes, set on the settings screen or in `wp-config.php`:
+
+```php
+define( 'SPOKO_CONTENT_MCP_PUBLISH', 'approval' ); // 'off' | 'approval' (default) | 'direct'
+// or, per post type or post:
+add_filter( 'spoko_content_mcp_publish_mode', fn ( string $mode, ?WP_Post $post ) => $mode, 10, 2 );
+```
+
+| Mode | Tools | Who makes the post live | The agent's user needs |
+|---|---|---|---|
+| `off` | none of these | a person in wp-admin | |
+| `approval` (default) | `request-publish` | the person who approves the request, with their own rights | `edit_post` (a Contributor is enough) |
+| `direct` | `request-publish`, `publish-post` | the agent | its own `publish_post` (Author, Editor) |
+
+The filter runs when the tools are registered (`$post` is `null`, which decides the tool list) and
+again for each post a tool works on, so a site can use `direct` for one post type and `approval`
+for another. An unknown value counts as `approval`.
+
+### request-publish
+
+1. The agent prepares the post (`create-draft`, the block tools) and calls `request-publish` with
+   `post_id`, `expected_hash`, optionally `date` or `queue` (see [Scheduling](#scheduling)), a `note`
+   for the reviewer (plain text, up to 1,000 characters) and `dry_run`.
+2. The plugin checks the post (a title, intact block structure, the status), runs the
+   [link and image check](#link-and-image-check), sets a draft to **Pending Review** (a scheduled
+   post keeps its schedule until someone decides) and stores the request in the post meta
+   `_spoko_content_mcp_publish_request`. One request per post; a new one replaces the old one. It
+   needs no `publish_posts` and never sets any status but `pending`.
+3. The response carries `review_url`, `preview_link`, `request_id`, the planned `date_gmt` (`null`:
+   when approved), `expires_gmt` and the link problems found. The agent gives the person the link,
+   e.g. "Ready to publish 'X' on 3 Dec at 9:00. Review and approve here: …". The tool tells it never to
+   open the link itself.
+4. The person opens the **review page**, `wp-admin/admin.php?page=spoko-content-review&post=<ID>`,
+   also listed under **Posts → Agent requests** (with a count of open requests) and as "Review agent
+   request" in the posts list. It needs a login with `edit_post` and `publish_post` on that post, and
+   shows what goes live: title, slug, excerpt, categories, tags, featured image, the agent's note, the
+   block structure check, the broken links and images, and buttons for the preview, the editor and the
+   revisions screen. The date can be changed there.
+5. **Approve** publishes or schedules the post right away, as the approving person: the agent's
+   user never needs `publish_posts`. The form carries a fingerprint of what the page showed (title,
+   slug, excerpt, content, terms, featured image, status); if anything changed after the page was
+   loaded, nothing is approved and the page asks to review again. **Send back** returns a pending
+   post to draft with a comment for the agent. **Check links again** refreshes the link check.
+6. The agent reads the outcome with `find-posts`: its `review` field has `state` (`requested`,
+   `approved`, `sent_back`, `expired`), `comment`, `requested`, `decided`, `date_gmt` and
+   `review_url`. `status: "pending"` lists what waits for review.
+
+A request expires after 7 days (`spoko_content_mcp_review_ttl`, in seconds). `request-publish` takes
+a `draft`, `pending` or scheduled (`future`) post; `action: "unschedule"` asks to take a scheduled
+post back to draft. Posts already live are refused (`not_a_draft`): holding edits to them for
+approval is [#9](https://github.com/spokospace/wordpress-content-mcp/issues/9).
+
+### publish-post
+
+For fully automated sites, `direct` mode only (not registered otherwise). Input: `post_id`,
+`expected_hash`, optional `date` or `queue`, `action` (`publish`, the default, or `unschedule`) and
+`dry_run`. It needs the agent user's own `edit_post` and `publish_post`, runs under the write lock and
+the hash check like every write, takes `draft`, `pending` and `future` posts (a scheduled post gets
+the new date, or goes live now without one) and refuses an empty title (`no_title`), broken block
+structure (`invalid_result`) and anything else (`not_a_draft`). The content is not touched, so no
+revision is made. The response has `status`, `previous_status`, `date_gmt`, `permalink`,
+`content_hash` and the link problems. It is marked destructive, so clients that confirm destructive
+tools ask first. Broken links only warn, unless the site makes them block:
+
+```php
+add_filter( 'spoko_content_mcp_block_on_broken_links', '__return_true' ); // ($block, $post)
+```
+
+Then the call is refused with `broken_links` and the list.
+
+`direct` mode means an agent can put content live without a person, for example after reading
+instructions planted in a page it was asked to summarize. Turn it on only for pipelines you trust, and
+keep the agent's account at the smallest role that can publish.
+
+### Scheduling
+
+Both tools take the same input:
+
+- `date`: ISO 8601. With an offset (`2026-12-03T09:00:00+01:00`, `…Z`) it is taken as given; without
+  one (`2026-12-03 09:00`) it is the site's time zone. A future date schedules; no date, or one less
+  than a minute ahead, publishes now. A past date is refused (`bad_date`).
+- `queue: true` instead of a date: the first free slot of the site's publishing plan in the next 60
+  days. The plan comes from a filter; a slot is taken when a scheduled post of the same type falls
+  between it and the next slot. Without a plan the call fails with `no_slots`.
+
+  ```php
+  add_filter( 'spoko_content_mcp_schedule_slots', fn ( array $slots, string $post_type ) => array( 'mon-fri 09:00', 'sat 11:30' ), 10, 2 );
+  ```
+
+  Each slot is `HH:MM` (every day) or days and a time (`mon 09:00`, `mon-fri 09:00`, `tue,thu 14:30`).
+- Rescheduling: a new `date` on a scheduled post. Unscheduling: `action: "unschedule"`.
+- `find-posts` with `status: "future"` lists the schedule, soonest first, with each post's `date`.
+
+WordPress publishes scheduled posts through WP-Cron, which runs on page visits. On a quiet site or
+with `DISABLE_WP_CRON`, a post can miss its time until a real cron job calls `wp-cron.php`. Going
+live fires `transition_post_status` as any publish does, so rebuild hooks of headless sites run.
+
+### Link and image check
+
+One post at a time, at the moment it is written or sent for publishing, so a problem is fixed before
+readers see it. It does not crawl the site; site-wide reports stay with other tools. The tool
+`check-links` (read only, `edit_post` on the post) runs it on any post, published ones included, so an
+agent can also go through old posts: `check-links`, then `replace-block` on the reported path. Input:
+`post_id`, `external` (default `true`), `fresh` (skip the cache), `all` (list the links that are ok
+too). Output: `summary` (counts per result) and `links`, each with `path`, `block`, `attribute`, `url`,
+`result`, `reason`, `status` (the HTTP code, when there was one) and `redirect_to`. `create-draft` (in
+`warnings`), `request-publish` (stored with the request), the review page ("Check links again") and
+`publish-post` run the same check.
+
+Internal links and media are checked in the database and on disk, without HTTP:
+
+| Result | When |
+|---|---|
+| `broken` | a link to a post that does not exist (`not_found`), a `#fragment` with no matching `id` in the post (`no_anchor`), a `javascript:` link, an empty `href` |
+| `not_public` | a link to a draft, pending, scheduled or private post (works for the editor, not for readers) |
+| `no_attachment` | an image, cover, media-text, file, video, audio or gallery block, or the featured image, names an attachment ID that does not exist |
+| `missing_file` | a media library URL or an attachment whose file is not in the uploads folder (a size variant such as `-300x200` counts as present when its original is) |
+| `mismatch` | a `core/image` whose `id` names a different file than its `src` |
+| `unchecked` | an embed (`embed`), a relative link (`relative`) |
+
+`mailto:`, `tel:` and other non-web links have nothing to check. Links to other sites, and addresses
+of this site that are not a post or a file (an archive, a feed), are requested with `HEAD`
+(WordPress's `wp_http_validate_url()` first, so private and local addresses are never requested),
+in parallel, at most 3 at a time per host, 5 seconds per request and 20 seconds per check; what does
+not fit is `unchecked` (`budget`). Results are cached for 24 hours per URL (transient
+`spoko_content_mcp_link_<md5>`).
+
+| Response | Result |
+|---|---|
+| 2xx; 302, 303, 307 (temporary redirects are often deliberate) | `ok` |
+| 301, 308 to another URL | `redirect`, with `redirect_to` to put in instead |
+| 404, 410 | `broken` |
+| 405, 501 to `HEAD` | retried once with `GET` and `Range: bytes=0-0` |
+| 401, 403, 429 | `unchecked` (`blocked_by_server`): many sites refuse bots |
+| 5xx, timeout, DNS or TLS errors | `unchecked` (`server_error`, `timeout`, `no_response`): may be temporary |
+| a private or local address | `unchecked` (`unsafe_address`), never requested |
+
+A site turns external requests off with `add_filter( 'spoko_content_mcp_check_external', '__return_false' );`
+(they are then `unchecked`, `disabled`). On a headless site whose frontend has its own host, map
+frontend URLs to posts so they are checked in the database instead:
+
+```php
+add_filter( 'spoko_content_mcp_internal_url', fn ( int $post_id, string $url ) => $post_id, 10, 2 );
+```
 
 ## Safety
 
@@ -345,8 +534,12 @@ a particular agent from creating drafts, give its WordPress user a role without 
   minute off, finds its lock taken over and returns `lock_lost` instead of saving: right before
   the save, one UPDATE confirms the lock and renews it for another minute. Only a save that
   then stalls for over a minute inside `wp_update_post()` (slow hooks) could still overlap.
-- **Drafts only.** `create-draft` cannot publish, schedule or trash anything; its only status is
-  `draft`. Two calls with the same `source_key` take a lock on the key (the same kind of lock row,
+- **Publishing needs a person by default.** `create-draft` cannot publish, schedule or trash
+  anything; its only status is `draft`. `request-publish` only sets `pending`; a person with
+  `publish_post` approves on a nonce-checked form, under their own account, and a changed post
+  refuses the approval. The review page shows what the agent wrote escaped and the content only
+  through the preview link. `publish-post` exists only in `direct` mode, needs the agent user's own
+  `publish_posts` and is marked destructive. Two calls with the same `source_key` take a lock on the key (the same kind of lock row,
   `_spoko_content_mcp_lock_src_<hash>`), so they make one draft, not two.
 - **Media.** `find-media` lists only files the user may read, as the REST API does.
   `find-media-usage` names the posts that use a file but leaves out the title of a post the user
@@ -358,19 +551,34 @@ a particular agent from creating drafts, give its WordPress user a role without 
 - **Endpoints.** The tools are listed on `/wp-json/spoko/content` and on the MCP Adapter's default
   server. Any logged-in user can list them; every call checks the user's capabilities.
 
+## Limitations
+
+- **Block structure is checked, block content is not.** A save is refused when it would break the
+  block tree, but the markup inside a block is not compared with what the block's `save()` would
+  produce. Markup the agent writes by hand can still make the editor show "This block contains
+  unexpected or invalid content" for that block.
+- **A revision needs revisions.** The way back is a normal WordPress revision, so it exists only
+  when revisions are enabled for the post type (and `WP_POST_REVISIONS` is not `false` or `0`).
+
+This plugin keeps to a small tool set on the official Abilities API and MCP Adapter, with no
+server of its own. Edits to post content need the content hash of the latest read, and every
+write takes a dry run. If you need more, such
+as batches of edits, persistent block IDs or SEO plugin fields, look at GravityKit's
+[Block MCP](https://github.com/GravityKit/block-mcp).
+
 ## Roadmap
 
-Tools for the rest of a content workflow, with the same hash, dry-run and revision rules
+Done: drafts (`create-draft`), review and approval (`request-publish` and the review page),
+direct publishing and scheduling (`publish-post`, opt-in), the link and image check (`check-links`),
+[Polylang](https://wordpress.org/plugins/polylang/) translations (`create-draft` with `translation_of`,
+`find-posts` by language).
+Next, with the same hash, dry-run and revision rules
 (design: [`.ai/specs/2026-12-01-create-draft-from-markdown.md`](.ai/specs/2026-12-01-create-draft-from-markdown.md)):
 
-- review and approval: the agent asks for a draft to be published, a person approves it in
-  wp-admin, which publishes or schedules it; direct publishing only when a site turns it on;
-- scheduling: dates, a publishing queue, rescheduling;
-- a link and image check for one post, run before it goes live;
+- approving edits to posts that are already live, on the same review page
+  ([#9](https://github.com/spokospace/wordpress-content-mcp/issues/9));
 - updating a draft's title, slug, excerpt, terms and featured image;
-- creating categories and tags;
-- [Polylang](https://wordpress.org/plugins/polylang/) translations: pairing posts as translations
-  of each other (only when Polylang is active).
+- creating categories and tags.
 
 Moving posts to the trash stays with a person.
 
@@ -439,8 +647,10 @@ No WordPress install or database needed:
 php tests/link-images.php /path/to/wordpress spoko-content-mcp.php
 php tests/replace-media.php /path/to/wordpress spoko-content-mcp.php
 php tests/write-path.php /path/to/wordpress spoko-content-mcp.php
+php tests/inner-content.php /path/to/wordpress spoko-content-mcp.php
 php tests/agent-html.php /path/to/wordpress spoko-content-mcp.php
 php tests/create-draft.php /path/to/wordpress spoko-content-mcp.php
+php tests/publishing.php /path/to/wordpress spoko-content-mcp.php
 php tests/settings.php
 php tests/updater.php
 php tests/media-usage.php
@@ -449,9 +659,17 @@ php tests/media-usage.php
 `link-images.php` runs `link-images` against WordPress's real block parser and serializer (from
 the given WordPress checkout) with stubs for the rest; `replace-media.php` does the same for `replace-media`. `write-path.php` does the same for the
 write path: HTML filtering, the per-post write lock, `move-blocks`, tool metadata and `find-media`.
+`inner-content.php` round-trips every structural edit (insert, delete, move, unwrap, replace with
+several blocks; at the top level, in a group and in columns; LF and CRLF): after each one the saved
+post has as many inner blocks as `innerContent` placeholders at every level, serializes back byte for
+byte, and keeps the wrapper HTML of the parents.
 `agent-html.php` runs WordPress's real kses and HTML API on agent markup: allowed and refused
 iframes, PDF objects and inline SVG. `create-draft.php` covers `create-draft`: the draft-only status,
 permissions, filtering, terms, the featured image, `source_key` duplicates and their lock, warnings.
+`publishing.php` covers the publish modes, `request-publish`, the review page's decisions (nonce,
+the approver's rights, the fingerprint, approve, schedule, send back), `publish-post`, dates, the
+queue, the link and image check and `check-links` with stubbed HTTP responses (status codes,
+`HEAD` → `GET`, private addresses, the per-host limit, the cache, the time budget).
 `settings.php` checks the settings: constant before saved option before default, filters last,
 the screen's sanitizer, the client configuration and the capabilities listed per account.
 `updater.php` checks the updater against stubbed GitHub responses. `media-usage.php` covers

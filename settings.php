@@ -115,6 +115,17 @@ final class Spoko_Content_MCP_Settings {
 				}
 			} elseif ( 'media_base' === $key ) {
 				$output[ $key ] = self::sanitize_media_base( $input[ $key ] ?? '', (string) ( $previous[ $key ] ?? '' ) );
+			} elseif ( 'publish_mode' === $key ) {
+				$mode           = isset( $input[ $key ] ) ? (string) $input[ $key ] : '';
+				$current        = Spoko_Content_MCP::setting( $key );
+				$output[ $key ] = in_array( $mode, Spoko_Content_MCP_Publishing::MODES, true ) ? $mode : $current;
+				if ( $current !== $output[ $key ] ) {
+					self::notice(
+						'restart_client_publish',
+						__( 'The publish mode changed, which adds or removes request-publish and publish-post. Restart MCP clients to see the change.', 'spoko-content-mcp' ),
+						'info'
+					);
+				}
 			}
 		}
 		return $output;
@@ -185,6 +196,10 @@ final class Spoko_Content_MCP_Settings {
 	public static function extra_caps( $user ): array {
 		$reasons = array();
 		foreach ( self::EXTRA_CAPS as $cap => $reason ) {
+			// In direct mode publishing is what the agent's account is for.
+			if ( 'publish_posts' === $cap && 'direct' === Spoko_Content_MCP_Publishing::mode() ) {
+				continue;
+			}
 			if ( user_can( $user, $cap ) ) {
 				$reasons[] = $reason;
 			}
@@ -260,6 +275,12 @@ final class Spoko_Content_MCP_Settings {
 							<?php self::render_lock_note( 'create_drafts' ); ?>
 						</td>
 					</tr>
+					<tr>
+						<th scope="row"><?php esc_html_e( 'Publishing', 'spoko-content-mcp' ); ?></th>
+						<td>
+							<?php self::render_publish_modes(); ?>
+						</td>
+					</tr>
 				</table>
 				<?php self::render_tools(); ?>
 
@@ -291,6 +312,30 @@ final class Spoko_Content_MCP_Settings {
 			<?php self::render_accounts(); ?>
 		</div>
 		<?php
+	}
+
+	private static function render_publish_modes(): void {
+		$option = Spoko_Content_MCP::SETTINGS_OPTION;
+		$locked = Spoko_Content_MCP::setting_locked( 'publish_mode' );
+		$modes  = array(
+			'off'      => __( 'Off: no publishing tool. A person publishes in WordPress, as before.', 'spoko-content-mcp' ),
+			'approval' => __( 'Approval (default): the agent asks with request-publish and gets a review link; a person approves on Posts > Agent requests, which publishes or schedules the post under that person\'s account.', 'spoko-content-mcp' ),
+			'direct'   => __( 'Direct: also publish-post, which publishes and schedules without anyone\'s click.', 'spoko-content-mcp' ),
+		);
+		echo '<fieldset>';
+		foreach ( $modes as $mode => $label ) {
+			printf(
+				'<label style="display:block;margin-bottom:6px"><input type="radio" name="%s[publish_mode]" value="%s" %s %s> %s</label>',
+				esc_attr( $option ),
+				esc_attr( $mode ),
+				checked( Spoko_Content_MCP::setting( 'publish_mode' ), $mode, false ),
+				disabled( $locked, true, false ),
+				esc_html( $label )
+			);
+		}
+		echo '</fieldset>';
+		echo '<p class="description">' . esc_html__( 'Direct mode means an agent can put content live without a person, for example after reading instructions planted in a page it was asked to summarize. It also needs an agent account with publish_posts (Author or Editor). Use it only for automated pipelines you trust.', 'spoko-content-mcp' ) . '</p>';
+		self::render_lock_note( 'publish_mode' );
 	}
 
 	private static function render_lock_note( string $key ): void {
@@ -371,6 +416,17 @@ final class Spoko_Content_MCP_Settings {
 				<?php endforeach; ?>
 			</tbody>
 		</table>
+		<p>
+			<?php
+			echo esc_html(
+				sprintf(
+					/* translators: %s: comma-separated post type names, e.g. "post, page, case_study". */
+					__( 'Post types the tools work on (filter spoko_content_mcp_post_types): %s.', 'spoko-content-mcp' ),
+					implode( ', ', Spoko_Content_MCP::post_types() )
+				)
+			);
+			?>
+		</p>
 		<?php
 	}
 

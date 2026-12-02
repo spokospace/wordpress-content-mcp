@@ -18,17 +18,18 @@ Spoko Content Editor for MCP gives AI agents (Claude, Cursor or any other MCP cl
 An agent that rewrites a whole post to change one paragraph can break blocks it never meant to touch, or overwrite an edit someone made a minute ago. This plugin gives it smaller, safer steps:
 
 * **Edit one block, not the whole post.** Blocks are addressed by a path (for example `12.0.3`), so a change replaces, inserts, moves or deletes exactly that block and leaves the rest of the post byte for byte.
-* **No lost edits.** Every read returns a content hash and every write needs it. If the post changed in the meantime, the write is refused. Writes to one post run one at a time, so two at once cannot both pass the check.
+* **No lost edits.** Every read returns a content hash and every edit of post content needs it. If the post changed in the meantime, the write is refused. Writes to one post run one at a time, so two at once cannot both pass the check.
 * **Look before you save.** Every write takes `dry_run`.
 * **Always a way back.** Every save is a normal post update with a revision.
 * **Valid blocks only.** Before saving, the new content is checked for broken block structure; if the edit would add a problem, nothing is saved. Problems the post already had (HTML left over from the classic editor, an unclosed block) do not block an edit: the response lists them as `existing_problems`.
 
 = Tools =
 
-* `find-posts`: search posts and pages by title, slug or ID.
+* `find-posts`: search posts, pages and custom post types by title, slug or ID.
 * `get-outline`: the block tree with paths, names and text previews, plus the content hash.
 * `get-blocks`: the markup of blocks by path.
 * `validate-post`: report broken block structure.
+* `check-links`: check the links and images of one post, including links to other sites.
 * `find-media`: search the media library by title or file name.
 * `find-media-usage`: for up to 100 attachments, every place that uses their files or IDs: the content of posts of any status (drafts and private posts included), featured images, post meta, widgets, theme mods and the site icon.
 * `delete-media`: permanently delete up to 100 attachments and their files, skipping every one that is still used somewhere.
@@ -36,19 +37,35 @@ An agent that rewrites a whole post to change one paragraph can break blocks it 
 * `link-images`: link every unlinked image of a post to its full-size file, so a lightbox can open it.
 * `replace-media`: point the images of a post from one attachment to another in one save, for example from duplicate copies back to the originals.
 * `set-featured-image`: set, change or remove the featured image of an existing post or page.
-* `create-draft`: create a new post or page as a draft, for example from a Markdown file. It never publishes.
+* `create-draft`: create a new post, page or custom post type entry as a draft, for example from a Markdown file. It never publishes.
+* `request-publish`: ask a person to publish or schedule a prepared post. The post becomes Pending Review and the agent gets a link to a review page in wp-admin, where a person approves it.
+* `publish-post`: publish, schedule, reschedule or unschedule without a person. Only in `direct` mode, which is off by default.
 
-Every tool runs with the capabilities of the WordPress user the agent signs in as (`edit_post` for the post, `upload_files` for the media library, which lists only files the user may read, `delete_post` on each attachment for `delete-media`, `edit_posts` or `edit_pages` for `create-draft`). `replace-block`, `unwrap-block`, `delete-block` and `delete-media` are marked destructive, so MCP clients that confirm destructive tools ask before running them. Its settings screen (Settings > Spoko Content Editor) saves one option. Its other data is a short-lived lock row in the options table while a write runs, and two post meta fields on the drafts `create-draft` makes.
+The tools work on posts, pages and every custom post type the block editor can open (registered with an edit screen, `show_in_rest` and `editor` support). The `spoko_content_mcp_post_types` filter narrows or extends the list; attachments are always left out.
+
+Every tool runs with the capabilities of the WordPress user the agent signs in as (`edit_post` for the post, `upload_files` for the media library, which lists only files the user may read, `delete_post` on each attachment for `delete-media`, `edit_posts`, `edit_pages` or a custom post type's own `create_posts` for `create-draft`). `replace-block`, `unwrap-block`, `delete-block`, `delete-media` and `publish-post` are marked destructive, so MCP clients that confirm destructive tools ask before running them. Its settings screen (Settings > Spoko Content Editor) saves one option. Its other data is a short-lived lock row in the options table while a write runs, two post meta fields on the drafts `create-draft` makes, and one post meta field with the latest publish request of a post.
 
 = Drafts from Markdown =
 
-`create-draft` puts an article written elsewhere into WordPress as a draft. The agent converts the Markdown to blocks and maps the front matter to the tool's fields: title, slug, excerpt, existing categories and tags, a featured image from the media library and, with Polylang, the language. The status is always draft, so the agent's user needs `edit_posts` and never `publish_posts`; a Contributor account is enough, and a person publishes. The markup is filtered and checked like every other write, `dry_run` creates nothing, and a `source_key` (for example the file path) keeps a retried call from making a second draft.
+`create-draft` puts an article written elsewhere into WordPress as a draft. The agent converts the Markdown to blocks and maps the front matter to the tool's fields: title, slug, excerpt, existing categories and tags, a featured image from the media library and, with Polylang, the language. With Polylang, `translation_of` makes the draft a translation of an existing post the user can edit, in a language the post has no translation in yet; `find-posts` filters by language and lists each post's translations. The status is always draft, so the agent's user needs `edit_posts` and never `publish_posts`; a Contributor account is enough, and a person publishes. The markup is filtered and checked like every other write, `dry_run` creates nothing, and a `source_key` (for example the file path) keeps a retried call from making a second draft.
 
 A site that wants the agent to edit only existing posts turns it off:
 
 `define( 'SPOKO_CONTENT_MCP_CREATE_DRAFTS', false );`
 
 or with the `spoko_content_mcp_create_drafts` filter.
+
+= Review and publishing =
+
+By default an agent can prepare a post and ask; a person approves in WordPress. `request-publish` checks the post, sets it to Pending Review and returns a review link, which the agent hands to the person. The review page (Posts > Agent requests) shows what goes live: title, slug, excerpt, terms, featured image, the agent's note, broken links and images, and links to the preview and the editor. Approve publishes or schedules the post under the approving person's own account, so the agent's user never needs `publish_posts`; if the post changed after the page was loaded, nothing is approved. Send back returns it to draft with a comment the agent reads with `find-posts`.
+
+The publish mode is set under Settings > Spoko Content Editor or in `wp-config.php`:
+
+`define( 'SPOKO_CONTENT_MCP_PUBLISH', 'approval' ); // 'off', 'approval' (default) or 'direct'`
+
+or per post with the `spoko_content_mcp_publish_mode` filter. In `direct` mode the agent also gets `publish-post`, which publishes without a person's click and needs the agent user's own `publish_posts`. Use it only for automated pipelines you trust.
+
+Both tools take a date (ISO 8601, in the site's time zone unless it has an offset) or `queue: true` for the next free slot of a publishing plan set with the `spoko_content_mcp_schedule_slots` filter. Before publishing, links and images are checked: links to missing or unpublished posts, deleted attachments, missing files and `#fragment` links without a target in the database and on disk, and links to other sites with a HEAD request (never to private or local addresses, 20 seconds at most, results cached for a day; 404 and 410 are broken, 301 is a redirect to update, and sites that refuse bots are only "unchecked"). `check-links` runs the same check on any post. Problems warn; the `spoko_content_mcp_block_on_broken_links` filter can make them stop `publish-post`, and `spoko_content_mcp_check_external` turns the external requests off.
 
 = HTML filtering =
 
@@ -91,11 +108,23 @@ No more than the WordPress user it signs in as. Give that user the smallest role
 
 = Can the agent publish? =
 
-No. `create-draft` makes drafts only, and the editing tools change content, not the status. A person publishes in WordPress.
+Not by default. `create-draft` makes drafts only, and `request-publish` only asks: a person approves on the review page, which publishes under that person's account. Only a site that turns on `direct` mode gives the agent `publish-post`, and then its user also needs `publish_posts`.
 
 = How do I undo a change? =
 
-Every save creates a normal revision. Restore it from the block editor (Revisions), or note the `revision_id` the tool returns.
+Every save creates a normal revision, as long as revisions are enabled for the post type. Restore it from the block editor (Revisions), or note the `revision_id` the tool returns.
+
+= Does it check the content of blocks? =
+
+It checks the block structure: a save that would break the block tree is refused. It does not check the markup inside a block against what the block itself would save, so markup an agent writes by hand can still make the editor say "This block contains unexpected or invalid content".
+
+= Does it work when the MCP Adapter is installed with Composer? =
+
+The plugin needs the MCP Adapter installed as a plugin in `wp-content/plugins/mcp-adapter`; WordPress checks the `Requires Plugins` header against that directory. It was tested with MCP Adapter 0.5.0. If a later version changes the API, the `/wp-json/spoko/content` server is not registered and the reason is written to the PHP error log.
+
+= How does it compare to Block MCP? =
+
+This plugin keeps to a small tool set on the official Abilities API and MCP Adapter, with no server of its own. Edits to post content need the content hash of the latest read, and every write takes a dry run. For more, such as batches of edits, persistent block IDs or SEO plugin fields, see GravityKit's [Block MCP](https://github.com/GravityKit/block-mcp).
 
 = Does it work with the classic editor? =
 
@@ -103,7 +132,7 @@ The tools work on block content. Classic (freeform) content is reported as such 
 
 == Screenshots ==
 
-1. An MCP client calls `get-outline`: the post's blocks as paths with names and text previews, plus the `content_hash` every write needs.
+1. An MCP client calls `get-outline`: the post's blocks as paths with names and text previews, plus the `content_hash` every edit of post content needs.
 2. `replace-block` with `dry_run: true` changes one paragraph by its path, checks the result and saves nothing. Tools that can remove content are marked destructive.
 3. Every save is a normal revision. Here wp-admin compares the agent's edit with the version before it, so a person can review it and restore the old text.
 4. `create-draft` turns an article (for example a Markdown file the agent converted to blocks) into a new post with existing categories and tags. The status is always `draft`.
