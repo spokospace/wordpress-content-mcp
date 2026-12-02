@@ -482,6 +482,76 @@ $r                      = Spoko_Content_MCP::find_media( array( 'search' => 'x' 
 check( 'find-media skips files of posts the user cannot read', array( 21, 23 ) === array_column( $r['media'], 'id' ) );
 $GLOBALS['unreadable'] = array();
 
+// ---------------------------------------------------------------------------------------------------------
+// get-outline from_path "0" (#2)
+// ---------------------------------------------------------------------------------------------------------
+
+$group = "<!-- wp:group -->\n<div class=\"wp-block-group\">" . para( 'Inner A' ) . para( 'Inner B' ) . "</div>\n<!-- /wp:group -->";
+make_post( 1, array( $group, para( 'Outer' ) ) );
+$r = Spoko_Content_MCP::get_outline( array( 'post_id' => 1, 'from_path' => '0' ) );
+check( 'get-outline from_path "0" lists the first block\'s children', array( '0.0', '0.1' ) === array_column( $r['blocks'], 'path' ) );
+$r = Spoko_Content_MCP::get_outline( array( 'post_id' => 1 ) );
+// The blank line between top-level blocks is block 1 of parse_blocks(), so the paragraph is path 2.
+check( 'get-outline without from_path lists the whole post', array( '0', '2' ) === array_column( $r['blocks'], 'path' ) );
+$r = Spoko_Content_MCP::get_outline( array( 'post_id' => 1, 'from_path' => '' ) );
+check( 'get-outline with an empty from_path lists the whole post', array( '0', '2' ) === array_column( $r['blocks'], 'path' ) );
+
+// ---------------------------------------------------------------------------------------------------------
+// Writes on posts that already have structural problems (#1)
+// ---------------------------------------------------------------------------------------------------------
+
+as_user( true );
+$classic = "<p>Old classic text</p>\n<ul><li>item</li></ul>";
+
+// HTML from the classic editor stays where it is; an edit elsewhere is saved and says what is still there.
+$hash = make_post( 1, array( $classic, para( 'One' ) ) );
+$r    = Spoko_Content_MCP::replace_block( array( 'post_id' => 1, 'path' => '1', 'markup' => para( 'Uno' ), 'expected_hash' => $hash ) );
+check( 'edit next to classic HTML is saved', is_array( $r ) && true === $r['saved'] && false !== strpos( $GLOBALS['posts'][1]->post_content, 'Uno' ) );
+check( 'existing problems reported with their path', 1 === count( $r['existing_problems'] ?? array() ) && 0 === strpos( $r['existing_problems'][0], 'Freeform HTML at path 0:' ) );
+
+// Inserting before the classic chunk moves it to path 1; it is the same HTML, so not a new problem.
+$hash = make_post( 1, array( $classic, para( 'One' ) ) );
+$r    = Spoko_Content_MCP::insert_blocks( array( 'post_id' => 1, 'path' => '0', 'position' => 'before', 'markup' => para( 'First' ), 'expected_hash' => $hash, 'dry_run' => true ) );
+check( 'dry run: moved classic HTML is not a new problem', is_array( $r ) && true === $r['dry_run'] && 0 === strpos( $r['existing_problems'][0] ?? '', 'Freeform HTML at path 1:' ) );
+
+// Moving the classic chunk is allowed too.
+$hash = make_post( 1, array( $classic, para( 'One' ) ) );
+$r    = Spoko_Content_MCP::move_blocks( array( 'post_id' => 1, 'from_path' => '0', 'target_path' => '1', 'position' => 'after', 'expected_hash' => $hash ) );
+check( 'classic HTML can be moved', is_array( $r ) && true === $r['saved'] );
+
+// Two stray chunks can be fixed one at a time.
+$hash = make_post( 1, array( '<p>stray one</p>', para( 'Mid' ), '<p>stray two</p>' ) );
+$r    = Spoko_Content_MCP::replace_block( array( 'post_id' => 1, 'path' => '0', 'markup' => para( 'stray one' ), 'expected_hash' => $hash ) );
+check( 'first of two stray chunks fixed, second reported', is_array( $r ) && true === $r['saved'] && 1 === count( $r['existing_problems'] ?? array() ) && false !== strpos( $r['existing_problems'][0], 'stray two' ) );
+$r = Spoko_Content_MCP::replace_block( array( 'post_id' => 1, 'path' => '2', 'markup' => para( 'stray two' ), 'expected_hash' => md5( $GLOBALS['posts'][1]->post_content ) ) );
+check( 'second stray chunk fixed, nothing left to report', is_array( $r ) && true === $r['saved'] && ! isset( $r['existing_problems'] ) && array() === private_call( 'find_problems', $GLOBALS['posts'][1]->post_content ) );
+
+// Deleting the block between two stray chunks joins them into one; that is not new HTML.
+$hash = make_post( 1, array( '<p>stray one</p>', para( 'Mid' ), '<p>stray two</p>' ) );
+$r    = Spoko_Content_MCP::delete_block( array( 'post_id' => 1, 'path' => '1', 'expected_hash' => $hash ) );
+check( 'stray chunks joined by a delete are not a new problem', is_array( $r ) && true === $r['saved'] && 1 === count( $r['existing_problems'] ?? array() ) );
+
+// A clean post reports nothing extra.
+$hash = make_post( 1, array( para( 'One' ) ) );
+$r    = Spoko_Content_MCP::replace_block( array( 'post_id' => 1, 'path' => '0', 'markup' => para( 'Uno' ), 'expected_hash' => $hash ) );
+check( 'clean post: no existing_problems key', is_array( $r ) && true === $r['saved'] && ! array_key_exists( 'existing_problems', $r ) );
+
+// added_problems() itself: new freeform HTML and a worse comment balance are still refused.
+$before = private_call( 'structure', implode( "\n\n", array( '<p>old</p>', para( 'One' ) ) ) );
+$after  = private_call( 'structure', implode( "\n\n", array( '<p>old</p>', para( 'One' ), '<p>new</p>' ) ) );
+$added  = private_call( 'added_problems', $before, $after );
+check( 'new freeform HTML refused, old not listed', 1 === count( $added ) && false !== strpos( $added[0], 'new' ) && false === strpos( $added[0], 'old' ) );
+$unclosed = "<!-- wp:group -->\n<div class=\"wp-block-group\">" . para( 'x' ) . '</div>';
+$before   = private_call( 'structure', para( 'One' ) );
+$after    = private_call( 'structure', para( 'One' ) . "\n\n" . $unclosed );
+check( 'an edit that unbalances block comments is refused', 1 === count( private_call( 'added_problems', $before, $after ) ) );
+$before = private_call( 'structure', $unclosed . "\n\n" . para( 'One' ) );
+$after  = private_call( 'structure', $unclosed . "\n\n" . para( 'Uno' ) );
+check( 'an unclosed block the post already had does not block an edit', array() === private_call( 'added_problems', $before, $after ) );
+$after = private_call( 'structure', $unclosed . "\n\n" . $unclosed );
+$added = private_call( 'added_problems', $before, $after );
+check( 'a second unclosed block is refused', 0 === strpos( $added[0] ?? '', 'Unbalanced block comments: 4 opening, 2 closing.' ) );
+
 $abilities = private_call( 'abilities' );
 check( 'markup limited to 1,000,000 characters', 1000000 === $abilities['spoko-content/replace-block']['input_schema']['properties']['markup']['maxLength'] && 1000000 === $abilities['spoko-content/insert-blocks']['input_schema']['properties']['markup']['maxLength'] );
 check( 'move-blocks count limited to 100', 100 === $abilities['spoko-content/move-blocks']['input_schema']['properties']['count']['maximum'] );

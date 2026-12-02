@@ -5,7 +5,7 @@ Requires at least: 6.9
 Tested up to: 7.1
 Requires PHP: 7.4
 Requires Plugins: mcp-adapter
-Stable tag: 2.6.0
+Stable tag: 2.6.1
 License: MIT
 License URI: https://opensource.org/license/mit
 
@@ -21,7 +21,7 @@ An agent that rewrites a whole post to change one paragraph can break blocks it 
 * **No lost edits.** Every read returns a content hash and every write needs it. If the post changed in the meantime, the write is refused. Writes to one post run one at a time, so two at once cannot both pass the check.
 * **Look before you save.** Every write takes `dry_run`.
 * **Always a way back.** Every save is a normal post update with a revision.
-* **Valid blocks only.** Before saving, the new content is checked for broken block structure; if the check fails, nothing is saved.
+* **Valid blocks only.** Before saving, the new content is checked for broken block structure; if the edit would add a problem, nothing is saved. Problems the post already had (HTML left over from the classic editor, an unclosed block) do not block an edit: the response lists them as `existing_problems`.
 
 = Tools =
 
@@ -99,7 +99,7 @@ Every save creates a normal revision. Restore it from the block editor (Revision
 
 = Does it work with the classic editor? =
 
-The tools work on block content. Classic (freeform) content is reported as such and left alone.
+The tools work on block content. Classic (freeform) content is reported as such and left alone. A post that has some can still be edited around it, and each chunk can be replaced with blocks one at a time.
 
 == Screenshots ==
 
@@ -112,6 +112,10 @@ The tools work on block content. Classic (freeform) content is reported as such 
 7. The public media address for headless sites, and the accounts with an application password, with what each can also do through the REST API.
 
 == Changelog ==
+
+= 2.6.1 =
+* Posts that already have broken block structure (HTML left over from the classic editor, an unclosed block) can be edited. Only an edit that adds a problem is refused; the problems already there come back as `existing_problems`, so they can be fixed one at a time.
+* `get-outline` with `from_path: "0"` lists the children of the first block instead of the whole post.
 
 = 2.6.0 =
 * New tool `find-media-usage`: for up to 100 attachments, lists every place that uses them: the content of posts of any type and status (drafts, private and trashed posts included, revisions left out), featured images, post meta, widgets, theme mods and the site icon. Files count by their path in the media library (every size and the original upload, on any host), attachments by the `wp-image` class and the block ID.
@@ -165,6 +169,9 @@ The tools work on block content. Classic (freeform) content is reported as such 
 * First public release.
 
 == Upgrade Notice ==
+
+= 2.6.1 =
+Posts with HTML left over from the classic editor can now be edited around it. get-outline from_path "0" works.
 
 = 2.6.0 =
 New tools find-media-usage and delete-media: see where attachments are used, then delete the unused ones. Restart the MCP client to see them.
