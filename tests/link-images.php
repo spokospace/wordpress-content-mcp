@@ -95,6 +95,7 @@ function get_posts( $args ) {
 }
 function pll_get_post_language( $id ) { return $GLOBALS['languages'][ $id ] ?? false; }
 
+require __DIR__ . '/post-types-stub.php';
 require $argv[2];
 
 // A headless setup: WordPress at cms.example.com, the frontend serves media at example.com/images,

@@ -85,7 +85,7 @@ final class Spoko_Content_MCP_Review {
 		}
 		$posts = get_posts(
 			array(
-				'post_type'      => Spoko_Content_MCP::POST_TYPES,
+				'post_type'      => Spoko_Content_MCP::post_types(),
 				'post_status'    => array( 'draft', 'pending', 'future' ),
 				// phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- one indexed meta_key lookup.
 				'meta_key'       => Spoko_Content_MCP_Publishing::REQUEST_META,
