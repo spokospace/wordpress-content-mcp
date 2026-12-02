@@ -73,6 +73,12 @@ final class Spoko_Content_MCP {
 			'filter'   => 'spoko_content_mcp_media_base',
 			'default'  => '',
 		),
+		// off, approval or direct (Spoko_Content_MCP_Publishing::mode()).
+		'publish_mode'  => array(
+			'constant' => 'SPOKO_CONTENT_MCP_PUBLISH',
+			'filter'   => 'spoko_content_mcp_publish_mode',
+			'default'  => 'approval',
+		),
 	);
 
 	/**
@@ -246,13 +252,17 @@ final class Spoko_Content_MCP {
 		$abilities = array(
 			'spoko-content/find-posts'    => array(
 				'label'               => 'Find posts',
-				'description'         => 'Search posts and pages by title text, slug or ID. Returns IDs, titles, status and links.',
+				'description'         => 'Search posts and pages by title text, slug or ID. Returns IDs, titles, status, dates, links and the state of a publish request (review). With status "future" and no search it lists the publishing schedule, soonest first; with status "pending" the posts waiting for review.',
 				'input_schema'        => array(
 					'type'       => 'object',
 					'properties' => array(
 						'search'    => array(
 							'type'        => 'string',
-							'description' => 'Text to search for in titles and content, a slug, or a numeric ID.',
+							'description' => 'Text to search for in titles and content, a slug, or a numeric ID. Empty or left out: the latest posts.',
+						),
+						'status'    => array(
+							'type' => 'string',
+							'enum' => array( 'draft', 'pending', 'future' ),
 						),
 						'post_type' => array(
 							'type' => 'string',
@@ -264,7 +274,6 @@ final class Spoko_Content_MCP {
 							'maximum' => 50,
 						),
 					),
-					'required'   => array( 'search' ),
 				),
 				'execute_callback'    => array( __CLASS__, 'find_posts' ),
 				'permission_callback' => static function () {
@@ -618,7 +627,7 @@ final class Spoko_Content_MCP {
 			);
 		}
 
-		return $abilities;
+		return $abilities + Spoko_Content_MCP_Publishing::abilities();
 	}
 
 	/**
@@ -711,21 +720,28 @@ final class Spoko_Content_MCP {
 	 * @return array
 	 */
 	public static function find_posts( $input = array() ): array {
-		$search = trim( (string) $input['search'] );
+		$search = trim( (string) ( $input['search'] ?? '' ) );
 		$type   = isset( $input['post_type'] ) && 'any' !== $input['post_type'] ? $input['post_type'] : self::POST_TYPES;
 		$limit  = isset( $input['limit'] ) ? (int) $input['limit'] : 10;
+		$status = isset( $input['status'] ) ? (string) $input['status'] : '';
 		$args   = array(
 			'post_type'      => $type,
-			'post_status'    => array( 'publish', 'draft', 'pending', 'future', 'private' ),
+			'post_status'    => '' === $status ? array( 'publish', 'draft', 'pending', 'future', 'private' ) : array( $status ),
 			'posts_per_page' => $limit,
 			'orderby'        => 'modified',
 		);
+		if ( 'future' === $status ) {
+			// The publishing schedule, soonest first.
+			$args['orderby'] = 'date';
+			$args['order']   = 'ASC';
+		}
 
+		// No search: the latest posts (or the schedule).
 		if ( ctype_digit( $search ) ) {
 			$args['p'] = (int) $search;
-		} elseif ( false === strpos( $search, ' ' ) && get_page_by_path( $search, OBJECT, $type ) ) {
+		} elseif ( '' !== $search && false === strpos( $search, ' ' ) && get_page_by_path( $search, OBJECT, $type ) ) {
 			$args['name'] = $search;
-		} else {
+		} elseif ( '' !== $search ) {
 			$args['s'] = $search;
 		}
 
@@ -740,10 +756,13 @@ final class Spoko_Content_MCP {
 				'type'     => $post->post_type,
 				'status'   => $post->post_status,
 				'modified' => self::modified_gmt( $post ),
+				'date'     => self::date_gmt( $post ),
 				'link'     => get_permalink( $post ),
 				'lang'     => function_exists( 'pll_get_post_language' ) ? pll_get_post_language( $post->ID ) : null,
 				// 0 when the post has none.
 				'featured_media' => (int) get_post_thumbnail_id( $post ),
+				// The latest publish request (request-publish) and what became of it; null when there was none.
+				'review'         => Spoko_Content_MCP_Publishing::review_field( $post->ID ),
 			);
 		}
 
@@ -759,6 +778,13 @@ final class Spoko_Content_MCP {
 			return $post->post_modified_gmt;
 		}
 		return get_gmt_from_date( $post->post_modified );
+	}
+
+	/**
+	 * The publication date in UTC; null for a draft whose date is not set yet.
+	 */
+	public static function date_gmt( WP_Post $post ) {
+		return '0000-00-00 00:00:00' === $post->post_date_gmt ? null : $post->post_date_gmt;
 	}
 
 	/**
@@ -1613,7 +1639,7 @@ final class Spoko_Content_MCP {
 	 * Path of a URL inside the media library (see media_path()), also when it is on the public media address;
 	 * cleaned as clean_media_path() does. null for any other URL.
 	 */
-	private static function library_file( string $url ) {
+	public static function library_file( string $url ) {
 		$path = self::media_path( $url );
 		if ( null === $path && '' !== self::public_media_base() ) {
 			$path = self::strip_media_base( $url, array( self::public_media_base() ) );
@@ -2077,6 +2103,7 @@ final class Spoko_Content_MCP {
 		}
 
 		self::collect_block_warnings( $tree, array(), $warnings );
+		self::collect_link_warnings( $content, $featured, $warnings );
 
 		$meta = array( self::CREATED_META => time() );
 		if ( '' !== $source_key ) {
@@ -2390,6 +2417,37 @@ final class Spoko_Content_MCP {
 	}
 
 	/**
+	 * create-draft's link and image check, internal links and media only (no HTTP, so creating stays fast): links to
+	 * posts that do not exist or are not public, deleted attachments, missing files, #fragments without a target.
+	 * Images already reported as image_not_in_library are not reported twice.
+	 *
+	 * @param string $content   The draft's content.
+	 * @param int    $thumbnail Its featured image.
+	 * @param array  $warnings  Collected warnings.
+	 */
+	private static function collect_link_warnings( string $content, int $thumbnail, array &$warnings ): void {
+		$known = array();
+		foreach ( $warnings as $warning ) {
+			if ( 'image_not_in_library' === $warning['code'] ) {
+				$known[ $warning['path'] ] = true;
+			}
+		}
+		foreach ( Spoko_Content_MCP_Links::problems( Spoko_Content_MCP_Links::check( $content, $thumbnail ) ) as $link ) {
+			// The image itself (its id or src) was reported already; its caption links and srcset were not.
+			if ( isset( $known[ $link['path'] ] ) && in_array( $link['attribute'], array( 'id', 'src' ), true ) ) {
+				continue;
+			}
+			$warnings[] = array(
+				'code'    => 'link_' . $link['result'],
+				'path'    => $link['path'],
+				'url'     => $link['url'],
+				'reason'  => $link['reason'],
+				'message' => Spoko_Content_MCP_Links::describe( $link ),
+			);
+		}
+	}
+
+	/**
 	 * Whether a URL points into the media library: under the uploads base, a media alias or the public media base
 	 * (the address link-images writes on headless sites), also as a root-relative path.
 	 */
@@ -2477,7 +2535,7 @@ final class Spoko_Content_MCP {
 	 * @param callable $write Receives the WP_Post and returns the result array or a WP_Error.
 	 * @return array|WP_Error
 	 */
-	private static function locked_write( array $input, callable $write ) {
+	public static function locked_write( array $input, callable $write ) {
 		$post_id = (int) $input['post_id'];
 		// A dry run saves nothing, so it takes no lock and never waits for one.
 		return self::with_lock(
@@ -2506,7 +2564,7 @@ final class Spoko_Content_MCP {
 	 * @param callable    $work Returns the result array or a WP_Error.
 	 * @return array|WP_Error
 	 */
-	private static function with_lock( $key, callable $work ) {
+	public static function with_lock( $key, callable $work ) {
 		$token = null === $key ? null : self::acquire_lock( $key );
 		if ( is_wp_error( $token ) ) {
 			return $token;
@@ -2607,7 +2665,7 @@ final class Spoko_Content_MCP {
 	 *
 	 * @return WP_Error|null
 	 */
-	private static function check_lock() {
+	public static function check_lock() {
 		if ( null === self::$lock ) {
 			return null;
 		}
@@ -3123,7 +3181,7 @@ final class Spoko_Content_MCP {
 	 *
 	 * @return string[]
 	 */
-	private static function find_problems( string $content, ?array $blocks = null ): array {
+	public static function find_problems( string $content, ?array $blocks = null ): array {
 		return self::describe_problems( self::structure( $content, $blocks ) );
 	}
 
@@ -3273,7 +3331,7 @@ final class Spoko_Content_MCP {
 		);
 	}
 
-	private static function hash( string $content ): string {
+	public static function hash( string $content ): string {
 		return md5( $content );
 	}
 
@@ -3284,10 +3342,17 @@ final class Spoko_Content_MCP {
 
 Spoko_Content_MCP::init();
 
+// The link check, and publishing (request-publish, publish-post, the request record find-posts reads).
+require_once __DIR__ . '/links.php';
+require_once __DIR__ . '/publishing.php';
+
 // The settings screen exists only in wp-admin; the settings themselves are read through Spoko_Content_MCP::setting().
 if ( is_admin() ) {
 	require_once __DIR__ . '/settings.php';
 	Spoko_Content_MCP_Settings::init( __FILE__ );
+	// The review page where a person approves a publish request (Posts → Agent requests).
+	require_once __DIR__ . '/review.php';
+	Spoko_Content_MCP_Review::init();
 }
 
 // The GitHub build updates itself from GitHub releases. The WordPress.org build ships without

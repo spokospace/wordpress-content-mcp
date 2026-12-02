@@ -27,7 +27,9 @@ function wp_generate_uuid4() { return bin2hex( random_bytes( 16 ) ); }
 function wp_cache_delete() {}
 function get_current_user_id() { return 7; }
 function sanitize_title( $s ) { return trim( preg_replace( '/[^a-z0-9]+/', '-', strtolower( $s ) ), '-' ); }
-function wp_get_upload_dir() { return array( 'baseurl' => 'https://cms.example.com/wp-content/uploads' ); }
+// The uploads folder is a temporary one, with the files the link check should find (see "Warnings").
+$GLOBALS['upload_basedir'] = sys_get_temp_dir() . '/spoko-create-draft-' . getmypid();
+function wp_get_upload_dir() { return array( 'baseurl' => 'https://cms.example.com/wp-content/uploads', 'basedir' => $GLOBALS['upload_basedir'] ); }
 function get_edit_post_link( $id, $context ) { return "https://cms.example.com/wp-admin/post.php?post=$id&action=edit"; }
 function get_preview_post_link( $post ) { return "https://cms.example.com/?p={$post->ID}&preview=true"; }
 function post_type_supports( $type, $feature ) { return 'thumbnail' === $feature; }
@@ -214,8 +216,32 @@ class Fake_WPDB {
 }
 $GLOBALS['wpdb'] = new Fake_WPDB();
 
+// The link check (links.php) reads the HTML with WordPress's HTML API, and maps URLs to posts and files.
+spl_autoload_register(
+	function ( $class ) {
+		foreach ( array( '/', '/html-api/' ) as $dir ) {
+			$file = ABSPATH . WPINC . $dir . 'class-' . strtolower( str_replace( '_', '-', $class ) ) . '.php';
+			if ( is_readable( $file ) ) {
+				require $file;
+				return;
+			}
+		}
+	}
+);
+function wp_parse_url( $url, $component = -1 ) { return parse_url( $url, $component ); }
+function url_to_postid( $url ) { return $GLOBALS['url_posts'][ $url ] ?? 0; }
+function get_attached_file( $id ) { return $GLOBALS['attached_files'][ $id ] ?? false; }
+function get_post_meta( $id, $key, $single = false ) { return $GLOBALS['posts'][ $id ]->meta[ $key ] ?? ''; }
+function _doing_it_wrong() {}
+function __( $s ) { return $s; }
+
 // Polyfills WordPress loads on older PHP (str_starts_with(), str_contains()), so the harness runs on PHP 7.4.
 require ABSPATH . WPINC . '/compat.php';
+foreach ( array( 'compat-utf8', 'utf8', 'html-api/html5-named-character-references' ) as $file ) {
+	if ( is_readable( ABSPATH . WPINC . "/$file.php" ) ) {
+		require_once ABSPATH . WPINC . "/$file.php";
+	}
+}
 require ABSPATH . WPINC . '/class-wp-block-parser-block.php';
 require ABSPATH . WPINC . '/class-wp-block-parser-frame.php';
 require ABSPATH . WPINC . '/class-wp-block-parser.php';
@@ -368,6 +394,24 @@ check( 'nothing inserted when terms are refused', $before === inserted_count() )
 // ---------------------------------------------------------------------------------------------------------
 
 add_post( 50, array( 'post_type' => 'attachment', 'post_status' => 'inherit', 'post_mime_type' => 'image/jpeg' ) );
+// Files on disk for the link check: attachment 50 and the library images used below.
+$files = array( '2026/12/a.jpg', '2026/12/no-id.jpg', '2026/12/public.jpg', '2026/12/relative.jpg' );
+foreach ( $files as $file ) {
+	@mkdir( dirname( $GLOBALS['upload_basedir'] . '/' . $file ), 0777, true );
+	touch( $GLOBALS['upload_basedir'] . '/' . $file );
+}
+register_shutdown_function(
+	function () use ( $files ) {
+		foreach ( $files as $file ) {
+			@unlink( $GLOBALS['upload_basedir'] . '/' . $file );
+		}
+		@rmdir( $GLOBALS['upload_basedir'] . '/2026/12' );
+		@rmdir( $GLOBALS['upload_basedir'] . '/2026' );
+		@rmdir( $GLOBALS['upload_basedir'] );
+	}
+);
+$GLOBALS['attached_files'][50]                   = $GLOBALS['upload_basedir'] . '/2026/12/a.jpg';
+$GLOBALS['posts'][50]->meta['_wp_attached_file'] = '2026/12/a.jpg';
 add_post( 51, array( 'post_type' => 'attachment', 'post_status' => 'inherit', 'post_mime_type' => 'application/pdf' ) );
 add_post( 52, array( 'post_type' => 'attachment', 'post_status' => 'inherit', 'post_mime_type' => 'image/png', 'post_parent' => 60 ) );
 $r = create( array( 'featured_media' => 50 ) );
@@ -465,6 +509,23 @@ foreach ( $r['warnings'] as $w ) {
 	$paths[] = $w['code'] . '@' . $w['path'];
 }
 check( 'unknown block and images outside the library, with outline paths', array( 'unknown_block@0', 'image_not_in_library@4', 'image_not_in_library@6.0' ) === $paths );
+
+// The link check (internal links and media only): a missing file, a link to a draft, a #fragment without a target.
+add_post( 60, array( 'post_type' => 'post', 'post_status' => 'draft' ) );
+$GLOBALS['url_posts']['https://cms.example.com/draft-post/'] = 60;
+$markup = $image( array( 'id' => 50 ), 'https://cms.example.com/wp-content/uploads/2026/12/a.jpg' ) . "
+
+"
+	. $image( (object) array(), 'https://cms.example.com/wp-content/uploads/2026/12/deleted.jpg' ) . "
+
+"
+	. para( '<a href="/draft-post/">draft</a> <a href="#nowhere">jump</a> <a href="https://elsewhere.example.org/">out</a> <a href="mailto:a@b.c">mail</a>' );
+$r     = create( array( 'markup' => $markup, 'dry_run' => true ) );
+$paths = array();
+foreach ( $r['warnings'] as $w ) {
+	$paths[] = $w['code'] . '@' . $w['path'];
+}
+check( 'link warnings: missing file, link to a draft, missing #fragment; external and mailto not reported', array( 'link_missing_file@2', 'link_not_public@4', 'link_broken@4' ) === $paths );
 
 $GLOBALS['filters']['spoko_content_mcp_media_base'] = function () { return 'https://img.example.com'; };
 $markup = $image( (object) array(), 'https://img.example.com/2026/12/public.jpg' ) . "
