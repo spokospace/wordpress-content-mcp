@@ -1,6 +1,6 @@
 # Hold an agent's edits to published posts for approval
 
-Issue: #9 · Status: accepted (H1–H8 decided by the owner, 2026-12-02; H2 after research); implementation waits for #27 phase 1b · Plugin version at writing: 2.6.1 ·
+Issue: #9 · Status: accepted (H1–H8 decided by the owner, 2026-12-02; H2 after research); #27 phase 1b merged (#55, #56); implementation on its own PR (`Closes #9`) · Plugin version at writing: 2.6.1 ·
 Builds on: `.ai/specs/2026-12-01-create-draft-from-markdown.md` (Q13: the review page approves #9's held edits) and
 `.ai/specs/2026-12-01-settings-screen-and-publishing.md` (settings resolution, review page under Posts)
 
@@ -161,10 +161,10 @@ screen ("Edits to published posts wait for approval"). It is independent of the 
 mode has chosen automation for new posts and may still want a person to approve changes to live ones (that is
 what the create-draft spec's "Relation to #9" says).
 
-**Default (H3).** Recommended: **off** when the plugin updates, so pipelines that edit live posts (link fixes,
-`replace-media` after an image swap) keep working; the release note and the settings screen offer it. A new install
-could default to on; H3 asks whether to split defaults that way (the settings resolution has no "new install"
-notion today; it would need an `installed_version` option).
+**Default (H3, decided).** **Off** for every site, so pipelines that edit live posts (link fixes, `replace-media`
+after an image swap) keep working; the settings screen offers it. The filter runs with `$post = null` when the tools
+are registered (it decides whether `discard-held-edit` is listed and whether the write tools' descriptions mention
+the hold) and with the post when a tool runs.
 
 ## 📝 Permissions: who may propose, who may approve (H4)
 
@@ -188,17 +188,27 @@ use the plugin's tools on live posts at all. With the hold on, the recommended r
 The settings screen's "Agent accounts" section (S4) adds `edit_published_posts` to its warning list when the hold
 is on: "This account can change published posts through the REST API without approval."
 
-H4 asks whether a Contributor-level account may propose edits to **other people's** live posts too (recommended:
-yes, it changes nothing until approved; alternative: only posts it authored).
+Decided (H4): a Contributor-level account may propose edits to **other people's** live posts too. `find-posts` lists
+the live posts such an account may propose edits to, as it lists the posts it may edit.
+
+**HTML filtering of a proposal.** WordPress filters the content of a user without `unfiltered_html` when that user
+saves (kses through `content_save_pre`). A held write saves nothing, and the approving person (often with
+`unfiltered_html`) would save it unfiltered. So the held content is run through `content_save_pre` as the agent's
+own save would be, before it is stored: a proposal never carries HTML its author could not have saved.
+
+**A post that stopped being live.** Permission is checked before the write; the write lock then reads the post
+again. If the hold no longer applies (a person moved the post to draft and there is no record) and the agent lacks
+`edit_post`, the write is refused with `cannot_edit` instead of saving live.
 
 ## 📝 Reads and later edits: content_hash semantics (stacking)
 
 While a post has a held edit, **for the agent the held version is the post**:
 
-- `get-outline`, `get-blocks`, `validate-post` return the held content, its paths and
-  `content_hash = md5( held content )`, plus a `held` object: `{ held: true, since, review_url, preview_link,
-  review: {state, comment}, live_changed: bool }`. Optional input `version: "live"` reads the live content instead
-  (read-only; its hash cannot be used for a write while a hold exists, `stale_hash` explains why).
+- `get-outline`, `get-blocks`, `validate-post` and `check-links` return the held content, its paths and
+  `content_hash = md5( held content )`, plus a `held` object only when the post has a held edit: `{ state: open |
+  sent_back, comment, since, updated, live_changed, review_url, preview_link }`. Optional input `version: "live"`
+  (get-outline, get-blocks, validate-post) reads the live content instead (read-only; its hash cannot be used for a
+  write while a hold exists, `stale_hash` explains why).
 - A write checks `expected_hash` against the held content, builds on it and stores the result back into the record
   (new `id`, new `updated`, the editor's user ID added). So edits **stack**: read, edit, read, edit, exactly as
   today, and two agents racing on the same held edit get `stale_hash` from the same lock as today.
@@ -206,8 +216,8 @@ While a post has a held edit, **for the agent the held version is the post**:
   for approval that would change nothing.
 - `set-featured-image` on a held post stores `thumbnail` in the record; `previous` reports the held value if there
   is one, else the live one.
-- `find-posts` adds `held_edit: true|false` per post and lists held edits in its `review` field (#27) with
-  `kind: "edit"`.
+- `find-posts` adds `held_edit` per post: the same object as `held`, or null. The `review` field stays what #27
+  made it (publish requests only), so a scheduled post can show both.
 
 Write results stay as today plus three fields, so an agent that ignores them keeps working:
 
@@ -220,7 +230,9 @@ revision_id: null    no revision yet: WordPress makes one when the edit is appro
 
 `saved: true` with `held: true` rather than `saved: false` (H7): a client that retries on `saved: false` would
 repeat the edit. The tool descriptions get one sentence: "On sites that hold edits to published posts, the result
-has held: true: tell the person and give them review_url; never open it yourself."
+has held: true: tell the person and give them review_url; never open it yourself." It is added to the
+`expected_hash` field's description only when the hold is on at registration, so a site with the switch off lists
+the same tools with the same text as before.
 
 `dry_run` on a held post validates against the held content and stores nothing, as today.
 
@@ -233,7 +245,8 @@ content (never the same object changed in place: WP_Query then caches the change
 for everyone), the `_thumbnail_id` read is swapped via `get_post_metadata` for that request only, and the response
 gets `X-Robots-Tag: noindex`, `nocache_headers()` and `DONOTCACHEPAGE`. For a published post `redirect_canonical`
 turns `is_preview` off without a preview nonce, so the plugin does not rely on `is_preview()`. Code that calls
-`get_post()` on its own (SEO plugins' meta descriptions) still sees the live content; the preview is for the body. No nonce in the link: the agent creates it and a person opens it,
+`get_post()` on its own (SEO plugins' meta descriptions) still sees the live content; the preview is for the body.
+No nonce in the link: the agent creates it and a person opens it,
 and nonces are per user; the capability check is the gate, and showing content changes nothing. A record ID that
 is no longer current shows the current held version with a notice, never the live one under a held label.
 
@@ -244,31 +257,38 @@ preview route.
 
 ## 📝 Approval: reuse the #27 review page (H5)
 
-Phase 1b of #27 (branch `claude/publishing-phase-1b-d52760`, in progress, nothing pushed at writing) builds the
-review page `wp-admin/admin.php?page=spoko-content-review&post=<id>` under Posts → "Agent requests", the request
-record `_spoko_content_mcp_publish_request`, the fingerprint check and `find-posts`' `review` field. #9 adds a second
-kind of request to that page, `edit`, and does not build its own:
+Phase 1b of #27 (merged in #55) built the review page `wp-admin/admin.php?page=spoko-content-review&post=<id>`
+under Posts → "Agent requests" (`review.php`, `Spoko_Content_MCP_Review`), its form handler (`admin-post.php`,
+action `spoko_content_review`, nonce per post) and the decisions in `Spoko_Content_MCP_Publishing::decide()`. #9 adds
+a second kind of request to that page and does not build its own:
 
+- **URL.** `…&post=<id>&kind=edit` shows the held edit; without `kind` the page shows the publish request as today.
+  A scheduled post can have both. The form posts `kind=edit`, and the handler sends those decisions to
+  `Spoko_Content_MCP_Held::decide()`.
+- **Who.** Approving a held edit needs `edit_post` on the post (for a live post: `edit_published_posts`, plus
+  `edit_others_posts` for someone else's), not `publish_post`: the post is already published. The submenu keeps its
+  `publish_posts` capability.
 - **Queue.** A held edit is an open request from the moment it exists; the agent does not have to call anything
-  else (H6). `request-publish` on a live post with a held edit only attaches a `note` for the reviewer (and is
-  refused on a live post without one: `nothing_held`).
+  else (H6). The list shows a second table, "Edits to published posts", the count bubble adds them, and the posts
+  list gets a "Review agent edit" row action. `request-publish` on a published or private post with a held edit
+  only attaches a `note` for the reviewer; on one without a held edit it stays `not_a_draft` as today.
 - **Page.** Title and status of the live post; who proposed it and when; the agent's note; the content diff
   live → held with `wp_text_diff()` (the same renderer as the core Revisions screen; it escapes the compared text, but its `title` arguments are printed raw, so they go through `esc_html()`), and the featured image
   before/after; the structure check of the held content; links to the preview and to the live post; a warning
   block when the live post changed since the hold started (next section).
-- **Approve and apply.** Under the post's lock: reload the post and the record, refuse when the record's `id` is
-  not the one the page showed (the agent edited meanwhile: the page reloads; the fingerprint rule of #27), refuse
+- **Approve and apply.** Under the post's lock: reload the post and the record, refuse when the record's `id`, the
+  live content hash or the live featured image is not what the page showed (fingerprint, as in #27), refuse
   when the live content changed and the person did not tick "Replace the changes made since" (below), then
   `wp_update_post( ID, wp_slash( content ) )` as the approving person, set or remove the thumbnail, delete the
-  record, and store `_spoko_content_mcp_applied` (agent user, record id, approver) on the new revision so the
-  revision list can say the text came from the agent. A save that WordPress refuses keeps the record.
+  record, and store `_spoko_content_mcp_applied` (agent user, record id, approver) on the new revision with
+  `update_metadata( 'post', … )` (`update_post_meta()` would write to the parent post), so the revision can say
+  the text came from the agent. A save that WordPress refuses keeps the record.
 - **Send back** with a comment: the record stays, `review.state = sent_back`; the agent sees the comment in its
   next read, edits further (which reopens the request) or discards.
 - **Discard**: deletes the record; the live post is untouched.
 
 Held edits do not expire (the 7-day TTL of publish requests does not apply): the record is the agent's work, and a
-stale one is visible in the queue with its age. H5 asks whether to wait for the #27 page or ship a smaller approve
-button first.
+stale one is visible in the queue with its age.
 
 ## 📝 Conflicts: a person edits the live post meanwhile
 
@@ -292,8 +312,9 @@ compared through `base_thumb` the same way.
 
 `spoko-content/discard-held-edit`: input `post_id`, `expected_hash` (of the held version), `dry_run`. Deletes the
 held record, under the post's lock; returns the live `content_hash` so the agent can start again from the live
-post. Annotations: `write( true )` (it throws away work). Registered only when the hold is on for at least one post
-type or some post still has a record. An agent needs it after `live_changed` or a send-back it cannot fix (H8:
+post. Annotations: `write( true )` (it throws away work). Registered when the hold is on at registration (filter with
+`$post = null`). A site that turns the switch off while records exist keeps them reviewable on the review page, where
+a person can discard them; the agent's writes to those posts still go to the record. An agent needs it after `live_changed` or a send-back it cannot fix (H8:
 recommended as a tool; alternative: only a person discards, on the review page).
 
 ## 📝 Other tools and paths that must know about the hold
@@ -306,7 +327,8 @@ recommended as a tool; alternative: only a person discards, on the review page).
 - `create-draft`: never live, never held.
 - `publish-post` / `request-publish` (#27) on a draft: unchanged. A draft with a held record (a person unpublished
   it while an edit waited) still routes through the hold, per the rule above.
-- Deleting a post deletes its meta, so the record goes with it; `uninstall` removes all records.
+- Deleting a post deletes its meta, so the record goes with it. The plugin has no uninstall routine today; records
+  of a removed plugin are inert protected meta.
 - Polylang, multisite: the record is per post and per site; nothing language-specific.
 
 ## 📝 What the README must promise
