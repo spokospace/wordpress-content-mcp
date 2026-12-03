@@ -3,6 +3,8 @@
  * The review page, where a person approves what an agent asked to publish: Posts → Agent requests lists the open
  * requests, and admin.php?page=spoko-content-review&post=<ID> shows one post as it would go live, with Approve and
  * Send back. The decision itself is Spoko_Content_MCP_Publishing::decide(), run under the approver's own rights.
+ * With &kind=edit the page shows an edit to a live post held for approval (held.php): the diff against the published
+ * content, Approve and apply, Send back and Discard, decided by Spoko_Content_MCP_Held::decide().
  *
  * Plain server-rendered admin, no JavaScript. Everything the agent wrote (title, excerpt, note) is escaped; the
  * content is shown only through the preview link, never inline.
@@ -36,6 +38,11 @@ final class Spoko_Content_MCP_Review {
 		'no_title'    => array( 'error', 'The post has no title, so nothing was published.' ),
 		'invalid_result' => array( 'error', 'The post has broken block structure, so nothing was published. Open it in the editor.' ),
 		'post_busy'   => array( 'warning', 'The post is being saved by someone else right now. Try again in a moment.' ),
+		'applied'        => array( 'success', 'Applied: the edit is saved to the published post, with a revision.' ),
+		'edit_sent_back' => array( 'success', 'Sent back: the edit stays held and the agent can read your comment.' ),
+		'discarded'      => array( 'success', 'Discarded: the published post is unchanged.' ),
+		'no_held'        => array( 'warning', 'This edit was already decided, or the agent changed it after you loaded this page. Review it again.' ),
+		'live_changed'   => array( 'warning', 'The published post changed after the agent started this edit. Tick the box to replace those changes, or send the edit back.' ),
 	);
 
 	public static function init(): void {
@@ -49,7 +56,7 @@ final class Spoko_Content_MCP_Review {
 	 * Posts → Agent requests, with a count of the requests the user can approve.
 	 */
 	public static function menu(): void {
-		$count = current_user_can( 'publish_posts' ) ? count( self::open_requests() ) : 0;
+		$count = current_user_can( 'publish_posts' ) ? count( self::open_requests() ) + count( self::open_edits() ) : 0;
 		$label = __( 'Agent requests', 'spoko-content-mcp' );
 		if ( $count ) {
 			$label .= sprintf( ' <span class="awaiting-mod count-%1$d"><span class="pending-count">%1$d</span></span>', $count );
@@ -69,6 +76,9 @@ final class Spoko_Content_MCP_Review {
 		if ( Spoko_Content_MCP_Publishing::is_open( $request ) && Spoko_Content_MCP_Publishing::can_approve( $post->ID ) ) {
 			$actions['spoko_content_review'] = '<a href="' . esc_url( Spoko_Content_MCP_Publishing::review_url( $post->ID ) ) . '">' . esc_html__( 'Review agent request', 'spoko-content-mcp' ) . '</a>';
 		}
+		if ( Spoko_Content_MCP_Held::get( $post->ID ) && Spoko_Content_MCP_Held::can_approve( $post->ID ) ) {
+			$actions['spoko_content_review_edit'] = '<a href="' . esc_url( Spoko_Content_MCP_Held::review_url( $post->ID ) ) . '">' . esc_html__( 'Review agent edit', 'spoko-content-mcp' ) . '</a>';
+		}
 		return $actions;
 	}
 
@@ -80,31 +90,65 @@ final class Spoko_Content_MCP_Review {
 	public static function open_requests(): array {
 		// The menu counts them on every admin page, and the list shows them: one query per request.
 		static $open = null;
-		if ( null !== $open ) {
-			return $open;
-		}
-		$posts = get_posts(
-			array(
-				'post_type'      => Spoko_Content_MCP::post_types(),
-				'post_status'    => array( 'draft', 'pending', 'future' ),
-				// phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- one indexed meta_key lookup.
-				'meta_key'       => Spoko_Content_MCP_Publishing::REQUEST_META,
-				'posts_per_page' => 100,
-				'orderby'                => 'modified',
-				'no_found_rows'          => true,
-				'update_post_term_cache' => false,
-				'lang'                   => '', // Polylang: every language.
-			)
-		);
-		$open  = array_values(
-			array_filter(
-				$posts,
+		if ( null === $open ) {
+			$open = self::posts_with_meta(
+				Spoko_Content_MCP_Publishing::REQUEST_META,
+				array( 'draft', 'pending', 'future' ),
 				static function ( $post ) {
 					return Spoko_Content_MCP_Publishing::is_open( Spoko_Content_MCP_Publishing::get_request( $post->ID ) ) && Spoko_Content_MCP_Publishing::can_approve( $post->ID );
 				}
+			);
+		}
+		return $open;
+	}
+
+	/**
+	 * Posts with a held edit (held.php) the current user can decide on. The menu counts them on every admin page,
+	 * so the records themselves (up to 512 KB each) are not loaded here.
+	 *
+	 * @return WP_Post[]
+	 */
+	public static function open_edits(): array {
+		static $open = null;
+		if ( null === $open ) {
+			$open = self::posts_with_meta(
+				Spoko_Content_MCP_Held::META,
+				array( 'publish', 'private', 'future', 'draft', 'pending' ),
+				static function ( $post ) {
+					return Spoko_Content_MCP_Held::can_approve( $post->ID );
+				},
+				false
+			);
+		}
+		return $open;
+	}
+
+	/**
+	 * Up to 100 posts of the plugin's types and these statuses that have the meta key, newest change first, that
+	 * $keep accepts.
+	 *
+	 * @param string   $meta_key   Meta key.
+	 * @param string[] $statuses   Post statuses.
+	 * @param callable $keep       Receives a WP_Post, returns bool.
+	 * @param bool     $meta_cache Whether to load the posts' meta ($keep reads it).
+	 * @return WP_Post[]
+	 */
+	private static function posts_with_meta( string $meta_key, array $statuses, callable $keep, bool $meta_cache = true ): array {
+		$posts = get_posts(
+			array(
+				'post_type'              => Spoko_Content_MCP::post_types(),
+				'post_status'            => $statuses,
+				// phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- one indexed meta_key lookup.
+				'meta_key'               => $meta_key,
+				'posts_per_page'         => 100,
+				'orderby'                => 'modified',
+				'no_found_rows'          => true,
+				'update_post_term_cache' => false,
+				'update_post_meta_cache' => $meta_cache,
+				'lang'                   => '', // Polylang: every language.
 			)
 		);
-		return $open;
+		return array_values( array_filter( $posts, $keep ) );
 	}
 
 	/**
@@ -116,6 +160,9 @@ final class Spoko_Content_MCP_Review {
 	public static function handle( array $data ): string {
 		$post_id = isset( $data['post'] ) ? absint( $data['post'] ) : 0;
 		check_admin_referer( self::ACTION . '_' . $post_id );
+		if ( 'edit' === ( $data['kind'] ?? '' ) ) {
+			return self::handle_edit( $post_id, $data );
+		}
 		if ( ! Spoko_Content_MCP_Publishing::can_approve( $post_id ) ) {
 			wp_die( esc_html__( 'Sorry, you are not allowed to publish this post.', 'spoko-content-mcp' ), 403 );
 		}
@@ -129,8 +176,31 @@ final class Spoko_Content_MCP_Review {
 				'comment'     => (string) ( $data['comment'] ?? '' ),
 			)
 		);
+		return self::outcome_url( $outcome, Spoko_Content_MCP_Publishing::review_url( $post_id ) );
+	}
+
+	/**
+	 * The review page URL with a decision's outcome code, which render_notice() shows.
+	 *
+	 * @param string|WP_Error $outcome The outcome code, or the error.
+	 * @param string          $url     The review page URL.
+	 */
+	private static function outcome_url( $outcome, string $url ): string {
 		$code = is_wp_error( $outcome ) ? $outcome->get_error_code() : $outcome;
-		return add_query_arg( 'spoko_review', rawurlencode( $code ), Spoko_Content_MCP_Publishing::review_url( $post_id ) );
+		return add_query_arg( 'spoko_review', rawurlencode( $code ), $url );
+	}
+
+	/**
+	 * A decision on a held edit (the nonce is checked): apply, send back or discard. decide() checks the person's
+	 * rights and reads record_id, fingerprint, replace_live and comment from the form.
+	 *
+	 * @param int   $post_id Post.
+	 * @param array $data    The posted form (unslashed).
+	 * @return string The held edit's review page URL with the outcome.
+	 */
+	private static function handle_edit( int $post_id, array $data ): string {
+		$outcome = Spoko_Content_MCP_Held::decide( $post_id, isset( $data['decision'] ) ? sanitize_key( $data['decision'] ) : '', $data );
+		return self::outcome_url( $outcome, Spoko_Content_MCP_Held::review_url( $post_id ) );
 	}
 
 	/**
@@ -145,8 +215,12 @@ final class Spoko_Content_MCP_Review {
 	public static function render(): void {
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- a read-only view; the form carries a nonce.
 		$post_id = isset( $_GET['post'] ) ? absint( $_GET['post'] ) : 0;
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- a read-only view.
+		$kind = isset( $_GET['kind'] ) ? sanitize_key( $_GET['kind'] ) : '';
 		echo '<div class="wrap">';
-		if ( $post_id ) {
+		if ( $post_id && 'edit' === $kind ) {
+			self::render_held_review( $post_id );
+		} elseif ( $post_id ) {
 			self::render_review( $post_id );
 		} else {
 			self::render_list();
@@ -157,6 +231,7 @@ final class Spoko_Content_MCP_Review {
 	private static function render_list(): void {
 		echo '<h1>' . esc_html__( 'Agent requests', 'spoko-content-mcp' ) . '</h1>';
 		echo '<p>' . esc_html__( 'Posts an AI agent prepared and asked to publish. Nothing goes live until someone approves it here.', 'spoko-content-mcp' ) . '</p>';
+		self::render_held_list();
 		$posts = self::open_requests();
 		if ( ! $posts ) {
 			echo '<p>' . esc_html__( 'No open requests.', 'spoko-content-mcp' ) . '</p>';
@@ -207,11 +282,9 @@ final class Spoko_Content_MCP_Review {
 			$names = wp_get_post_terms( $post_id, $taxonomy, array( 'fields' => 'names' ) );
 			return is_array( $names ) && $names ? implode( ', ', $names ) : '—';
 		};
-		$problem = Spoko_Content_MCP::find_problems( (string) $post->post_content );
 		?>
 		<table class="form-table" role="presentation">
-			<tr><th scope="row"><?php esc_html_e( 'Title', 'spoko-content-mcp' ); ?></th><td><strong><?php echo esc_html( $post->post_title ); ?></strong></td></tr>
-			<tr><th scope="row"><?php esc_html_e( 'Status', 'spoko-content-mcp' ); ?></th><td><?php echo esc_html( self::status_label( $post->post_status ) ); ?></td></tr>
+			<?php self::render_post_rows( $post ); ?>
 			<tr><th scope="row"><?php esc_html_e( 'Slug', 'spoko-content-mcp' ); ?></th><td><code><?php echo esc_html( '' === $post->post_name ? sanitize_title( $post->post_title ) : $post->post_name ); ?></code></td></tr>
 			<tr><th scope="row"><?php esc_html_e( 'Excerpt', 'spoko-content-mcp' ); ?></th><td><?php echo esc_html( '' === $post->post_excerpt ? '—' : $post->post_excerpt ); ?></td></tr>
 			<?php if ( 'post' === $post->post_type ) : ?>
@@ -227,12 +300,14 @@ final class Spoko_Content_MCP_Review {
 				<td>
 					<a class="button" href="<?php echo esc_url( (string) get_preview_post_link( $post ) ); ?>" target="_blank" rel="noopener"><?php esc_html_e( 'Preview', 'spoko-content-mcp' ); ?></a>
 					<a class="button" href="<?php echo esc_url( (string) get_edit_post_link( $post_id, 'raw' ) ); ?>"><?php esc_html_e( 'Open in the editor', 'spoko-content-mcp' ); ?></a>
-					<?php self::render_revisions_link( $post_id ); ?>
-					<p class="description"><?php echo $problem ? esc_html( __( 'Broken block structure:', 'spoko-content-mcp' ) . ' ' . implode( ' | ', $problem ) ) : esc_html__( 'Block structure: no problems.', 'spoko-content-mcp' ); ?></p>
+					<?php
+					self::render_revisions_link( $post_id );
+					self::render_structure( (string) $post->post_content );
+					?>
 				</td>
 			</tr>
 			<tr><th scope="row"><?php esc_html_e( 'Requested by', 'spoko-content-mcp' ); ?></th><td><?php echo esc_html( self::by( (int) $request['user'], (int) $request['requested'] ) ); ?></td></tr>
-			<tr><th scope="row"><?php esc_html_e( 'Agent note', 'spoko-content-mcp' ); ?></th><td><?php echo '' === $request['note'] ? '—' : nl2br( esc_html( $request['note'] ) ); ?></td></tr>
+			<?php self::render_note_row( (string) $request['note'] ); ?>
 			<tr><th scope="row"><?php esc_html_e( 'Asked for', 'spoko-content-mcp' ); ?></th><td><?php echo esc_html( self::goes_live( $request ) ); ?></td></tr>
 		</table>
 
@@ -249,12 +324,15 @@ final class Spoko_Content_MCP_Review {
 			$date = get_date_from_gmt( $request['date_gmt'], 'Y-m-d\TH:i' );
 		}
 		?>
-		<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
-			<?php wp_nonce_field( self::ACTION . '_' . $post_id ); ?>
-			<input type="hidden" name="action" value="<?php echo esc_attr( self::ACTION ); ?>">
-			<input type="hidden" name="post" value="<?php echo esc_attr( (string) $post_id ); ?>">
-			<input type="hidden" name="request_id" value="<?php echo esc_attr( $request['id'] ); ?>">
-			<input type="hidden" name="fingerprint" value="<?php echo esc_attr( Spoko_Content_MCP_Publishing::fingerprint( $post, $request ) ); ?>">
+		<?php
+		self::render_form_start(
+			$post_id,
+			array(
+				'request_id'  => $request['id'],
+				'fingerprint' => Spoko_Content_MCP_Publishing::fingerprint( $post, $request ),
+			)
+		);
+		?>
 			<h2><?php esc_html_e( 'Decision', 'spoko-content-mcp' ); ?></h2>
 			<table class="form-table" role="presentation">
 				<?php if ( 'publish' === $request['action'] ) : ?>
@@ -274,13 +352,7 @@ final class Spoko_Content_MCP_Review {
 						</td>
 					</tr>
 				<?php endif; ?>
-				<tr>
-					<th scope="row"><label for="spoko-review-comment"><?php esc_html_e( 'Comment for the agent', 'spoko-content-mcp' ); ?></label></th>
-					<td>
-						<textarea id="spoko-review-comment" name="comment" rows="3" cols="60" maxlength="1000"></textarea>
-						<p class="description"><?php esc_html_e( 'Used when you send the post back: what to change.', 'spoko-content-mcp' ); ?></p>
-					</td>
-				</tr>
+				<?php self::render_comment_row( __( 'Used when you send the post back: what to change.', 'spoko-content-mcp' ) ); ?>
 			</table>
 			<p class="submit">
 				<button type="submit" name="decision" value="approve" class="button button-primary">
@@ -296,6 +368,222 @@ final class Spoko_Content_MCP_Review {
 				<button type="submit" name="decision" value="recheck" class="button-link"><?php esc_html_e( 'Check links again', 'spoko-content-mcp' ); ?></button>
 			</p>
 		</form>
+		<?php
+	}
+
+	/**
+	 * The table of edits to live posts held for approval; nothing when there are none.
+	 */
+	private static function render_held_list(): void {
+		$posts = self::open_edits();
+		if ( ! $posts ) {
+			return;
+		}
+		?>
+		<h2><?php esc_html_e( 'Edits to published posts', 'spoko-content-mcp' ); ?></h2>
+		<table class="widefat striped" style="max-width:60rem;margin-bottom:2em">
+			<thead>
+				<tr>
+					<th scope="col"><?php esc_html_e( 'Title', 'spoko-content-mcp' ); ?></th>
+					<th scope="col"><?php esc_html_e( 'Proposed by', 'spoko-content-mcp' ); ?></th>
+					<th scope="col"><?php esc_html_e( 'State', 'spoko-content-mcp' ); ?></th>
+				</tr>
+			</thead>
+			<tbody>
+				<?php
+				foreach ( $posts as $post ) :
+					$record = Spoko_Content_MCP_Held::get( $post->ID );
+					if ( ! $record ) {
+						continue;
+					}
+					?>
+					<tr>
+						<td><a href="<?php echo esc_url( Spoko_Content_MCP_Held::review_url( $post->ID ) ); ?>"><strong><?php echo esc_html( '' === $post->post_title ? __( '(no title)', 'spoko-content-mcp' ) : $post->post_title ); ?></strong></a></td>
+						<td><?php echo esc_html( self::by( $record['author'], $record['updated'] ) ); ?></td>
+						<td><?php echo esc_html( self::held_state( $record, Spoko_Content_MCP_Held::live_changed( $post, $record ) ) ); ?></td>
+					</tr>
+				<?php endforeach; ?>
+			</tbody>
+		</table>
+		<?php
+	}
+
+	/**
+	 * One held edit: what it changes against the published post, and the decision form.
+	 */
+	private static function render_held_review( int $post_id ): void {
+		if ( ! Spoko_Content_MCP_Held::can_approve( $post_id ) ) {
+			wp_die( esc_html__( 'Sorry, you are not allowed to edit this post.', 'spoko-content-mcp' ), 403 );
+		}
+		$post   = get_post( $post_id );
+		$record = $post ? Spoko_Content_MCP_Held::get( $post_id ) : null;
+		echo '<h1>' . esc_html__( 'Review agent edit', 'spoko-content-mcp' ) . '</h1>';
+		self::render_notice();
+		if ( ! $record ) {
+			echo '<p>' . esc_html__( 'This post has no edit waiting for approval.', 'spoko-content-mcp' ) . '</p>';
+			return;
+		}
+		$changed = Spoko_Content_MCP_Held::live_changed( $post, $record );
+		?>
+		<p><?php esc_html_e( 'An AI agent proposed this change to a published post. The published post stays as it is until you approve the change here.', 'spoko-content-mcp' ); ?></p>
+		<table class="form-table" role="presentation">
+			<?php self::render_post_rows( $post ); ?>
+			<tr><th scope="row"><?php esc_html_e( 'Proposed by', 'spoko-content-mcp' ); ?></th><td><?php echo esc_html( self::by( $record['author'], $record['created'] ) ); ?></td></tr>
+			<tr><th scope="row"><?php esc_html_e( 'Last change', 'spoko-content-mcp' ); ?></th><td><?php echo esc_html( self::by( $record['updated_by'], $record['updated'] ) ); ?></td></tr>
+			<?php self::render_note_row( (string) $record['note'] ); ?>
+			<tr><th scope="row"><?php esc_html_e( 'State', 'spoko-content-mcp' ); ?></th><td><?php echo esc_html( self::held_state( $record, $changed ) ); ?></td></tr>
+			<?php if ( array_key_exists( 'thumbnail', $record ) ) : ?>
+				<tr>
+					<th scope="row"><?php esc_html_e( 'Featured image', 'spoko-content-mcp' ); ?></th>
+					<td>
+						<?php echo has_post_thumbnail( $post ) ? get_the_post_thumbnail( $post, 'thumbnail' ) : '—'; ?>
+						&rarr;
+						<?php echo $record['thumbnail'] ? wp_get_attachment_image( (int) $record['thumbnail'], 'thumbnail' ) : esc_html__( '(removed)', 'spoko-content-mcp' ); ?>
+					</td>
+				</tr>
+			<?php endif; ?>
+			<tr>
+				<th scope="row"><?php esc_html_e( 'Content', 'spoko-content-mcp' ); ?></th>
+				<td>
+					<a class="button" href="<?php echo esc_url( Spoko_Content_MCP_Held::preview_link( $post, $record ) ); ?>" target="_blank" rel="noopener"><?php esc_html_e( 'Preview the edit', 'spoko-content-mcp' ); ?></a>
+					<a class="button" href="<?php echo esc_url( (string) get_permalink( $post ) ); ?>" target="_blank" rel="noopener"><?php esc_html_e( 'View the published post', 'spoko-content-mcp' ); ?></a>
+					<?php
+					self::render_revisions_link( $post_id );
+					self::render_structure( (string) $record['content'] );
+					?>
+				</td>
+			</tr>
+		</table>
+
+		<h2><?php esc_html_e( 'Changes to the content', 'spoko-content-mcp' ); ?></h2>
+		<?php
+		$diff = wp_text_diff(
+			(string) $post->post_content,
+			(string) $record['content'],
+			array(
+				// wp_text_diff() prints these as they are.
+				'title_left'  => esc_html__( 'Published', 'spoko-content-mcp' ),
+				'title_right' => esc_html__( 'Held edit', 'spoko-content-mcp' ),
+			)
+		);
+		// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- wp_text_diff() escapes both texts; the titles are escaped above.
+		echo '' === $diff ? '<p>' . esc_html__( 'No change to the content.', 'spoko-content-mcp' ) . '</p>' : $diff;
+
+		if ( $changed ) {
+			echo '<div class="notice notice-warning inline"><p>';
+			echo esc_html(
+				sprintf(
+					/* translators: %s: user and time */
+					__( 'The published post changed after the agent started this edit (last saved by %s). Approving replaces those changes; Compare revisions shows them.', 'spoko-content-mcp' ),
+					self::by( (int) get_post_meta( $post_id, '_edit_last', true ), (int) strtotime( $post->post_modified_gmt . ' UTC' ) )
+				)
+			);
+			echo '</p></div>';
+		}
+		?>
+		<?php
+		self::render_form_start(
+			$post_id,
+			array(
+				'kind'        => 'edit',
+				'record_id'   => (string) $record['id'],
+				'fingerprint' => Spoko_Content_MCP_Held::fingerprint( $post, $record ),
+			)
+		);
+		?>
+			<h2><?php esc_html_e( 'Decision', 'spoko-content-mcp' ); ?></h2>
+			<table class="form-table" role="presentation">
+				<?php if ( $changed ) : ?>
+					<tr>
+						<th scope="row"><?php esc_html_e( 'Changes made since', 'spoko-content-mcp' ); ?></th>
+						<td><label><input type="checkbox" name="replace_live" value="1"> <?php esc_html_e( 'Replace the changes made to the published post since this edit started', 'spoko-content-mcp' ); ?></label></td>
+					</tr>
+				<?php endif; ?>
+				<?php self::render_comment_row( __( 'Used when you send the edit back: what to change.', 'spoko-content-mcp' ) ); ?>
+			</table>
+			<p class="submit">
+				<button type="submit" name="decision" value="apply" class="button button-primary"><?php esc_html_e( 'Approve and apply', 'spoko-content-mcp' ); ?></button>
+				<button type="submit" name="decision" value="send_back" class="button"><?php esc_html_e( 'Send back', 'spoko-content-mcp' ); ?></button>
+				<button type="submit" name="decision" value="discard" class="button-link button-link-delete"><?php esc_html_e( 'Discard the edit', 'spoko-content-mcp' ); ?></button>
+			</p>
+		</form>
+		<?php
+	}
+
+	/**
+	 * "Waiting", "Sent back" or "Published post changed since" for a held edit.
+	 *
+	 * @param array $record  The held edit.
+	 * @param bool  $changed Whether the live post changed since it started (Spoko_Content_MCP_Held::live_changed()).
+	 */
+	private static function held_state( array $record, bool $changed ): string {
+		if ( $changed ) {
+			return __( 'Waiting; the published post changed since', 'spoko-content-mcp' );
+		}
+		if ( 'sent_back' === $record['review']['state'] ) {
+			return __( 'Sent back', 'spoko-content-mcp' ) . ( '' === $record['review']['comment'] ? '' : ': ' . $record['review']['comment'] );
+		}
+		return __( 'Waiting for approval', 'spoko-content-mcp' );
+	}
+
+	/**
+	 * The Title and Status rows of a review page.
+	 *
+	 * @param WP_Post $post The post.
+	 */
+	private static function render_post_rows( $post ): void {
+		?>
+		<tr><th scope="row"><?php esc_html_e( 'Title', 'spoko-content-mcp' ); ?></th><td><strong><?php echo esc_html( $post->post_title ); ?></strong></td></tr>
+		<tr><th scope="row"><?php esc_html_e( 'Status', 'spoko-content-mcp' ); ?></th><td><?php echo esc_html( self::status_label( $post->post_status ) ); ?></td></tr>
+		<?php
+	}
+
+	private static function render_note_row( string $note ): void {
+		?>
+		<tr><th scope="row"><?php esc_html_e( 'Agent note', 'spoko-content-mcp' ); ?></th><td><?php echo '' === $note ? '—' : nl2br( esc_html( $note ) ); ?></td></tr>
+		<?php
+	}
+
+	/**
+	 * The block structure check of the content the person would approve.
+	 */
+	private static function render_structure( string $content ): void {
+		$problem = Spoko_Content_MCP::find_problems( $content );
+		echo '<p class="description">' . ( $problem ? esc_html( __( 'Broken block structure:', 'spoko-content-mcp' ) . ' ' . implode( ' | ', $problem ) ) : esc_html__( 'Block structure: no problems.', 'spoko-content-mcp' ) ) . '</p>';
+	}
+
+	/**
+	 * Opens the decision form: its nonce, the admin-post action, the post and the hidden fields.
+	 *
+	 * @param int   $post_id Post.
+	 * @param array $hidden  Hidden field name => value.
+	 */
+	private static function render_form_start( int $post_id, array $hidden ): void {
+		echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">';
+		wp_nonce_field( self::ACTION . '_' . $post_id );
+		$fields = array(
+			'action' => self::ACTION,
+			'post'   => (string) $post_id,
+		) + $hidden;
+		foreach ( $fields as $name => $value ) {
+			echo '<input type="hidden" name="' . esc_attr( $name ) . '" value="' . esc_attr( (string) $value ) . '">';
+		}
+	}
+
+	/**
+	 * The "Comment for the agent" row of a decision form.
+	 *
+	 * @param string $description What the comment is for (translated).
+	 */
+	private static function render_comment_row( string $description ): void {
+		?>
+		<tr>
+			<th scope="row"><label for="spoko-review-comment"><?php esc_html_e( 'Comment for the agent', 'spoko-content-mcp' ); ?></label></th>
+			<td>
+				<textarea id="spoko-review-comment" name="comment" rows="3" cols="60" maxlength="1000"></textarea>
+				<p class="description"><?php echo esc_html( $description ); ?></p>
+			</td>
+		</tr>
 		<?php
 	}
 
@@ -351,9 +639,9 @@ final class Spoko_Content_MCP_Review {
 	 * A link to WordPress's revisions screen, which shows the diff against earlier versions.
 	 */
 	private static function render_revisions_link( int $post_id ): void {
-		$revisions = wp_get_post_revisions( $post_id, array( 'posts_per_page' => 1 ) );
-		if ( $revisions ) {
-			$url = admin_url( 'revision.php?revision=' . (int) array_key_first( $revisions ) );
+		$revision = Spoko_Content_MCP::latest_revision_id( $post_id );
+		if ( $revision ) {
+			$url = admin_url( 'revision.php?revision=' . $revision );
 			echo ' <a class="button" href="' . esc_url( $url ) . '">' . esc_html__( 'Compare revisions', 'spoko-content-mcp' ) . '</a>';
 		}
 	}

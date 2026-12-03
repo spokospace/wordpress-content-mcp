@@ -79,6 +79,12 @@ final class Spoko_Content_MCP {
 			'filter'   => 'spoko_content_mcp_publish_mode',
 			'default'  => 'approval',
 		),
+		// Hold edits to published, private and scheduled posts for approval (Spoko_Content_MCP_Held::enabled()).
+		'hold_live_edits' => array(
+			'constant' => 'SPOKO_CONTENT_MCP_HOLD_LIVE_EDITS',
+			'filter'   => 'spoko_content_mcp_hold_live_edits',
+			'default'  => false,
+		),
 	);
 
 	/**
@@ -252,9 +258,16 @@ final class Spoko_Content_MCP {
 			'description' => 'Block path from get-outline, e.g. "12" or "12.0.3".',
 			'pattern'     => '^[0-9]+(\.[0-9]+)*$',
 		);
-		$hash = array(
+		$holds = Spoko_Content_MCP_Held::enabled();
+		$hash  = array(
 			'type'        => 'string',
-			'description' => 'content_hash from the latest read of this post. The write is refused if the post changed since.',
+			'description' => 'content_hash from the latest read of this post. The write is refused if the post changed since.'
+				. ( $holds ? ' This site holds edits to published posts for approval: then the result has held: true, the published post is unchanged, and reads return the held version. Tell the person and give them review_url; never open it yourself.' : '' ),
+		);
+		$version = array(
+			'type'        => 'string',
+			'enum'        => array( 'held', 'live' ),
+			'description' => 'For a post with an edit held for approval: "held" (default) reads the held version, which writes build on; "live" reads the published content (its content_hash cannot be used for writes).',
 		);
 		$markup = array(
 			'type'        => 'string',
@@ -331,6 +344,7 @@ final class Spoko_Content_MCP {
 							'maximum'     => 10,
 						),
 						'from_path' => array_merge( $path, array( 'description' => 'Only list the subtree under this path.' ) ),
+						'version'   => $version,
 					),
 					'required'   => array( 'post_id' ),
 				),
@@ -351,6 +365,7 @@ final class Spoko_Content_MCP {
 							'minItems' => 1,
 							'maxItems' => 20,
 						),
+						'version' => $version,
 					),
 					'required'   => array( 'post_id', 'paths' ),
 				),
@@ -538,7 +553,10 @@ final class Spoko_Content_MCP {
 				'description'         => 'Check a post for broken block structure: stray freeform HTML between blocks and unbalanced block comments.',
 				'input_schema'        => array(
 					'type'       => 'object',
-					'properties' => array( 'post_id' => $post_id ),
+					'properties' => array(
+						'post_id' => $post_id,
+						'version' => $version,
+					),
 					'required'   => array( 'post_id' ),
 				),
 				'execute_callback'    => array( __CLASS__, 'validate_post' ),
@@ -700,6 +718,29 @@ final class Spoko_Content_MCP {
 			);
 		}
 
+		if ( $holds ) {
+			$abilities['spoko-content/discard-held-edit'] = array(
+				'label'               => 'Discard a held edit',
+				'description'         => 'Throw away the edit held for approval on a published post (read its content_hash with get-outline first). The published post is not touched; the response has its content_hash, so you can start again from it. Use it after held.live_changed (a person changed the published post meanwhile) or when the person sent the edit back and it cannot be fixed.',
+				'input_schema'        => array(
+					'type'                 => 'object',
+					'properties'           => array(
+						'post_id'       => $post_id,
+						'expected_hash' => array(
+							'type'        => 'string',
+							'description' => 'content_hash of the held version, from the latest read.',
+						),
+						'dry_run'       => $dry_run,
+					),
+					'required'             => array( 'post_id', 'expected_hash' ),
+					'additionalProperties' => false,
+				),
+				'execute_callback'    => array( 'Spoko_Content_MCP_Held', 'discard' ),
+				'permission_callback' => array( __CLASS__, 'can_edit_input_post' ),
+				'meta'                => array( 'annotations' => self::write( true ) ),
+			);
+		}
+
 		return $abilities + Spoko_Content_MCP_Publishing::abilities();
 	}
 
@@ -789,14 +830,22 @@ final class Spoko_Content_MCP {
 	}
 
 	/**
-	 * Permission check for abilities that take a post_id.
+	 * Permission check for abilities that take a post_id: edit_post, or, when the post's edits are held for approval,
+	 * the right to propose one (Spoko_Content_MCP_Held::can_propose(), a Contributor is enough).
 	 *
 	 * @param array $input Ability input.
 	 * @return bool
 	 */
 	public static function can_edit_input_post( $input = array() ): bool {
-		$post_id = isset( $input['post_id'] ) ? (int) $input['post_id'] : 0;
-		return $post_id > 0 && current_user_can( 'edit_post', $post_id );
+		return self::can_work_on( isset( $input['post_id'] ) ? (int) $input['post_id'] : 0 );
+	}
+
+	/**
+	 * Whether the current user may read and edit a post through the tools: edit_post, or the right to propose a held
+	 * edit to it.
+	 */
+	public static function can_work_on( int $post_id ): bool {
+		return $post_id > 0 && ( current_user_can( 'edit_post', $post_id ) || Spoko_Content_MCP_Held::can_propose( $post_id ) );
 	}
 
 	/**
@@ -872,7 +921,7 @@ final class Spoko_Content_MCP {
 
 		$results = array();
 		foreach ( get_posts( $args ) as $post ) {
-			if ( ! current_user_can( 'edit_post', $post->ID ) ) {
+			if ( ! self::can_work_on( $post->ID ) ) {
 				continue;
 			}
 			$results[] = array(
@@ -890,6 +939,8 @@ final class Spoko_Content_MCP {
 				'featured_media' => (int) get_post_thumbnail_id( $post ),
 				// The latest publish request (request-publish) and what became of it; null when there was none.
 				'review'         => Spoko_Content_MCP_Publishing::review_field( $post->ID ),
+				// The edit held for approval (Spoko_Content_MCP_Held::field()); null when there is none.
+				'held_edit'      => Spoko_Content_MCP_Held::field( $post->ID ),
 			);
 		}
 
@@ -919,7 +970,7 @@ final class Spoko_Content_MCP {
 	 * @return array|WP_Error
 	 */
 	public static function get_outline( $input = array() ) {
-		$post = self::load_post( $input );
+		$post = self::read_post( $input );
 		if ( is_wp_error( $post ) ) {
 			return $post;
 		}
@@ -938,11 +989,39 @@ final class Spoko_Content_MCP {
 			$blocks = $block['innerBlocks'];
 		}
 
-		return array(
-			'post_id'      => $post->ID,
-			'title'        => get_the_title( $post ),
-			'content_hash' => self::hash( $post->post_content ),
-			'blocks'       => self::outline( $blocks, $prefix, $max_depth ),
+		return self::read_result(
+			$post,
+			array(
+				'title'  => get_the_title( $post ),
+				'blocks' => self::outline( $blocks, $prefix, $max_depth ),
+			)
+		);
+	}
+
+	/**
+	 * The post a read tool works on: the held version when it has one, unless the input asks for version "live".
+	 *
+	 * @param array $input Ability input.
+	 * @return WP_Post|WP_Error
+	 */
+	private static function read_post( array $input ) {
+		$post = self::load_post( $input );
+		return is_wp_error( $post ) ? $post : Spoko_Content_MCP_Held::view( $post, $input );
+	}
+
+	/**
+	 * A read tool's result: post_id, content_hash, the tool's own fields, and held when the post has a held edit.
+	 *
+	 * @param WP_Post $post   The post read_post() returned.
+	 * @param array   $fields The tool's fields.
+	 */
+	private static function read_result( $post, array $fields ): array {
+		return Spoko_Content_MCP_Held::annotate(
+			array(
+				'post_id'      => $post->ID,
+				'content_hash' => self::hash( $post->post_content ),
+			) + $fields,
+			$post->ID
 		);
 	}
 
@@ -951,7 +1030,7 @@ final class Spoko_Content_MCP {
 	 * @return array|WP_Error
 	 */
 	public static function get_blocks( $input = array() ) {
-		$post = self::load_post( $input );
+		$post = self::read_post( $input );
 		if ( is_wp_error( $post ) ) {
 			return $post;
 		}
@@ -970,11 +1049,7 @@ final class Spoko_Content_MCP {
 			);
 		}
 
-		return array(
-			'post_id'      => $post->ID,
-			'content_hash' => self::hash( $post->post_content ),
-			'blocks'       => $out,
-		);
+		return self::read_result( $post, array( 'blocks' => $out ) );
 	}
 
 	/**
@@ -982,16 +1057,8 @@ final class Spoko_Content_MCP {
 	 * @return array|WP_Error
 	 */
 	public static function validate_post( $input = array() ) {
-		$post = self::load_post( $input );
-		if ( is_wp_error( $post ) ) {
-			return $post;
-		}
-
-		return array(
-			'post_id'      => $post->ID,
-			'content_hash' => self::hash( $post->post_content ),
-			'problems'     => self::find_problems( $post->post_content ),
-		);
+		$post = self::read_post( $input );
+		return is_wp_error( $post ) ? $post : self::read_result( $post, array( 'problems' => self::find_problems( $post->post_content ) ) );
 	}
 
 	/**
@@ -1001,16 +1068,18 @@ final class Spoko_Content_MCP {
 	 * @return array|WP_Error
 	 */
 	public static function check_links( $input = array() ) {
-		$post = self::load_post( $input );
+		// check-links has no version input: it always checks the held version, the one the agent works on.
+		$post = self::read_post( array( 'version' => 'held' ) + $input );
 		if ( is_wp_error( $post ) ) {
 			return $post;
 		}
 		$report = Spoko_Content_MCP_Links::check_post( $post, (bool) ( $input['external'] ?? true ), ! empty( $input['fresh'] ) );
-		return array(
-			'post_id'      => $post->ID,
-			'content_hash' => self::hash( $post->post_content ),
-			'summary'      => $report['summary'],
-			'links'        => empty( $input['all'] ) ? Spoko_Content_MCP_Links::problems( $report ) : $report['links'],
+		return self::read_result(
+			$post,
+			array(
+				'summary' => $report['summary'],
+				'links'   => empty( $input['all'] ) ? Spoko_Content_MCP_Links::problems( $report ) : $report['links'],
+			)
 		);
 	}
 
@@ -1216,7 +1285,7 @@ final class Spoko_Content_MCP {
 	public static function link_images( $input = array() ) {
 		return self::locked_write(
 			$input,
-			static function ( $post ) use ( $input ) {
+			static function ( $post, bool $held ) use ( $input ) {
 				$linked   = array();
 				$skipped  = array();
 				$original = parse_blocks( $post->post_content );
@@ -1249,7 +1318,7 @@ final class Spoko_Content_MCP {
 					);
 				}
 
-				$saved = self::save( $post, serialize_blocks( $blocks ), ! empty( $input['dry_run'] ), false, $original );
+				$saved = self::save( $post, serialize_blocks( $blocks ), ! empty( $input['dry_run'] ), false, $original, $held );
 				return is_wp_error( $saved ) ? $saved : $result + $saved;
 			}
 		);
@@ -1502,11 +1571,13 @@ final class Spoko_Content_MCP {
 		}
 
 		$dry_run = ! empty( $input['dry_run'] );
-		// Under the post's write lock, like every other write, so "previous" is the image this call replaced.
-		return self::with_lock(
-			$dry_run ? null : (string) $post->ID,
-			static function () use ( $post, $id, $dry_run ) {
-				$previous = (int) get_post_thumbnail_id( $post->ID );
+		// Under the post's write lock, like every other write, so "previous" is the image this call replaced. No
+		// content_hash: the call does not touch the content.
+		return self::locked_write(
+			$input,
+			static function ( $post, bool $held ) use ( $id, $dry_run ) {
+				$record   = $held ? Spoko_Content_MCP_Held::get( $post->ID ) : null;
+				$previous = $record && array_key_exists( 'thumbnail', $record ) ? (int) $record['thumbnail'] : (int) get_post_thumbnail_id( $post->ID );
 				$result   = array(
 					'post_id'        => $post->ID,
 					'featured_media' => $id,
@@ -1516,19 +1587,24 @@ final class Spoko_Content_MCP {
 					return $result + array(
 						'dry_run' => $dry_run,
 						'saved'   => false,
-					);
+					) + ( $held ? array( 'held' => true ) : array() );
 				}
 
 				$lost = self::check_lock();
 				if ( $lost ) {
 					return $lost;
 				}
+				if ( $held ) {
+					$stored = Spoko_Content_MCP_Held::store( $post->ID, array( 'thumbnail' => $id ) );
+					return is_wp_error( $stored ) ? $stored : $result + $stored;
+				}
 				$done = $id ? set_post_thumbnail( $post->ID, $id ) : delete_post_thumbnail( $post->ID );
 				if ( ! $done ) {
 					return new WP_Error( 'featured_media_not_set', sprintf( 'WordPress did not change the featured image of post %d.', $post->ID ) );
 				}
 				return $result + array( 'saved' => true );
-			}
+			},
+			false
 		);
 	}
 
@@ -1545,7 +1621,7 @@ final class Spoko_Content_MCP {
 		}
 		return self::locked_write(
 			$input,
-			static function ( $post ) use ( $input, $map ) {
+			static function ( $post, bool $held ) use ( $input, $map ) {
 				$replaced = array();
 				$skipped  = array();
 				$original = parse_blocks( $post->post_content );
@@ -1573,7 +1649,7 @@ final class Spoko_Content_MCP {
 				}
 
 				$content = serialize_blocks( $blocks );
-				$saved   = self::save( $post, $content, ! empty( $input['dry_run'] ), false, $original );
+				$saved   = self::save( $post, $content, ! empty( $input['dry_run'] ), false, $original, $held );
 				return is_wp_error( $saved ) ? $saved : $result + array( 'remaining' => self::count_media_references( $content, $map['files'] ) ) + $saved;
 			}
 		);
@@ -1975,15 +2051,15 @@ final class Spoko_Content_MCP {
 			self::add_place( $usage, $patterns, (string) $row->post_content, self::post_place( 'post_content', $row ), (int) $row->ID );
 		}
 
-		// Featured images.
+		// Featured images, and the featured images of edits held for approval (held.php).
 		$ids = array_map( 'strval', array_keys( $paths ) );
 		$in  = implode( ', ', array_fill( 0, count( $ids ), '%s' ) );
 		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- $in holds only %s placeholders.
-		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT p.ID, p.post_type, p.post_status, p.post_title, m.meta_value FROM {$wpdb->postmeta} m INNER JOIN {$wpdb->posts} p ON p.ID = m.post_id WHERE m.meta_key = '_thumbnail_id' AND p.post_type <> 'revision' AND m.meta_value IN ( $in )", $ids ) );
+		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT p.ID, p.post_type, p.post_status, p.post_title, m.meta_key, m.meta_value FROM {$wpdb->postmeta} m INNER JOIN {$wpdb->posts} p ON p.ID = m.post_id WHERE m.meta_key IN ( '_thumbnail_id', %s ) AND p.post_type <> 'revision' AND m.meta_value IN ( $in )", array_merge( array( Spoko_Content_MCP_Held::THUMB_META ), $ids ) ) );
 		foreach ( (array) $rows as $row ) {
 			$id = (int) $row->meta_value;
 			if ( isset( $usage[ $id ] ) ) {
-				$usage[ $id ][] = self::post_place( 'featured_image', $row );
+				$usage[ $id ][] = self::post_place( Spoko_Content_MCP_Held::THUMB_META === $row->meta_key ? 'held_edit' : 'featured_image', $row );
 			}
 		}
 
@@ -1992,7 +2068,10 @@ final class Spoko_Content_MCP {
 		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- $where holds only %s placeholders.
 		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT p.ID, p.post_type, p.post_status, p.post_title, m.meta_key, m.meta_value FROM {$wpdb->postmeta} m INNER JOIN {$wpdb->posts} p ON p.ID = m.post_id WHERE p.post_type NOT IN ( 'revision', 'attachment' ) AND ( $where )", $likes ) );
 		foreach ( (array) $rows as $row ) {
-			$place = self::post_place( 'post_meta', $row ) + array( 'meta_key' => $row->meta_key ); // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- an output field, not a query.
+			// The content of an edit held for approval is a use like the post's own content.
+			$place = Spoko_Content_MCP_Held::META === $row->meta_key
+				? self::post_place( 'held_edit', $row )
+				: self::post_place( 'post_meta', $row ) + array( 'meta_key' => $row->meta_key ); // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- an output field, not a query.
 			self::add_place( $usage, $patterns, (string) $row->meta_value, $place, (int) $row->ID );
 		}
 
@@ -2736,7 +2815,7 @@ final class Spoko_Content_MCP {
 	private static function mutate( array $input, callable $apply, bool $needs_markup = true ) {
 		return self::locked_write(
 			$input,
-			static function ( $post ) use ( $input, $apply, $needs_markup ) {
+			static function ( $post, bool $held ) use ( $input, $apply, $needs_markup ) {
 				self::$eol2 = false !== strpos( $post->post_content, "\r\n" ) ? "\r\n\r\n" : "\n\n";
 
 				$blocks  = parse_blocks( $post->post_content );
@@ -2761,7 +2840,7 @@ final class Spoko_Content_MCP {
 					return $blocks;
 				}
 
-				return self::save( $post, serialize_blocks( $blocks ), ! empty( $input['dry_run'] ), $markup_filtered, $original );
+				return self::save( $post, serialize_blocks( $blocks ), ! empty( $input['dry_run'] ), $markup_filtered, $original, $held );
 			}
 		);
 	}
@@ -2772,27 +2851,38 @@ final class Spoko_Content_MCP {
 	 * second save overwrites the first; with it, the second one waits and then sees the new content
 	 * (stale_hash).
 	 *
-	 * @param array    $input Ability input with post_id and expected_hash.
-	 * @param callable $write Receives the WP_Post and returns the result array or a WP_Error.
+	 * @param array    $input      Ability input with post_id and expected_hash.
+	 * @param callable $write      Receives the WP_Post (the held version when the post has one) and whether the write
+	 *                             goes to the hold (held.php); returns the result array or a WP_Error.
+	 * @param bool     $check_hash False for a write that does not touch the content (set-featured-image).
 	 * @return array|WP_Error
 	 */
-	public static function locked_write( array $input, callable $write ) {
+	public static function locked_write( array $input, callable $write, bool $check_hash = true ) {
 		$post_id = (int) $input['post_id'];
 		// A dry run saves nothing, so it takes no lock and never waits for one.
 		return self::with_lock(
 			empty( $input['dry_run'] ) ? (string) $post_id : null,
-			static function () use ( $input, $post_id, $write ) {
+			static function () use ( $input, $post_id, $write, $check_hash ) {
 				// Read the content as it is in the database now, not a copy cached before the lock.
 				wp_cache_delete( $post_id, 'posts' );
+				Spoko_Content_MCP_Held::forget( $post_id );
 				$post = self::load_post( $input );
 				if ( is_wp_error( $post ) ) {
 					return $post;
 				}
-				$stale = self::check_hash( $post, $input );
+				// Permission was checked before the lock; a post that stopped being held since (a person moved it to
+				// draft) must not be saved live by a user who could only propose an edit.
+				$held = Spoko_Content_MCP_Held::applies( $post );
+				if ( ! $held && ! current_user_can( 'edit_post', $post_id ) ) {
+					return new WP_Error( 'cannot_edit', 'You are not allowed to edit this post.' );
+				}
+				// With a held edit, the agent's version of the post is the held one: hashes and edits build on it.
+				$post  = Spoko_Content_MCP_Held::working( $post );
+				$stale = $check_hash ? self::check_hash( $post, $input ) : null;
 				if ( $stale ) {
 					return $stale;
 				}
-				return $write( $post );
+				return $write( $post, $held );
 			}
 		);
 	}
@@ -2948,9 +3038,10 @@ final class Spoko_Content_MCP {
 	 * @param bool       $dry_run         Validate only.
 	 * @param bool       $markup_filtered Whether kses already changed the markup the agent sent.
 	 * @param array|null $original        parse_blocks() of the post as it is, when the caller has it.
+	 * @param bool       $held            Whether the write goes to the hold (held.php), as locked_write() decided.
 	 * @return array|WP_Error
 	 */
-	private static function save( $post, string $content, bool $dry_run, bool $markup_filtered = false, ?array $original = null ) {
+	private static function save( $post, string $content, bool $dry_run, bool $markup_filtered = false, ?array $original = null, bool $held = false ) {
 		// $content is parsed again: the paths that matter are those after the save.
 		$after    = self::structure( $content );
 		$problems = self::added_problems( self::structure( (string) $post->post_content, $original ), $after );
@@ -2967,12 +3058,20 @@ final class Spoko_Content_MCP {
 				'saved'                    => false,
 				'content_hash'             => self::hash( $content ),
 				'content_filtered_on_save' => $markup_filtered,
-			) + $notes;
+			) + ( $held ? array( 'held' => true ) : array() ) + $notes;
 		}
 
 		$lost = self::check_lock();
 		if ( $lost ) {
 			return $lost;
+		}
+
+		if ( $held ) {
+			// Stored as WordPress would have saved it for this user, so approving it later cannot bring in HTML the
+			// agent's account could not save.
+			$stored = Spoko_Content_MCP_Held::as_saved( $content );
+			$result = Spoko_Content_MCP_Held::store( $post->ID, array( 'content' => $stored ) );
+			return is_wp_error( $result ) ? $result : $result + array( 'content_filtered_on_save' => $markup_filtered || $stored !== $content ) + $notes;
 		}
 
 		$result = wp_update_post(
@@ -2986,20 +3085,29 @@ final class Spoko_Content_MCP {
 			return $result;
 		}
 
-		$saved     = get_post( $post->ID );
-		$revisions = wp_get_post_revisions( $post->ID, array( 'posts_per_page' => 1 ) );
-		$filtered  = self::hash( $saved->post_content ) !== self::hash( $content );
+		$saved    = get_post( $post->ID );
+		$filtered = self::hash( $saved->post_content ) !== self::hash( $content );
 
 		return array(
 			'saved'        => true,
 			'post_id'      => $post->ID,
 			'content_hash' => self::hash( $saved->post_content ),
-			'revision_id'  => $revisions ? (int) array_key_first( $revisions ) : null,
+			'revision_id'  => self::latest_revision_id( $post->ID ),
 			// True when HTML filtering changed what the agent sent, or WordPress changed the content on save. kses
 			// removes scripts, event handlers and unknown tags, and also normalizes markup (attribute order, the
 			// slash of void elements, a bare &), so true means "changed", not necessarily "something removed".
 			'content_filtered_on_save' => $markup_filtered || $filtered,
 		) + $notes;
+	}
+
+	/**
+	 * The ID of the post's newest revision, or null when it has none.
+	 *
+	 * @return int|null
+	 */
+	public static function latest_revision_id( int $post_id ) {
+		$revisions = wp_get_post_revisions( $post_id, array( 'posts_per_page' => 1 ) );
+		return $revisions ? (int) array_key_first( $revisions ) : null;
 	}
 
 	/**
@@ -3568,6 +3676,12 @@ final class Spoko_Content_MCP {
 		if ( self::hash( $post->post_content ) === (string) $input['expected_hash'] ) {
 			return null;
 		}
+		if ( Spoko_Content_MCP_Held::get( $post->ID ) ) {
+			return new WP_Error(
+				'stale_hash',
+				'This post has an edit held for approval, and writes build on it: read it again (get-outline or get-blocks, without version "live") and retry with the new content_hash.'
+			);
+		}
 		return new WP_Error(
 			'stale_hash',
 			'The post changed since it was read. Read it again (get-outline or get-blocks) and retry with the new content_hash.'
@@ -3588,6 +3702,9 @@ Spoko_Content_MCP::init();
 // The link check, and publishing (request-publish, publish-post, the request record find-posts reads).
 require_once __DIR__ . '/links.php';
 require_once __DIR__ . '/publishing.php';
+// Edits to live posts held for approval, and their preview.
+require_once __DIR__ . '/held.php';
+Spoko_Content_MCP_Held::init();
 
 // The settings screen exists only in wp-admin; the settings themselves are read through Spoko_Content_MCP::setting().
 if ( is_admin() ) {

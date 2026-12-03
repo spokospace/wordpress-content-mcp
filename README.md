@@ -86,16 +86,19 @@ tools.
 - **Connect an MCP client:** this site's endpoint, the configuration above with it filled in, and
   whether the MCP Adapter is active.
 - **Tools:** create-draft on or off, the publish mode (`off`, `approval`, `direct`, see
-  [Publishing](#publishing)), the list of tools an agent gets now, read or write, and the post
-  types they work on.
+  [Publishing](#publishing)), holding edits to published posts for approval (see
+  [Edits to published posts](#edits-to-published-posts)), the list of tools an agent gets now, read
+  or write, and the post types they work on.
 - **Media:** the public media address for headless sites (see [link-images](#link-images)).
 - **Accounts with an application password:** each user's role and what it can also do through the
   REST API with that password (change settings, save raw HTML, delete other people's posts,
-  publish), since the password is not limited to these tools.
+  publish, and, while edits to published posts are held, change published posts without approval),
+  since the password is not limited to these tools.
 
 A constant in `wp-config.php` wins over the screen and locks its field: `SPOKO_CONTENT_MCP_CREATE_DRAFTS`,
-`SPOKO_CONTENT_MCP_PUBLISH`, `SPOKO_CONTENT_MCP_MEDIA_BASE`. The filters (`spoko_content_mcp_create_drafts`,
-`spoko_content_mcp_publish_mode`, `spoko_content_mcp_media_base`) run last, as before, and the screen notes when one is in use. The
+`SPOKO_CONTENT_MCP_PUBLISH`, `SPOKO_CONTENT_MCP_HOLD_LIVE_EDITS`, `SPOKO_CONTENT_MCP_MEDIA_BASE`. The filters
+(`spoko_content_mcp_create_drafts`, `spoko_content_mcp_publish_mode`, `spoko_content_mcp_hold_live_edits`,
+`spoko_content_mcp_media_base`) run last, as before, and the screen notes when one is in use. The
 screen saves one option, `spoko_content_mcp_settings`. Raw HTML for the agent
 (`SPOKO_CONTENT_MCP_ALLOW_UNFILTERED_HTML`) is not on the screen: it stays a constant or a filter.
 
@@ -105,8 +108,8 @@ screen saves one option, `spoko_content_mcp_settings`. Raw HTML for the agent
 
 | Tool | Writes | What it does |
 |---|---|---|
-| `find-posts` | no | Search posts, pages and [custom post types](#post-types) by title text, slug or ID, or list them by `status` (`draft`, `pending`, `future`: the publishing schedule); shows each one's date, featured image ID and publish request (`review`). With Polylang, `lang` limits the search to one language (all languages without it) and `translations` maps each language to the ID of that translation. |
-| `get-outline` | no | Block tree with paths, names and text previews, plus `content_hash`. |
+| `find-posts` | no | Search posts, pages and [custom post types](#post-types) by title text, slug or ID, or list them by `status` (`draft`, `pending`, `future`: the publishing schedule); shows each one's date, featured image ID, publish request (`review`) and edit held for approval (`held_edit`). With Polylang, `lang` limits the search to one language (all languages without it) and `translations` maps each language to the ID of that translation. |
+| `get-outline` | no | Block tree with paths, names and text previews, plus `content_hash`. For a post with an [edit held for approval](#edits-to-published-posts), the held version unless `version: "live"`. |
 | `get-blocks` | no | Serialized markup of blocks by path, plus `content_hash`. |
 | `validate-post` | no | Report broken block structure. |
 | `check-links` | no | Check the links and images of one post: missing or unpublished posts, deleted attachments, missing files, `#fragment` targets, and other sites over HTTP. |
@@ -124,8 +127,9 @@ screen saves one option, `spoko_content_mcp_settings`. Raw HTML for the agent
 | `create-draft` | yes | Create a new post, page or custom post type entry as a draft, e.g. from a Markdown file. Never publishes. |
 | `request-publish` | status only | Ask a person to publish or schedule a prepared post: it becomes Pending Review and the agent gets a review link (`approval` and `direct` mode). |
 | `publish-post` | status only | Publish, schedule, reschedule or unschedule a post without a person (`direct` mode only, off by default). |
+| `discard-held-edit` | held edit only | Throw away an edit held for approval; the published post is not touched (only while [edits to published posts](#edits-to-published-posts) are held). |
 
-`replace-block`, `unwrap-block`, `delete-block`, `delete-media` and `publish-post` are marked destructive (`destructiveHint`), so MCP
+`replace-block`, `unwrap-block`, `delete-block`, `delete-media`, `publish-post` and `discard-held-edit` are marked destructive (`destructiveHint`), so MCP
 clients that confirm destructive tools ask before running them.
 
 A block's **path** is its index in the parsed block tree, joined with dots: `12` is the 13th
@@ -485,6 +489,45 @@ frontend URLs to posts so they are checked in the database instead:
 add_filter( 'spoko_content_mcp_internal_url', fn ( int $post_id, string $url ) => $post_id, 10, 2 );
 ```
 
+## Edits to published posts
+
+Off by default. With it on, an agent's edit to a **published, private or scheduled** post does not
+change the post: the block tools, `link-images`, `replace-media` and `set-featured-image` store the
+new content (and featured image) next to the post, as one held edit in protected post meta, and
+answer `held: true` with a `review_url` and a `preview_link`. The published post stays as it was
+until a person approves. Turn it on in Settings → Spoko Content Editor, or:
+
+```php
+define( 'SPOKO_CONTENT_MCP_HOLD_LIVE_EDITS', true );
+// or per post:
+add_filter( 'spoko_content_mcp_hold_live_edits', fn ( bool $hold, ?WP_Post $post ) => $hold, 10, 2 );
+```
+
+- **The agent keeps working on the held version.** `get-outline`, `get-blocks`, `validate-post` and
+  `check-links` return it, its `content_hash` and a `held` object (`state`, `comment`,
+  `live_changed`, `review_url`, `preview_link`); further edits build on it with the usual hash
+  check, so they stack. `version: "live"` reads the published content. An edit that brings the post
+  back to what is published drops the held edit. `find-posts` shows it as `held_edit`.
+- **A person decides** on Posts → Agent requests ("Edits to published posts"), or the "Review agent
+  edit" link in the posts list: the diff against the published content, the featured image before
+  and after, the agent's note (`request-publish` with `note` adds one), a preview link. **Approve
+  and apply** saves the post as that person, with a revision marked as coming from the agent
+  (`_spoko_content_mcp_applied` on the revision); **Send back** keeps the edit with a comment the
+  agent reads; **Discard** drops it. Deciding needs `edit_post` on the post.
+- **If a person changes the published post meanwhile**, the agent sees `live_changed: true`, and
+  approving needs an extra tick, so their change is never replaced silently. The agent can drop its
+  edit with `discard-held-edit` and start again from the published post.
+- **A Contributor account can propose.** While edits are held, a user with the post type's
+  `edit_posts` may propose edits to published posts it cannot edit. Such an account cannot change a
+  published post through the core REST API either, so this is what makes "nothing goes live
+  without a person" hold for the account, not only for these tools.
+- The preview link (`?spoko_held=<id>`) shows the held content to logged-in users who can edit the
+  post, with `noindex` and no caching; headless sites point it at their frontend with
+  `spoko_content_mcp_held_preview_link` (`$url`, `$post`, `$record`). An edit larger than 512 KB is
+  refused (`held_too_large`, filter `spoko_content_mcp_held_max_bytes`), since all of a post's meta
+  is one object cache entry. A post with a held edit stays held until a person decides, even if the
+  switch is turned off.
+
 ## Safety
 
 - **HTML filtering.** The agent decides what to write after reading content other people wrote,
@@ -541,6 +584,15 @@ add_filter( 'spoko_content_mcp_internal_url', fn ( int $post_id, string $url ) =
   through the preview link. `publish-post` exists only in `direct` mode, needs the agent user's own
   `publish_posts` and is marked destructive. Two calls with the same `source_key` take a lock on the key (the same kind of lock row,
   `_spoko_content_mcp_lock_src_<hash>`), so they make one draft, not two.
+- **Edits to published posts can wait for approval.** With
+  [the switch](#edits-to-published-posts) on, a tool call on a published, private or scheduled post
+  stores the change next to the post instead of saving it; the result says `held: true` with a
+  review link. A person with the right to edit the post approves it in wp-admin, and only then is it
+  saved, with a revision. The held content is filtered as the agent's own save would be, so
+  approving it cannot bring in HTML the agent's account could not save. This covers this plugin's
+  tools. An account that has `edit_published_posts` can still change published posts through the
+  core REST API with the same application password; give the agent a Contributor account (or an
+  Author account for other people's posts) and it can only propose.
 - **Media.** `find-media` lists only files the user may read, as the REST API does.
   `find-media-usage` names the posts that use a file but leaves out the title of a post the user
   may not read. `delete-media` deletes only attachments the user may delete and that nothing uses.
@@ -571,12 +623,11 @@ as batches of edits, persistent block IDs or SEO plugin fields, look at GravityK
 Done: drafts (`create-draft`), review and approval (`request-publish` and the review page),
 direct publishing and scheduling (`publish-post`, opt-in), the link and image check (`check-links`),
 [Polylang](https://wordpress.org/plugins/polylang/) translations (`create-draft` with `translation_of`,
-`find-posts` by language).
+`find-posts` by language), approving edits to published posts on the same review page (opt-in,
+[#9](https://github.com/spokospace/wordpress-content-mcp/issues/9)).
 Next, with the same hash, dry-run and revision rules
 (design: [`.ai/specs/2026-12-01-create-draft-from-markdown.md`](.ai/specs/2026-12-01-create-draft-from-markdown.md)):
 
-- approving edits to posts that are already live, on the same review page
-  ([#9](https://github.com/spokospace/wordpress-content-mcp/issues/9));
 - updating a draft's title, slug, excerpt, terms and featured image;
 - creating categories and tags.
 
@@ -651,6 +702,7 @@ php tests/inner-content.php /path/to/wordpress spoko-content-mcp.php
 php tests/agent-html.php /path/to/wordpress spoko-content-mcp.php
 php tests/create-draft.php /path/to/wordpress spoko-content-mcp.php
 php tests/publishing.php /path/to/wordpress spoko-content-mcp.php
+php tests/hold-live-edits.php /path/to/wordpress spoko-content-mcp.php
 php tests/settings.php
 php tests/updater.php
 php tests/media-usage.php
@@ -679,6 +731,10 @@ reason. With `SPOKO_TEST_DB` it runs the same rows and checks through WordPress'
 MySQL or MariaDB server (`tests/media-usage-db.php` drops and recreates `wp_posts`, `wp_postmeta` and
 `wp_options` in that database; use a throwaway one), so the SQL, `esc_like` and the server's `LIKE` are
 tested too:
+`hold-live-edits.php` covers edits held for approval: which posts are held, reads and stacking on the held
+version, the featured image, a Contributor's proposal and its HTML filtering, the size cap, apply (with the
+fingerprint and the live-change tick), send back, discard, `discard-held-edit`, `request-publish`'s note,
+`find-posts` and the preview.
 
 ```bash
 SPOKO_TEST_DB=root@127.0.0.1:3306/spoko_test php tests/media-usage.php /path/to/wordpress

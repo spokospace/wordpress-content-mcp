@@ -40,10 +40,11 @@ An agent that rewrites a whole post to change one paragraph can break blocks it 
 * `create-draft`: create a new post, page or custom post type entry as a draft, for example from a Markdown file. It never publishes.
 * `request-publish`: ask a person to publish or schedule a prepared post. The post becomes Pending Review and the agent gets a link to a review page in wp-admin, where a person approves it.
 * `publish-post`: publish, schedule, reschedule or unschedule without a person. Only in `direct` mode, which is off by default.
+* `discard-held-edit`: throw away an edit held for approval. Only while edits to published posts are held (off by default).
 
 The tools work on posts, pages and every custom post type the block editor can open (registered with an edit screen, `show_in_rest` and `editor` support). The `spoko_content_mcp_post_types` filter narrows or extends the list; attachments are always left out.
 
-Every tool runs with the capabilities of the WordPress user the agent signs in as (`edit_post` for the post, `upload_files` for the media library, which lists only files the user may read, `delete_post` on each attachment for `delete-media`, `edit_posts`, `edit_pages` or a custom post type's own `create_posts` for `create-draft`). `replace-block`, `unwrap-block`, `delete-block`, `delete-media` and `publish-post` are marked destructive, so MCP clients that confirm destructive tools ask before running them. Its settings screen (Settings > Spoko Content Editor) saves one option. Its other data is a short-lived lock row in the options table while a write runs, two post meta fields on the drafts `create-draft` makes, and one post meta field with the latest publish request of a post.
+Every tool runs with the capabilities of the WordPress user the agent signs in as (`edit_post` for the post, `upload_files` for the media library, which lists only files the user may read, `delete_post` on each attachment for `delete-media`, `edit_posts`, `edit_pages` or a custom post type's own `create_posts` for `create-draft`). `replace-block`, `unwrap-block`, `delete-block`, `delete-media`, `publish-post` and `discard-held-edit` are marked destructive, so MCP clients that confirm destructive tools ask before running them. Its settings screen (Settings > Spoko Content Editor) saves one option. Its other data is a short-lived lock row in the options table while a write runs, two post meta fields on the drafts `create-draft` makes, one post meta field with the latest publish request of a post, and, while edits to published posts are held, one with the held edit.
 
 = Drafts from Markdown =
 
@@ -66,6 +67,10 @@ The publish mode is set under Settings > Spoko Content Editor or in `wp-config.p
 or per post with the `spoko_content_mcp_publish_mode` filter. In `direct` mode the agent also gets `publish-post`, which publishes without a person's click and needs the agent user's own `publish_posts`. Use it only for automated pipelines you trust.
 
 Both tools take a date (ISO 8601, in the site's time zone unless it has an offset) or `queue: true` for the next free slot of a publishing plan set with the `spoko_content_mcp_schedule_slots` filter. Before publishing, links and images are checked: links to missing or unpublished posts, deleted attachments, missing files and `#fragment` links without a target in the database and on disk, and links to other sites with a HEAD request (never to private or local addresses, 20 seconds at most, results cached for a day; 404 and 410 are broken, 301 is a redirect to update, and sites that refuse bots are only "unchecked"). `check-links` runs the same check on any post. Problems warn; the `spoko_content_mcp_block_on_broken_links` filter can make them stop `publish-post`, and `spoko_content_mcp_check_external` turns the external requests off.
+
+= Edits to published posts =
+
+Off by default. With it on (Settings > Spoko Content Editor, or `define( 'SPOKO_CONTENT_MCP_HOLD_LIVE_EDITS', true );`, or the `spoko_content_mcp_hold_live_edits` filter), an agent's edit to a published, private or scheduled post does not change the post. The change is stored next to it and the tool answers `held: true` with a review link and a preview link. The agent keeps working on the held version: reads return it and its content hash, and further edits stack on it. A person opens Posts > Agent requests, sees the diff against the published content, and approves (the post is saved under that person's account, with a revision), sends the edit back with a comment, or discards it. If someone changed the published post in the meantime, approving needs an extra tick, so that change is never replaced silently. While edits are held, a Contributor account can propose edits to published posts; it cannot change them through the REST API, so nothing it writes goes live without a person.
 
 = HTML filtering =
 
@@ -109,6 +114,10 @@ No more than the WordPress user it signs in as. Give that user the smallest role
 = Can the agent publish? =
 
 Not by default. `create-draft` makes drafts only, and `request-publish` only asks: a person approves on the review page, which publishes under that person's account. Only a site that turns on `direct` mode gives the agent `publish-post`, and then its user also needs `publish_posts`.
+
+= Can edits to published posts wait for approval? =
+
+Yes, when the site turns it on (see Edits to published posts). Then the plugin's tools hold every edit to a published post until a person approves it. An agent account with `edit_published_posts` (Author, Editor) could still change published posts through the core REST API, so use a Contributor account for an agent that should only propose.
 
 = How do I undo a change? =
 

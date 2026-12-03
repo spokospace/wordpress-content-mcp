@@ -60,6 +60,8 @@ $GLOBALS['meta'] = array(
 	116 => array( 'file' => '2026/10/my photo.jpg' ),
 	117 => array(),
 	118 => array( 'file' => '2026/10/gallery.jpg' ),
+	119 => array( 'file' => '2026/10/held.jpg' ),
+	120 => array( 'file' => '2026/10/held-featured.jpg' ),
 );
 $GLOBALS['attached'] = array( 117 => '2026/10/manual.pdf' );
 
@@ -97,6 +99,9 @@ $GLOBALS['postmeta'] = array(
 	// Attachments' own meta: never a use.
 	array( 100, '_wp_attached_file', '2026/10/unused.jpg' ),
 	array( 111, '_source_url', $up . '2026/10/unused.jpg' ),
+	// An edit held for approval on post 7: its content uses 119, its featured image is 120.
+	array( 7, '_spoko_content_mcp_held_edit', serialize( array( 'id' => 'r1', 'content' => '<img src="' . $up . '2026/10/held.jpg">' ) ) ),
+	array( 7, '_spoko_content_mcp_held_thumb', '120' ),
 );
 
 $GLOBALS['options'] = array(
@@ -175,8 +180,10 @@ if ( getenv( 'SPOKO_TEST_DB' ) ) {
 			} elseif ( false !== strpos( $query, "'_thumbnail_id'" ) ) {
 				foreach ( $GLOBALS['postmeta'] as $m ) {
 					$post = $GLOBALS['posts'][ $m[0] ];
-					if ( '_thumbnail_id' === $m[1] && 'revision' !== $post->post_type && in_array( $m[2], $this->args, true ) ) {
-						$rows[] = (object) ( (array) $post + array( 'meta_value' => $m[2] ) );
+					// meta_key IN ( '_thumbnail_id', %s ): the first argument is the held-image key, the rest are IDs.
+					$key = '_thumbnail_id' === $m[1] || $this->args[0] === $m[1];
+					if ( $key && 'revision' !== $post->post_type && in_array( $m[2], array_slice( $this->args, 1 ), true ) ) {
+						$rows[] = (object) ( (array) $post + array( 'meta_key' => $m[1], 'meta_value' => $m[2] ) );
 					}
 				}
 			} elseif ( false !== strpos( $query, 'FROM wp_postmeta' ) ) {
@@ -232,6 +239,12 @@ check( 'four queries for the whole batch', 4 === $GLOBALS['queries'] );
 
 $GLOBALS['queries'] = 0;
 check( 'nothing to check: no query', array( 'media' => array(), 'skipped' => array( array( 'id' => 7, 'reason' => 'not_found' ) ) ) === Spoko_Content_MCP::find_media_usage( array( 'ids' => array( 7 ) ) ) && 0 === $GLOBALS['queries'] );
+
+// Edits held for approval: their content and their featured image are uses.
+$r     = Spoko_Content_MCP::find_media_usage( array( 'ids' => array( 119, 120 ) ) );
+$media = array_column( $r['media'], null, 'id' );
+check( 'held edit content', array( array( 'where' => 'held_edit', 'post_id' => 7, 'matches' => array( '2026/10/held.jpg' ) ) ) === places( $media, 119 ) );
+check( 'held edit featured image', array( array( 'where' => 'held_edit', 'post_id' => 7 ) ) === places( $media, 120 ) );
 
 // 2. delete-media: dry run.
 $ids = array( 100, 101, 111, 114, 7, 99999, 112, 115 );

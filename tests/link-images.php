@@ -29,7 +29,7 @@ function _deprecated_function() {}
 function wp_json_encode( $d, $o = 0 ) { return json_encode( $d, $o ); }
 function plugin_basename( $f ) { return 'spoko-content-mcp/spoko-content-mcp.php'; }
 class WP_Error { public $code; public $message; function __construct( $c, $m ) { $this->code = $c; $this->message = $m; } }
-class WP_Post { public $ID; public $post_type = 'post'; public $post_content; }
+class WP_Post { public $ID; public $post_type = 'post'; public $post_status = 'publish'; public $post_content; }
 // Load the other core classes the parser needs on demand: WordPress 7.x builds it on WP_Block_Processor
 // and the HTML API (WP_HTML_Span), and that list changes between releases.
 spl_autoload_register(
@@ -53,6 +53,8 @@ require ABSPATH . WPINC . '/blocks.php';
 $GLOBALS['posts'] = array();
 $GLOBALS['saved'] = array();
 function get_post( $id ) { return $GLOBALS['posts'][ $id ] ?? null; }
+// No post here has an edit held for approval (held.php).
+function get_post_meta( $id, $key, $single = false ) { return ''; }
 function wp_update_post( $arr ) { $GLOBALS['posts'][ $arr['ID'] ]->post_content = $arr['post_content']; $GLOBALS['saved'][] = $arr['ID']; return $arr['ID']; }
 function wp_get_post_revisions() { return array( 999 => true ); }
 // save() switches kses on for agent writes; tests/write-path.php covers that.
