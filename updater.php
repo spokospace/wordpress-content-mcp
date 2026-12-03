@@ -17,6 +17,9 @@ final class Spoko_Content_MCP_Updater {
 	const CACHE_TTL = 21600; // 6 hours.
 	const FAIL_TTL  = 3600;  // After a failed check, try again in an hour.
 
+	/** The plugin's slug on WordPress.org, whatever folder this copy is installed in. */
+	const WPORG_SLUG = 'spoko-content-mcp';
+
 	/** @var string Plugin file, e.g. spoko-content-mcp/spoko-content-mcp.php. */
 	private static $basename = '';
 
@@ -73,7 +76,10 @@ final class Spoko_Content_MCP_Updater {
 	}
 
 	/**
-	 * The "View details" popup on the Plugins screen.
+	 * The "View details" popup on the Plugins screen. The plugin's WordPress.org page gives it the banner,
+	 * description, FAQ, screenshots and ratings; the version and package stay the GitHub release's, and a
+	 * release WordPress.org does not have yet puts its notes on top of the changelog. Without WordPress.org,
+	 * the popup shows the release alone.
 	 *
 	 * @param mixed  $result The result so far.
 	 * @param string $action plugins_api action.
@@ -88,6 +94,40 @@ final class Spoko_Content_MCP_Updater {
 		if ( ! $release ) {
 			return $result;
 		}
+		$info = self::wporg_info( $args );
+		if ( ! $info ) {
+			return self::release_info( $release );
+		}
+		if ( version_compare( $release['version'], (string) ( $info->version ?? '0' ), '>' ) ) {
+			$info->last_updated = $release['published'];
+			$sections              = (array) $info->sections;
+			$sections['changelog'] = self::changelog( $release ) . ( $sections['changelog'] ?? '' );
+			$info->sections        = $sections;
+		}
+		$info->version       = $release['version'];
+		$info->download_link = $release['package'];
+		return $info;
+	}
+
+	/**
+	 * The plugin's page on WordPress.org, asked through plugins_api() with this filter off so it does not answer
+	 * itself, or null.
+	 *
+	 * @param object $args Request arguments.
+	 */
+	private static function wporg_info( $args ): ?object {
+		$args       = clone $args;
+		$args->slug = self::WPORG_SLUG;
+		remove_filter( 'plugins_api', array( __CLASS__, 'info' ), 10 );
+		$info = plugins_api( 'plugin_information', $args );
+		add_filter( 'plugins_api', array( __CLASS__, 'info' ), 10, 3 );
+		return is_object( $info ) && ! is_wp_error( $info ) && ! empty( $info->sections ) ? $info : null;
+	}
+
+	/**
+	 * The popup from the GitHub release alone: name, version and its notes as the changelog.
+	 */
+	private static function release_info( array $release ): object {
 		$header = self::header();
 		return (object) array(
 			'name'          => $header['Name'],
@@ -98,13 +138,17 @@ final class Spoko_Content_MCP_Updater {
 			'download_link' => $release['package'],
 			'requires_php'  => $header['RequiresPHP'],
 			'last_updated'  => $release['published'],
-			'sections'      => array(
-				// A release cached by 2.2.1 or older has only the Markdown "notes": shown as text.
-				'changelog' => isset( $release['notes_html'] )
-					? wp_kses_post( $release['notes_html'] )
-					: '<pre>' . esc_html( $release['notes'] ?? '' ) . '</pre>',
-			),
+			'sections'      => array( 'changelog' => self::changelog( $release ) ),
 		);
+	}
+
+	/**
+	 * The release's notes as HTML. A release cached by 2.2.1 or older has only the Markdown "notes": shown as text.
+	 */
+	private static function changelog( array $release ): string {
+		return isset( $release['notes_html'] )
+			? wp_kses_post( $release['notes_html'] )
+			: '<pre>' . esc_html( $release['notes'] ?? '' ) . '</pre>';
 	}
 
 	/**

@@ -15,7 +15,14 @@ $GLOBALS['t'] = array(
 );
 
 class WP_Error {}
-function add_filter() {}
+function add_filter( $tag ) { $GLOBALS['t']['filters'][ $tag ] = ( $GLOBALS['t']['filters'][ $tag ] ?? 0 ) + 1; }
+function remove_filter( $tag ) { $GLOBALS['t']['filters'][ $tag ] = ( $GLOBALS['t']['filters'][ $tag ] ?? 0 ) - 1; }
+// WordPress.org's answer ($GLOBALS['t']['wporg'], an object, or a WP_Error when unset); records the slug and
+// whether this plugin's filter was off during the call.
+function plugins_api( $action, $args ) {
+	$GLOBALS['t']['wporg_calls'][] = array( $args->slug, $GLOBALS['t']['filters']['plugins_api'] ?? 0 );
+	return isset( $GLOBALS['t']['wporg'] ) ? clone $GLOBALS['t']['wporg'] : new WP_Error();
+}
 function add_action() {}
 function plugin_basename( $file ) { return 'spoko-content-mcp/spoko-content-mcp.php'; }
 function get_file_data( $file, $headers ) {
@@ -168,6 +175,33 @@ check( 'notes: asks GitHub for body_html', 'application/vnd.github.full+json' ==
 $GLOBALS['t']['transients']['spoko_content_mcp_release'] = array( 'version' => '2.2.1', 'package' => 'p', 'url' => 'u', 'notes' => '- **a** <b>', 'published' => '' );
 $info = Spoko_Content_MCP_Updater::info( false, 'plugin_information', (object) array( 'slug' => 'spoko-content-mcp' ) );
 check( 'notes: release cached by 2.2.1 still shown as text', '<pre>- **a** &lt;b&gt;</pre>' === $info->sections['changelog'] );
+
+// Details from WordPress.org: banner, description, screenshots and ratings, with the GitHub package.
+$filters_before        = $GLOBALS['t']['filters']['plugins_api'];
+$GLOBALS['t']['wporg'] = (object) array(
+	'name'          => 'Spoko Content Editor for MCP',
+	'version'       => '2.1.0',
+	'download_link' => 'https://downloads.wordpress.org/plugin/spoko-content-mcp.2.1.0.zip',
+	'last_updated'  => '2026-11-01 10:00am GMT',
+	'banners'       => array( 'low' => 'https://ps.w.org/spoko-content-mcp/assets/banner-772x250.jpg' ),
+	'rating'        => 100,
+	'sections'      => array( 'description' => '<p>Edit blocks.</p>', 'faq' => '<p>Q</p>', 'changelog' => '<h4>2.1.0</h4>' ),
+);
+serve( release_json( 'v2.1.0', array( 'body_html' => '<p>GitHub 2.1.0</p>' ) ) );
+$GLOBALS['t']['wporg_calls'] = array();
+$info = Spoko_Content_MCP_Updater::info( false, 'plugin_information', (object) array( 'slug' => 'spoko-content-mcp', 'fields' => array( 'banners' => true ) ) );
+check( 'wporg: asked for the WordPress.org slug with this filter off', array( array( 'spoko-content-mcp', $filters_before - 1 ) ) === $GLOBALS['t']['wporg_calls'] );
+check( 'wporg: filter back on afterwards', $filters_before === $GLOBALS['t']['filters']['plugins_api'] );
+check( 'wporg: banner, rating and sections kept', isset( $info->banners['low'] ) && 100 === $info->rating && '<p>Edit blocks.</p>' === $info->sections['description'] && '<h4>2.1.0</h4>' === $info->sections['changelog'] );
+check( 'wporg: the package is the GitHub zip', 'https://github.com/spokospace/wordpress-content-mcp/releases/download/v2.1.0/spoko-content-mcp.zip' === $info->download_link );
+serve( release_json( 'v2.2.0', array( 'body_html' => '<p>GitHub 2.2.0</p>' ) ) );
+$info = Spoko_Content_MCP_Updater::info( false, 'plugin_information', (object) array( 'slug' => 'spoko-content-mcp' ) );
+check( 'wporg: a newer GitHub release sets the version and date', '2.2.0' === $info->version && '2026-11-07T12:00:00Z' === $info->last_updated );
+check( 'wporg: its notes go on top of the changelog, tabs keep their order', '<p>GitHub 2.2.0</p><h4>2.1.0</h4>' === $info->sections['changelog'] && array( 'description', 'faq', 'changelog' ) === array_keys( $info->sections ) );
+$GLOBALS['t']['wporg'] = (object) array( 'version' => '2.1.0' );
+$info                  = Spoko_Content_MCP_Updater::info( false, 'plugin_information', (object) array( 'slug' => 'spoko-content-mcp' ) );
+check( 'wporg: an answer without sections falls back to the release', '<p>GitHub 2.2.0</p>' === $info->sections['changelog'] && 'Spoko Content Editor for MCP' === $info->name );
+unset( $GLOBALS['t']['wporg'] );
 
 // Flush after a plugin update.
 $GLOBALS['t']['transients']['spoko_content_mcp_release'] = array( 'version' => '1' );
