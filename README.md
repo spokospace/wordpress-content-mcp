@@ -755,6 +755,9 @@ Passed on MariaDB 11.8 and MySQL 9.4 for 2.6.0. All exit 0 when everything passe
 
 ## Changelog
 
+- **2.7.2**: GitHub build only: the **View details** popup on the Plugins screen shows the
+  plugin's WordPress.org page (banner, description, FAQ, screenshots, ratings) with the GitHub
+  release's version and package. The WordPress.org build has no self-updater and does not change.
 - **2.7.1**: `check-links` no longer reports a `#fragment` link to a heading without an `id` as
   broken when the site adds the `id` on render (table-of-contents plugins, REST filters): a fragment
   matches the heading's text as a slug, also under its parent heading and numbered for repeats. The
