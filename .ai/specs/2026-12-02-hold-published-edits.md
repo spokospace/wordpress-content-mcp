@@ -97,14 +97,20 @@ The record (one per post; a second hold on the same post is the same record):
 _spoko_content_mcp_held_edit = {
   id:          one-time ID (uuid), new on every change of the held content
   content:     held post_content (already filtered for the agent user, as save() filters today)
-  thumbnail:   held featured image ID, 0 = remove it, absent = unchanged
   base_hash:   md5 of the live content when the hold started
   base_thumb:  live featured image ID when the hold started
-  author:      user ID of the agent account that made the first held write; editors: list of user IDs
-  created, updated: GMT times
-  review:      { state: open | sent_back, comment, by, at }   (shared with #27's request record, see below)
+  author:      user ID of the agent account that made the first held write
+  updated_by:  user ID of the account that made the latest held write
+  created, updated: Unix times
+  note:        the agent's note for the reviewer (request-publish), at most 1,000 characters
+  review:      { state: open | sent_back, comment }
 }
+_spoko_content_mcp_held_thumb = held featured image ID, 0 = remove it; absent = unchanged
 ```
+
+The held featured image is a meta row of its own, not a field of the record, so `find-media-usage` finds it with
+the same indexed `meta_key IN (...) AND meta_value IN (...)` lookup as `_thumbnail_id`, without unserializing every
+record.
 
 The meta key starts with `_`, so it is protected: hidden from the Custom Fields box and not writable there; the
 REST API does not expose it because it is not registered with `show_in_rest`. Post meta is not copied into
@@ -116,7 +122,7 @@ braces) and Yoast Duplicate Post's meta exclude list (filter name to confirm at 
 
 **Size.** All of a post's meta is one object cache entry (`post_meta` group), loaded on every front-end view of the
 post; memcached's default item limit is 1 MB, above which the entry silently stops being cached. A held edit
-therefore refuses content whose serialized record exceeds 512 KB (`held_too_large`, filter
+therefore refuses held content over 512 KB less a 4 KB margin for the other fields (`held_too_large`, filter
 `spoko_content_mcp_held_max_bytes`), and the record is deleted as soon as it is approved or discarded.
 
 ### Research behind H2
@@ -214,7 +220,7 @@ While a post has a held edit, **for the agent the held version is the post**:
   today, and two agents racing on the same held edit get `stale_hash` from the same lock as today.
 - A write whose result equals the live content (the agent undid its own change) drops the hold, so nothing waits
   for approval that would change nothing.
-- `set-featured-image` on a held post stores `thumbnail` in the record; `previous` reports the held value if there
+- `set-featured-image` on a held post stores the image in `_spoko_content_mcp_held_thumb`; `previous` reports the held value if there
   is one, else the live one.
 - `find-posts` adds `held_edit` per post: the same object as `held`, or null. The `review` field stays what #27
   made it (publish requests only), so a scheduled post can show both.
@@ -297,9 +303,10 @@ editor, another plugin, a scheduled post's content edited by hand), the held edi
 
 - the agent's reads show `held.live_changed: true` with a sentence: "The published post changed after your held
   edit started. Discard it and redo the change on the current post, or ask the person to decide on the review page";
-- the review page shows a warning with a second diff (base → live: what the person changed), and **Approve** needs
-  an extra tick "Replace the changes made since <time> by <user>"; without it the button only offers Discard and
-  Send back;
+- the review page shows a warning naming who last saved the live post and when, with a Compare revisions link to
+  WordPress's own revisions screen (the record keeps only the base hash, not the base content, so there is no
+  base → live diff of its own), and **Approve** needs an extra tick "Replace the changes made to the published post
+  since this edit started"; without it, Approve is refused with `live_changed` and the person can Discard or Send back;
 - there is no automatic three-way merge in v1. Block-level merging (apply the agent's block changes onto the new
   live tree) is possible because both sides are parsed trees, but a wrong merge on a live post is worse than asking;
   it is listed under Later.
@@ -321,8 +328,8 @@ recommended as a tool; alternative: only a person discards, on the review page).
 
 - `find-media-usage` / `delete-media`: a held edit that uses an image must keep it from being deleted. The meta
   scan in `media_usage()` already reads non-revision post meta with `LIKE`, so the serialized record is found; the
-  place is reported as `where: "held_edit"` instead of a generic meta key, and the held `thumbnail` counts like
-  `_thumbnail_id`. A test covers both.
+  place is reported as `where: "held_edit"` instead of a generic meta key, and the held featured image
+  (`_spoko_content_mcp_held_thumb`) is found by the same query as `_thumbnail_id`. A test covers both.
 - `link-images`, `replace-media`: go through `locked_write()` and `save()`, so they are held like the block tools.
 - `create-draft`: never live, never held.
 - `publish-post` / `request-publish` (#27) on a draft: unchanged. A draft with a held record (a person unpublished
@@ -378,14 +385,15 @@ tool `discard-held-edit`, the filter `spoko_content_mcp_held_max_bytes`, the err
 - **Person unpublishes a post with a held record** → still routed through the hold; approving applies to the draft.
 - **Held content equal to live** → record dropped, `held: false`.
 - **Agent user deleted** → the record stays (author ID no longer resolves; the page says "deleted user").
-- **Two agent accounts** edit the same held post → both stack on one record, `editors` lists both.
+- **Two agent accounts** edit the same held post → both stack on one record; `author` is the first, `updated_by`
+  the latest, and both are written to the applied revision's `_spoko_content_mcp_applied` meta.
 - **`replace-media` across many posts** with the hold on → each live post gets its own held edit; the queue shows
   them one by one (bulk approve is Later).
 - **Approve while WordPress refuses the save** (`wp_update_post` error, another plugin's `wp_insert_post_data`) →
   error shown, record kept.
 - **kses at approval**: the held content was filtered for the agent account when written; the approving person's
   save filters again only if that person lacks `unfiltered_html`, as WordPress always does.
-- **Large content**: the record holds one copy of the content; above 512 KB serialized the write is refused with
+- **Large content**: the record holds one copy of the content; above the size limit the write is refused with
   `held_too_large` (nothing stored) and the agent tells the person to make that edit in the editor.
 - **Migration with `wp search-replace`**: the record is a PHP array, so URLs inside it are rewritten like other meta;
   `base_hash` then no longer matches if the live content changed too, which shows as `live_changed`.
