@@ -744,6 +744,26 @@ Passed on MariaDB 11.8 and MySQL 9.4 for 2.6.0. All exit 0 when everything passe
 
 ## Changelog
 
+- **2.7.0**: publishing with a person's approval, link checks, custom post types and held edits.
+  `request-publish` puts a prepared post into Pending Review and gives the agent a review link; a
+  person approves on **Posts → Agent requests**, which publishes or schedules it under their own
+  account. Publish modes `off`, `approval` (default) and `direct` (settings screen or
+  `SPOKO_CONTENT_MCP_PUBLISH`); in `direct` mode the opt-in `publish-post` publishes, schedules,
+  reschedules or unschedules without a person. Scheduling takes dates or a publishing queue
+  (`spoko_content_mcp_schedule_slots`). New `check-links` checks one post's links and images,
+  internal ones in the database and external ones over HTTP (private addresses never requested,
+  a day's cache, `spoko_content_mcp_check_external` turns it off); the publishing tools run the
+  same check. Opt-in hold of agent edits to published, private and scheduled posts: they wait for
+  approval on the same page and are applied with a revision; `discard-held-edit`, a `held` field
+  on reads, `version: "live"`, and Contributors may propose edits (#9). The tools work on every
+  custom post type the block editor opens, narrowed or extended with `spoko_content_mcp_post_types`
+  (#4). `find-posts` filters by `status` and Polylang `lang`, returns `date`, `review` and
+  `translations`; `search` is optional. `create-draft` takes Polylang `translation_of`. A change in
+  the MCP Adapter API no longer causes a fatal error: the server is not registered and the reason
+  goes to the PHP error log (#7). A PCRE error can no longer make `link-images` relink an image,
+  drop its classes or blank a preview (#8). README: Limitations, tested adapter version (#5).
+  Restart the MCP client to see the new tools.
+
 - **2.6.1**: posts that already have broken block structure can be edited. Before, a write was
   refused when anything in the post was broken, also HTML left over from the classic editor that
   the edit did not touch, so those posts could not be edited at all and two stray chunks could
