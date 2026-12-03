@@ -45,10 +45,12 @@ function wp_generate_uuid4() { return bin2hex( random_bytes( 16 ) ); }
 function wp_get_post_revisions() { return array( 999 => true ); }
 function wp_cache_delete() {}
 class WP_Error { public $code; public $message; public $data; function __construct( $c = '', $m = '', $d = '' ) { $this->code = $c; $this->message = $m; $this->data = $d; } function get_error_code() { return $this->code; } }
-class WP_Post { public $ID; public $post_type = 'post'; public $post_content; public $post_title = ''; }
+class WP_Post { public $ID; public $post_type = 'post'; public $post_status = 'publish'; public $post_content; public $post_title = ''; }
 
 $GLOBALS['posts'] = array();
 function get_post( $id ) { return isset( $GLOBALS['posts'][ $id ] ) ? clone $GLOBALS['posts'][ $id ] : null; }
+// No post here has an edit held for approval (held.php).
+function get_post_meta( $id, $key, $single = false ) { return ''; }
 function wp_update_post( $arr ) {
 	$GLOBALS['posts'][ $arr['ID'] ]->post_content = $arr['post_content'];
 	return $arr['ID'];

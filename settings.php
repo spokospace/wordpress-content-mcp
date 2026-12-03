@@ -25,6 +25,8 @@ final class Spoko_Content_MCP_Settings {
 		'unfiltered_html'     => 'save raw HTML',
 		'delete_others_posts' => "delete other people's posts",
 		'publish_posts'       => 'publish',
+		// Only listed when edits to published posts are held: such an account bypasses the hold through the REST API.
+		'edit_published_posts' => 'change published posts without approval',
 	);
 
 	/**
@@ -110,6 +112,15 @@ final class Spoko_Content_MCP_Settings {
 					self::notice(
 						'restart_client',
 						__( 'create-draft was turned on or off. MCP clients read the tool list when they start, so restart them to see the change.', 'spoko-content-mcp' ),
+						'info'
+					);
+				}
+			} elseif ( 'hold_live_edits' === $key ) {
+				$output[ $key ] = ! empty( $input[ $key ] );
+				if ( Spoko_Content_MCP::setting( $key ) !== $output[ $key ] ) {
+					self::notice(
+						'restart_client_hold',
+						__( 'Holding edits to published posts was turned on or off, which adds or removes discard-held-edit. Restart MCP clients to see the change.', 'spoko-content-mcp' ),
 						'info'
 					);
 				}
@@ -200,6 +211,9 @@ final class Spoko_Content_MCP_Settings {
 			if ( 'publish_posts' === $cap && 'direct' === Spoko_Content_MCP_Publishing::mode() ) {
 				continue;
 			}
+			if ( 'edit_published_posts' === $cap && ! Spoko_Content_MCP_Held::enabled() ) {
+				continue;
+			}
 			if ( user_can( $user, $cap ) ) {
 				$reasons[] = $reason;
 			}
@@ -279,6 +293,17 @@ final class Spoko_Content_MCP_Settings {
 						<th scope="row"><?php esc_html_e( 'Publishing', 'spoko-content-mcp' ); ?></th>
 						<td>
 							<?php self::render_publish_modes(); ?>
+						</td>
+					</tr>
+					<tr>
+						<th scope="row"><?php esc_html_e( 'Published posts', 'spoko-content-mcp' ); ?></th>
+						<td>
+							<label>
+								<input type="checkbox" name="<?php echo esc_attr( $option ); ?>[hold_live_edits]" value="1" <?php checked( Spoko_Content_MCP::setting( 'hold_live_edits' ) ); ?> <?php disabled( Spoko_Content_MCP::setting_locked( 'hold_live_edits' ) ); ?>>
+								<?php esc_html_e( 'Edits to published, private and scheduled posts wait for approval. The agent\'s change is held next to the post; a person applies it on Posts > Agent requests, and only then is the post saved.', 'spoko-content-mcp' ); ?>
+							</label>
+							<p class="description"><?php esc_html_e( 'This holds the plugin\'s tools. An agent account with edit_published_posts (Author, Editor) can still change published posts through the REST API; a Contributor account can only propose.', 'spoko-content-mcp' ); ?></p>
+							<?php self::render_lock_note( 'hold_live_edits' ); ?>
 						</td>
 					</tr>
 				</table>

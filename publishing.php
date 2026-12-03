@@ -90,7 +90,7 @@ final class Spoko_Content_MCP_Publishing {
 		$abilities = array(
 			'spoko-content/request-publish' => array(
 				'label'               => 'Request publishing',
-				'description'         => 'Ask a person to publish or schedule a prepared post. Takes a draft, pending or scheduled post; a draft becomes Pending Review. Checks the post (title, block structure, links and images) and returns review_url. Then ASK the person in the conversation, e.g. "Ready to publish \'Title\' on 3 Dec at 09:00. Review and approve here: <review_url>", and give them the link. Never open review_url yourself: only a person logged in to WordPress can approve, and the approval publishes under their account. Without date or queue the post goes live when approved. Read the outcome later with find-posts (field review).',
+				'description'         => 'Ask a person to publish or schedule a prepared post. Takes a draft, pending or scheduled post; a draft becomes Pending Review. Checks the post (title, block structure, links and images) and returns review_url. Then ASK the person in the conversation, e.g. "Ready to publish \'Title\' on 3 Dec at 09:00. Review and approve here: <review_url>", and give them the link. Never open review_url yourself: only a person logged in to WordPress can approve, and the approval publishes under their account. Without date or queue the post goes live when approved. Read the outcome later with find-posts (field review).' . ( Spoko_Content_MCP_Held::enabled() ? ' On a published post with an edit held for approval, it only attaches note for the person who reviews that edit.' : '' ),
 				'input_schema'        => array(
 					'type'                 => 'object',
 					'properties'           => $properties + array(
@@ -177,6 +177,10 @@ final class Spoko_Content_MCP_Publishing {
 			static function ( $post ) use ( $input ) {
 				if ( 'off' === self::mode( $post ) ) {
 					return new WP_Error( 'publishing_off', 'Publishing requests are turned off for this post. A person publishes it in WordPress.' );
+				}
+				// A published post's held edit is already waiting for review (held.php): the request only adds a note.
+				if ( Spoko_Content_MCP_Held::takes_note( $post ) ) {
+					return Spoko_Content_MCP_Held::add_note( $post, $input );
 				}
 				$prepared = self::prepare( $post, $input );
 				if ( is_wp_error( $prepared ) ) {
@@ -493,8 +497,18 @@ final class Spoko_Content_MCP_Publishing {
 	 *
 	 * @param mixed $text The text.
 	 */
-	private static function clean_text( $text ): string {
+	public static function clean_text( $text ): string {
 		return mb_substr( trim( sanitize_textarea_field( (string) $text ) ), 0, 1000 );
+	}
+
+	/**
+	 * A Unix time as "Y-m-d H:i:s" UTC for a tool's output, or null for none (0).
+	 *
+	 * @param int|string $unix Unix time.
+	 * @return string|null
+	 */
+	public static function gmt( $unix ) {
+		return $unix ? gmdate( 'Y-m-d H:i:s', (int) $unix ) : null;
 	}
 
 	public static function review_url( int $post_id ): string {
@@ -513,16 +527,13 @@ final class Spoko_Content_MCP_Publishing {
 		if ( ! $request ) {
 			return null;
 		}
-		$time = static function ( $unix ) {
-			return $unix ? gmdate( 'Y-m-d H:i:s', (int) $unix ) : null;
-		};
 		return array(
 			'state'      => self::expired( $request ) ? 'expired' : $request['state'],
 			'request_id' => $request['id'],
 			'action'     => $request['action'],
-			'requested'  => $time( $request['requested'] ?? 0 ),
+			'requested'  => self::gmt( $request['requested'] ?? 0 ),
 			'date_gmt'   => $request['date_gmt'],
-			'decided'    => $time( $request['decided'] ?? 0 ),
+			'decided'    => self::gmt( $request['decided'] ?? 0 ),
 			'comment'    => $request['comment'] ?? null,
 			'review_url' => self::review_url( $post_id ),
 		);
