@@ -457,7 +457,7 @@ Internal links and media are checked in the database and on disk, without HTTP:
 
 | Result | When |
 |---|---|
-| `broken` | a link to a post that does not exist (`not_found`), a `#fragment` with no matching `id` in the post (`no_anchor`), a `javascript:` link, an empty `href` |
+| `broken` | a link to a post that does not exist (`not_found`), a `#fragment` with no matching `id` in the post (`no_anchor`; see below for headings without an `id`), a `javascript:` link, an empty `href` |
 | `not_public` | a link to a draft, pending, scheduled or private post (works for the editor, not for readers) |
 | `no_attachment` | an image, cover, media-text, file, video, audio or gallery block, or the featured image, names an attachment ID that does not exist |
 | `missing_file` | a media library URL or an attachment whose file is not in the uploads folder (a size variant such as `-300x200` counts as present when its original is) |
@@ -487,6 +487,15 @@ frontend URLs to posts so they are checked in the database instead:
 
 ```php
 add_filter( 'spoko_content_mcp_internal_url', fn ( int $post_id, string $url ) => $post_id, 10, 2 );
+```
+
+Many themes, table-of-contents plugins and REST filters give headings an `id` only when the post is
+rendered. A `#fragment` also matches a heading without an `id` by the heading's text as a slug
+(`#1-damaged-wiring-harness`), the same under its closest higher heading (`#parent-title-title`,
+used for repeated titles) and numbered for each repeat (`#title-2`). For other IDs the site adds, list them:
+
+```php
+add_filter( 'spoko_content_mcp_link_anchors', fn ( array $ids, string $content ) => [ ...$ids, 'comments' ], 10, 2 );
 ```
 
 ## Edits to published posts
