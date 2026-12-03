@@ -650,7 +650,9 @@ There are two builds of the same code:
   this repo's GitHub releases (`updater.php`): the Plugins screen shows the new version, and with
   **Enable auto-updates** on, WordPress installs it by itself. A release counts when its tag is a
   higher version (`v2.0.1`), it is not a draft or a prerelease, and it has the asset
-  `spoko-content-mcp.zip`.
+  `spoko-content-mcp.zip`. Its **View details** popup shows the plugin's WordPress.org page
+  (banner, description, FAQ, screenshots, ratings) with the GitHub release's version and
+  package; a release WordPress.org does not have yet adds its notes on top of the changelog.
 - **WordPress.org build** (`dist/wporg/spoko-content-mcp.zip`) has no `updater.php`, since the
   plugin directory does not allow plugins to update themselves; WordPress.org delivers its
   updates. The plugin loads the updater only when the file is there.
