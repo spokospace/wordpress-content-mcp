@@ -5,7 +5,7 @@ Requires at least: 6.9
 Tested up to: 7.1
 Requires PHP: 7.4
 Requires Plugins: mcp-adapter
-Stable tag: 2.7.1
+Stable tag: 2.7.2
 License: MIT
 License URI: https://opensource.org/license/mit
 
@@ -151,6 +151,9 @@ The tools work on block content. Classic (freeform) content is reported as such 
 
 == Changelog ==
 
+= 2.7.2 =
+* GitHub build only: the "View details" popup on the Plugins screen shows the plugin's WordPress.org page (banner, description, FAQ, screenshots, ratings) with the GitHub release's version and package. The WordPress.org build has no self-updater and does not change.
+
 = 2.7.1 =
 * Fixed: `check-links` no longer reports a `#fragment` link to a heading without an `id` as broken when the site adds the `id` on render (table-of-contents plugins, REST filters). A fragment matches the heading's text as a slug, also under its parent heading and numbered for repeats. The new `spoko_content_mcp_link_anchors` filter adds other IDs the site renders.
 
@@ -221,6 +224,9 @@ The tools work on block content. Classic (freeform) content is reported as such 
 * First public release.
 
 == Upgrade Notice ==
+
+= 2.7.2 =
+The "View details" popup of the GitHub build shows the full plugin page. No change for the WordPress.org build.
 
 = 2.7.1 =
 Fixed: check-links no longer reports links to headings whose id the site adds on render (table of contents) as broken.
