@@ -5,7 +5,7 @@ Requires at least: 6.9
 Tested up to: 7.1
 Requires PHP: 7.4
 Requires Plugins: mcp-adapter
-Stable tag: 2.6.1
+Stable tag: 2.7.0
 License: MIT
 License URI: https://opensource.org/license/mit
 
@@ -151,6 +151,17 @@ The tools work on block content. Classic (freeform) content is reported as such 
 
 == Changelog ==
 
+= 2.7.0 =
+* New: publishing with a person's approval. `request-publish` puts a prepared post into Pending Review and gives the agent a review link; a person approves on Posts > Agent requests, which publishes or schedules the post under their own account. Publish modes `off`, `approval` (default) and `direct` on the settings screen or with `SPOKO_CONTENT_MCP_PUBLISH`.
+* New (opt-in): `publish-post` in `direct` mode publishes, schedules, reschedules or unschedules without a person; it needs the agent's own `publish_posts`.
+* New: scheduling with dates (site time zone or an offset) or a publishing queue (`spoko_content_mcp_schedule_slots`).
+* New tool `check-links`: the links and images of one post, internal ones in the database and on disk, external ones over HTTP (404/410 broken, 301 with the new address; private addresses are never requested; results cached for a day; `spoko_content_mcp_check_external` turns the HTTP part off). `create-draft`, `request-publish`, the review page and `publish-post` run the same check.
+* New (opt-in): agent edits to published, private and scheduled posts can wait for approval on the same page and are applied with a revision. New tool `discard-held-edit`, a `held` field on reads, `version: "live"` on `get-outline`, `get-blocks` and `validate-post`; Contributors may propose edits.
+* Custom post types: the tools work on every post type the block editor can open; the `spoko_content_mcp_post_types` filter narrows or extends the list.
+* `find-posts` filters by `status` and by Polylang language (`lang`) and returns `date`, `review` and `translations`; `search` is optional. `create-draft` takes Polylang `translation_of`.
+* A change in the MCP Adapter API no longer causes a fatal error: the server is not registered and the reason goes to the PHP error log.
+* Fixed: a PCRE error could make `link-images` link an already linked image, drop an image's CSS classes or blank a block preview.
+
 = 2.6.1 =
 * Posts that already have broken block structure (HTML left over from the classic editor, an unclosed block) can be edited. Only an edit that adds a problem is refused; the problems already there come back as `existing_problems`, so they can be fixed one at a time.
 * `get-outline` with `from_path: "0"` lists the children of the first block instead of the whole post.
@@ -207,6 +218,9 @@ The tools work on block content. Classic (freeform) content is reported as such 
 * First public release.
 
 == Upgrade Notice ==
+
+= 2.7.0 =
+New: request-publish with approval in wp-admin, check-links, scheduling, custom post types, and an opt-in hold for edits to published posts. Nothing goes live without a person unless you turn on direct mode. Restart the MCP client to see the new tools.
 
 = 2.6.1 =
 Posts with HTML left over from the classic editor can now be edited around it. get-outline from_path "0" works.
