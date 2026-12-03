@@ -753,6 +753,10 @@ Passed on MariaDB 11.8 and MySQL 9.4 for 2.6.0. All exit 0 when everything passe
 
 ## Changelog
 
+- **2.7.1**: `check-links` no longer reports a `#fragment` link to a heading without an `id` as
+  broken when the site adds the `id` on render (table-of-contents plugins, REST filters): a fragment
+  matches the heading's text as a slug, also under its parent heading and numbered for repeats. The
+  new `spoko_content_mcp_link_anchors` filter adds other IDs the site renders.
 - **2.7.0**: publishing with a person's approval, link checks, custom post types and held edits.
   `request-publish` puts a prepared post into Pending Review and gives the agent a review link; a
   person approves on **Posts → Agent requests**, which publishes or schedules it under their own
