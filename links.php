@@ -269,7 +269,68 @@ final class Spoko_Content_MCP_Links {
 				$ids[ (string) json_decode( '"' . $anchor . '"' ) ] = true;
 			}
 		}
-		return array_keys( $ids );
+		foreach ( self::heading_anchors( $content ) as $id ) {
+			$ids[ $id ] = true;
+		}
+		/**
+		 * Filters the element IDs a #fragment link in the post may point to, for IDs the site adds when it renders
+		 * the post and that the saved content does not have.
+		 *
+		 * @param string[] $ids     IDs found in the content and derived from its headings.
+		 * @param string   $content The post content.
+		 */
+		$ids = (array) apply_filters( 'spoko_content_mcp_link_anchors', array_keys( $ids ), $content );
+		return array_values( array_unique( array_map( 'strval', $ids ) ) );
+	}
+
+	/**
+	 * IDs that table-of-contents plugins and REST filters commonly give headings without one when the post is
+	 * rendered, so a link to them works on the page although the saved content has no such id: the heading's text as
+	 * a slug, the same under its closest higher heading ("parent-title", used for repeated titles), and numbered
+	 * ("title-2") for each repeat. Accepting a few IDs the page may not have keeps real links from being reported.
+	 *
+	 * @return string[]
+	 */
+	private static function heading_anchors( string $content ): array {
+		preg_match_all( '#<h([1-6])\b[^>]*>(.*?)</h\1>#is', $content, $matches, PREG_SET_ORDER );
+		$ids    = array();
+		$parents = array(); // Level => slug of the latest heading at that level.
+		$counts  = array();
+		foreach ( $matches as $match ) {
+			$level = (int) $match[1];
+			$slugs = self::heading_slugs( strip_tags( html_entity_decode( $match[2], ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ) );
+			if ( ! $slugs ) {
+				continue;
+			}
+			$parents = array_filter( $parents, fn ( $l ) => $l < $level, ARRAY_FILTER_USE_KEY );
+			$parent  = $parents ? end( $parents ) : '';
+			foreach ( $slugs as $slug ) {
+				$counts[ $slug ] = ( $counts[ $slug ] ?? 0 ) + 1;
+				$ids[]           = $slug;
+				if ( $counts[ $slug ] > 1 ) {
+					$ids[] = $slug . '-' . $counts[ $slug ];
+				}
+				if ( '' !== $parent ) {
+					$ids[] = $parent . '-' . $slug;
+				}
+			}
+			$parents[ $level ] = $slugs[0];
+		}
+		return $ids;
+	}
+
+	/**
+	 * Slugs of a heading's text: ASCII letters, digits and hyphens (accents removed), and WordPress's own slug.
+	 *
+	 * @return string[]
+	 */
+	private static function heading_slugs( string $text ): array {
+		$plain = function_exists( 'remove_accents' ) ? remove_accents( $text ) : $text;
+		$slugs = array( trim( (string) preg_replace( '/[^a-z0-9]+/', '-', strtolower( $plain ) ), '-' ) );
+		if ( function_exists( 'sanitize_title' ) ) {
+			$slugs[] = sanitize_title( $text );
+		}
+		return array_values( array_unique( array_filter( $slugs, 'strlen' ) ) );
 	}
 
 	/**

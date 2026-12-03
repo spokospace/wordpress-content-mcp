@@ -540,6 +540,40 @@ $report = Spoko_Content_MCP_Links::check( para( '<a href="https://frontend.examp
 check( 'spoko_content_mcp_internal_url maps a frontend URL to a post', 'ok' === $report['links'][0]['result'] );
 check( 'other sites are unchecked and not listed as problems', 'unchecked' === $report['links'][1]['result'] && array() === Spoko_Content_MCP_Links::problems( $report ) );
 $GLOBALS['filters'] = array();
+
+// Headings without an id: the site adds one from the heading's text when it renders the post.
+$heading = function ( $level, $text ) {
+	return "<!-- wp:heading {\"level\":$level} -->\n<h$level class=\"wp-block-heading\">$text</h$level>\n<!-- /wp:heading -->";
+};
+$fragments = array( '#1-damaged-wiring-harness', '#symptoms', '#symptoms-2', '#1-damaged-wiring-harness-symptoms', '#2-fuse-box-symptoms', '#2-fuse-box-tip', '#nowhere', '#added' );
+$content   = implode(
+	"\n\n",
+	array(
+		para( implode( ' ', array_map( function ( $f ) { return "<a href=\"$f\">x</a>"; }, $fragments ) ) ),
+		$heading( 2, '1. Damaged <em>Wiring</em> Harness' ),
+		$heading( 3, 'Symptoms' ),
+		$heading( 2, '2. Fuse box' ),
+		$heading( 3, 'Symptoms' ),
+		$heading( 4, 'Tip &amp; trick' ),
+		$heading( 3, 'Tip' ),
+	)
+);
+$results = function () use ( $content ) {
+	$by = array();
+	foreach ( Spoko_Content_MCP_Links::check( $content )['links'] as $link ) {
+		$by[ $link['url'] ] = $link['result'];
+	}
+	return $by;
+};
+$by = $results();
+check( 'a link to a heading without an id, by its slug, is ok', 'ok' === $by['#1-damaged-wiring-harness'] );
+check( 'a repeated heading title is ok', 'ok' === $by['#symptoms'] && 'ok' === $by['#symptoms-2'] );
+check( 'a repeated heading under its parent heading is ok', 'ok' === $by['#1-damaged-wiring-harness-symptoms'] && 'ok' === $by['#2-fuse-box-symptoms'] );
+check( 'a heading\'s parent is the closest higher heading, not a deeper one before it', 'ok' === $by['#2-fuse-box-tip'] );
+check( 'a #fragment matching no heading is still broken', 'broken' === $by['#nowhere'] && 'broken' === $by['#added'] );
+$GLOBALS['filters']['spoko_content_mcp_link_anchors'] = function ( $ids, $c ) use ( &$content ) { return $c === $content ? array_merge( $ids, array( 'added' ) ) : $ids; };
+check( 'spoko_content_mcp_link_anchors adds IDs the site renders', 'ok' === $results()['#added'] );
+$GLOBALS['filters'] = array();
 unlink( $GLOBALS['upload_basedir'] . '/2026/12/photo.jpg' );
 unlink( $GLOBALS['upload_basedir'] . '/2026/12/other.jpg' );
 @rmdir( $GLOBALS['upload_basedir'] . '/2026/12' );
