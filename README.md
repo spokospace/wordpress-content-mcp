@@ -81,7 +81,7 @@ tools.
 **Settings → Spoko Content Editor** (also the "Settings" link on the Plugins screen, for users with
 `manage_options`) shows:
 
-![Settings → Spoko Content Editor: the endpoint and client configuration for this site, the create-draft switch and the list of tools](art/wporg/screenshot-6.png)
+![Settings → Spoko Content Editor: the endpoint and client configuration for this site, the create-draft switch, the publish mode and holding edits to published posts for approval](art/wporg/screenshot-6.png)
 
 - **Connect an MCP client:** this site's endpoint, the configuration above with it filled in, and
   whether the MCP Adapter is active.
@@ -102,7 +102,7 @@ A constant in `wp-config.php` wins over the screen and locks its field: `SPOKO_C
 screen saves one option, `spoko_content_mcp_settings`. Raw HTML for the agent
 (`SPOKO_CONTENT_MCP_ALLOW_UNFILTERED_HTML`) is not on the screen: it stays a constant or a filter.
 
-![The public media address, and the accounts with an application password with what each can also do through the REST API](art/wporg/screenshot-7.png)
+![The end of the list of tools, the public media address, and the accounts with an application password with what each can also do through the REST API](art/wporg/screenshot-7.png)
 
 ## Tools
 

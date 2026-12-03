@@ -146,8 +146,8 @@ The tools work on block content. Classic (freeform) content is reported as such 
 3. Every save is a normal revision. Here wp-admin compares the agent's edit with the version before it, so a person can review it and restore the old text.
 4. `create-draft` turns an article (for example a Markdown file the agent converted to blocks) into a new post with existing categories and tags. The status is always `draft`.
 5. The new draft waits in wp-admin, written by the agent's own Editor account, until a person publishes it.
-6. Settings > Spoko Content Editor: this site's endpoint and the MCP client configuration to copy, the create-draft switch, and the tools an agent gets.
-7. The public media address for headless sites, and the accounts with an application password, with what each can also do through the REST API.
+6. Settings > Spoko Content Editor: this site's endpoint and the MCP client configuration to copy, the create-draft switch, the publish mode (off, approval, direct) and holding edits to published posts for approval.
+7. The end of the list of tools an agent gets, the public media address for headless sites, and the accounts with an application password, with what each can also do through the REST API.
 
 == Changelog ==
 
