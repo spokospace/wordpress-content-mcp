@@ -5,7 +5,7 @@ Requires at least: 6.9
 Tested up to: 7.1
 Requires PHP: 7.4
 Requires Plugins: mcp-adapter
-Stable tag: 2.7.0
+Stable tag: 2.7.1
 License: MIT
 License URI: https://opensource.org/license/mit
 
@@ -151,6 +151,9 @@ The tools work on block content. Classic (freeform) content is reported as such 
 
 == Changelog ==
 
+= 2.7.1 =
+* Fixed: `check-links` no longer reports a `#fragment` link to a heading without an `id` as broken when the site adds the `id` on render (table-of-contents plugins, REST filters). A fragment matches the heading's text as a slug, also under its parent heading and numbered for repeats. The new `spoko_content_mcp_link_anchors` filter adds other IDs the site renders.
+
 = 2.7.0 =
 * New: publishing with a person's approval. `request-publish` puts a prepared post into Pending Review and gives the agent a review link; a person approves on Posts > Agent requests, which publishes or schedules the post under their own account. Publish modes `off`, `approval` (default) and `direct` on the settings screen or with `SPOKO_CONTENT_MCP_PUBLISH`.
 * New (opt-in): `publish-post` in `direct` mode publishes, schedules, reschedules or unschedules without a person; it needs the agent's own `publish_posts`.
@@ -218,6 +221,9 @@ The tools work on block content. Classic (freeform) content is reported as such 
 * First public release.
 
 == Upgrade Notice ==
+
+= 2.7.1 =
+Fixed: check-links no longer reports links to headings whose id the site adds on render (table of contents) as broken.
 
 = 2.7.0 =
 New: request-publish with approval in wp-admin, check-links, scheduling, custom post types, and an opt-in hold for edits to published posts. Nothing goes live without a person unless you turn on direct mode. Restart the MCP client to see the new tools.
