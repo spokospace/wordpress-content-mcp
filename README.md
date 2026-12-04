@@ -842,8 +842,9 @@ Passed on MariaDB 11.8 and MySQL 9.4 for 2.6.0. All exit 0 when everything passe
 ## Changelog
 
 - **Unreleased**: the minimum PHP version is now **8.1** (was 7.4; PHP 7.4 has been out of support
-  since November 2022). Sites on older PHP keep the version they have and are not offered this
-  update. Existing code is unchanged.
+  since November 2022). Existing code is unchanged, so this release still runs on older PHP. From
+  the next release on, sites on older PHP are not offered updates (the GitHub updater reports the
+  requirement of the installed version, so this release itself can still reach them).
 - **Unreleased**: new tool `create-term`: an agent creates a category or tag when `create-draft` refuses one as
   unknown (`unknown_term`). It needs the taxonomy's `edit_terms` (an Editor), returns the existing term instead of a
   duplicate (`created: false`), takes `parent`, `description`, `dry_run` and Polylang `lang` / `translation_of`. On by

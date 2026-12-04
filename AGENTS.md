@@ -38,7 +38,9 @@ the plugin from GitHub releases; the WordPress.org build ships without it. Requi
 
 - WordPress Coding Standards (tabs, `array()`, Yoda conditions, snake_case), not PSR-12. PHP 8.1
   is the minimum: no 8.2+ features (readonly classes, DNF types, `json_validate()`). Existing code is not
-  rewritten to 8.x syntax; new code may use PHP 8.0/8.1 features.
+  rewritten to 8.x syntax. New code may use PHP 8.0/8.1 features only after the first release that
+  requires PHP 8.1 is out: the GitHub updater reports the installed version's `Requires PHP`, so that
+  release still reaches sites on PHP 7.4 and must run there.
 - Errors are returned as `WP_Error` with a stable code and a human sentence, never thrown.
 - Code comments and docs are in English.
 - `phpcs:ignore` comments carry the reason after `--`.
