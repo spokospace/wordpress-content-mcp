@@ -128,6 +128,7 @@ screen saves one option, `spoko_content_mcp_settings`. Raw HTML for the agent
 | `set-featured-image` | yes | Set, change or remove the featured image of an existing post. |
 | `delete-media` | yes | Permanently delete up to 100 attachments and their files, skipping any that are still used. |
 | `create-draft` | yes | Create a new post, page or custom post type entry as a draft, e.g. from a Markdown file. Never publishes. |
+| `update-draft` | yes | Change the title, slug, excerpt, categories, tags or featured image of a draft (drafts only; the content has the block tools). Returns the previous and the new value of each field. |
 | `create-term` | yes | Create a category or tag (needs the right to create terms, an Editor; a term that already exists is returned, not duplicated). |
 | `request-publish` | status only | Ask a person to publish or schedule a prepared post: it becomes Pending Review and the agent gets a review link (`approval` and `direct` mode). |
 | `publish-post` | status only | Publish, schedule, reschedule or unschedule a post without a person (`direct` mode only, off by default). |
@@ -368,6 +369,37 @@ a particular agent from creating drafts, give its WordPress user a role without 
 `link_not_public`, `link_missing_file`, `link_no_attachment`, `link_mismatch`, `link_redirect`,
 `link_unchecked`, each with its block path). Links to other sites are requested only with
 `check_external: true`, so creating a draft stays fast.
+
+### update-draft
+
+Changes the **title, slug, excerpt, categories, tags and featured image** of a draft, and nothing else: the
+content has the block tools, and the status, date and author have no field. It works on a post with status
+`draft` only (`not_a_draft` for `pending`, published, scheduled, private or trashed posts, and `held_edit` for a post
+that has an [edit held for approval](#edits-to-published-posts)). A person moves a pending post back to draft first.
+It needs `edit_post` on that post (a Contributor can edit their own drafts) and `assign_terms` for the taxonomies
+sent.
+
+| Field | Notes |
+|---|---|
+| `post_id`, `expected_hash` (required) | `expected_hash` is the `content_hash` of your latest read (`get-outline`). It guards the **content only**: a change to the title or terms made meanwhile is overwritten, which is why the answer has the old values. |
+| `title` | Plain text, not empty (`no_title`). |
+| `slug` | Sanitized (`bad_slug` when nothing usable is left); `""` removes it, WordPress then makes one from the title on publish. Warning `slug_taken` when another post uses it. |
+| `excerpt` | Plain text; `""` clears it. |
+| `categories`, `tags` | The **complete** new list, as existing terms by name, slug or ID (as in `create-draft`; `unknown_term` for the rest, naming every missing term, and the whole call changes nothing). `[]` removes them all; a post is then back in the default category, and `previous`, `current` and the change detection use that effective set (`[]` on a draft that has only the default category changes nothing). With Polylang the terms are taken in the language of this post. |
+| `featured_media` | An image attachment ID from `find-media` (`bad_media` otherwise); `0` removes the image. |
+| `dry_run` | Runs every check and writes nothing. |
+
+Only the fields sent change, and a value the post already has is not a change (`changed` lists what differs; a call
+that changes nothing saves nothing). The answer has `previous` and `current` for every field sent (terms and the
+image as IDs), so a change is undone by sending `previous` back, `content_hash`, and `revision_id` (the revision of
+the title or excerpt change, `null` when none was made). `current` is read back after the save: when WordPress kept
+something else (a plugin changed the title, the image was not set), it holds the stored value and the `warnings`
+have `field_not_as_requested`. With Polylang, changing one translation never touches its other translations;
+update each with its own call.
+
+Unlike `create-draft` it is not behind the create-drafts switch: it edits a draft that exists and gives an agent no
+power the block tools do not have. Design:
+[`.ai/specs/2026-12-04-update-draft.md`](.ai/specs/2026-12-04-update-draft.md).
 
 ### create-term
 
@@ -721,12 +753,8 @@ Done: drafts (`create-draft`), review and approval (`request-publish` and the re
 direct publishing and scheduling (`publish-post`, opt-in), the link and image check (`check-links`),
 [Polylang](https://wordpress.org/plugins/polylang/) translations (`create-draft` with `translation_of`,
 `find-posts` by language), approving edits to published posts on the same review page (opt-in,
-[#9](https://github.com/spokospace/wordpress-content-mcp/issues/9)), creating categories and tags (`create-term`).
-Next, with the same hash, dry-run and revision rules
-(design: [`.ai/specs/2026-12-01-create-draft-from-markdown.md`](.ai/specs/2026-12-01-create-draft-from-markdown.md)):
-
-- updating a draft's title, slug, excerpt, terms and featured image.
-
+[#9](https://github.com/spokospace/wordpress-content-mcp/issues/9)), creating categories and tags (`create-term`),
+and updating a draft's title, slug, excerpt, terms and featured image (`update-draft`).
 Moving posts to the trash stays with a person.
 
 ## Updates and releases
@@ -801,6 +829,7 @@ php tests/inner-content.php /path/to/wordpress spoko-content-mcp.php
 php tests/agent-html.php /path/to/wordpress spoko-content-mcp.php
 php tests/create-draft.php /path/to/wordpress spoko-content-mcp.php
 php tests/create-term.php
+php tests/update-draft.php /path/to/wordpress spoko-content-mcp.php
 php tests/publishing.php /path/to/wordpress spoko-content-mcp.php
 php tests/hold-live-edits.php /path/to/wordpress spoko-content-mcp.php
 php tests/settings.php
@@ -822,6 +851,8 @@ permissions, filtering, terms, the featured image, `source_key` duplicates and t
 creating, dry run, slashing (a backslash in a name), duplicates by slug and name, parents, a race with
 `wp_insert_term()`, the write lock, and Polylang (a twin in another language, a made slug under another parent, a
 pairing Polylang did not keep).
+`update-draft.php` covers `update-draft`: registration and permission, each field, the previous and current values, dry run,
+the draft-only and held-edit refusals, that a refused call writes nothing, the lock, what WordPress changed, and Polylang.
 `publishing.php` covers the publish modes, `request-publish`, the review page's decisions (nonce,
 the approver's rights, the fingerprint, approve, schedule, send back), `publish-post`, dates, the
 queue, the link and image check and `check-links` with stubbed HTTP responses (status codes,
@@ -853,6 +884,12 @@ Passed on MariaDB 11.8 and MySQL 9.4 for 2.6.0. All exit 0 when everything passe
   not offer the update to sites on older PHP. The GitHub updater reports the requirement of the
   installed version, so a GitHub-build site on older PHP that runs 2.7.x or earlier can still be
   offered this and later releases; once it runs this release, later ones are held back.
+- **Unreleased**: new tool `update-draft`: an agent changes the title, slug, excerpt, categories, tags or featured
+  image of a draft, after `create-draft` (design: `.ai/specs/2026-12-04-update-draft.md`). Drafts only
+  (`not_a_draft` for pending and published posts, `held_edit` for a post with a held edit); only the fields sent
+  change; categories and tags are the complete new list of existing terms (`unknown_term` otherwise, nothing is
+  created); the answer has the previous and the current value of each field, and `expected_hash` guards the content
+  only. Needs `edit_post` on the post and `assign_terms`. Always registered, not behind the create-drafts switch.
 - **Unreleased**: new tool `create-term`: an agent creates a category or tag when `create-draft` refuses one as
   unknown (`unknown_term`). It needs the taxonomy's `edit_terms` (an Editor), returns the existing term instead of a
   duplicate (`created: false`), takes `parent`, `description`, `dry_run` and Polylang `lang` / `translation_of`. On by
