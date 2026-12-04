@@ -26,7 +26,7 @@ function plugins_api( $action, $args ) {
 function add_action() {}
 function plugin_basename( $file ) { return 'spoko-content-mcp/spoko-content-mcp.php'; }
 function get_file_data( $file, $headers ) {
-	return array( 'Name' => 'Spoko Content Editor for MCP', 'Author' => 'spoko.space', 'RequiresPHP' => '7.4' );
+	return array( 'Name' => 'Spoko Content Editor for MCP', 'Author' => 'spoko.space', 'RequiresPHP' => '8.1' );
 }
 function get_transient( $k ) { return $GLOBALS['t']['transients'][ $k ] ?? false; }
 function set_transient( $k, $v, $ttl ) { $GLOBALS['t']['transients'][ $k ] = $v; $GLOBALS['t']['ttl'][ $k ] = $ttl; return true; }
@@ -90,7 +90,7 @@ serve( release_json( 'v2.1.0' ) );
 $tr = check_update();
 check( 'newer release is offered', isset( $tr->response[ $key ] ) && '2.1.0' === $tr->response[ $key ]->new_version );
 check( 'package is the zip asset', 'https://github.com/spokospace/wordpress-content-mcp/releases/download/v2.1.0/spoko-content-mcp.zip' === $tr->response[ $key ]->package );
-check( 'slug, plugin and PHP requirement set', 'spoko-content-mcp' === $tr->response[ $key ]->slug && $key === $tr->response[ $key ]->plugin && '7.4' === $tr->response[ $key ]->requires_php );
+check( 'slug, plugin and PHP requirement set', 'spoko-content-mcp' === $tr->response[ $key ]->slug && $key === $tr->response[ $key ]->plugin && '8.1' === $tr->response[ $key ]->requires_php );
 check( 'one GitHub API request', 1 === count( $GLOBALS['t']['requests'] ) && 'https://api.github.com/repos/spokospace/wordpress-content-mcp/releases/latest' === $GLOBALS['t']['requests'][0][0] );
 
 // Cached: a second check makes no request.

@@ -242,7 +242,7 @@ function get_post_meta( $id, $key, $single = false ) { return $GLOBALS['posts'][
 function _doing_it_wrong() {}
 function __( $s ) { return $s; }
 
-// Polyfills WordPress loads on older PHP (str_starts_with(), str_contains()), so the harness runs on PHP 7.4.
+// WordPress core helpers and fallbacks that WordPress loads at boot.
 require ABSPATH . WPINC . '/compat.php';
 foreach ( array( 'compat-utf8', 'utf8', 'html-api/html5-named-character-references' ) as $file ) {
 	if ( is_readable( ABSPATH . WPINC . "/$file.php" ) ) {
@@ -265,9 +265,6 @@ function check( $name, $ok ) {
 }
 function private_call( $method, ...$args ) {
 	$m = new ReflectionMethod( 'Spoko_Content_MCP', $method );
-	if ( PHP_VERSION_ID < 80100 ) {
-		$m->setAccessible( true );
-	}
 	return $m->invoke( null, ...$args );
 }
 function para( $text ) {
@@ -502,9 +499,6 @@ check( 'a trashed one does not', true === $r6['saved'] );
 
 // Another create with the same key holds the lock: this one waits, then post_busy, and inserts nothing.
 $wait = new ReflectionProperty( 'Spoko_Content_MCP', 'lock_wait' );
-if ( PHP_VERSION_ID < 80100 ) {
-	$wait->setAccessible( true );
-}
 $wait->setValue( null, 0.3 );
 $GLOBALS['wpdb']->rows[ '_spoko_content_mcp_lock_src_' . md5( 'post:content/posts/b.md' ) ] = time() . ':other';
 $before = inserted_count();

@@ -43,7 +43,7 @@ spl_autoload_register(
 		}
 	}
 );
-// Polyfills WordPress loads on older PHP (str_starts_with(), str_contains()), so the harness runs on PHP 7.4.
+// WordPress core helpers and fallbacks that WordPress loads at boot.
 require ABSPATH . WPINC . '/compat.php';
 require ABSPATH . WPINC . '/class-wp-block-parser-block.php';
 require ABSPATH . WPINC . '/class-wp-block-parser-frame.php';
@@ -182,9 +182,6 @@ check( 'resized copy -> attachment of the -scaled original', false !== strpos( $
 check( 'dead id not in library -> kept, src linked', false !== strpos( $new, '<a href="https://example.com/images/2020/07/lost.jpg"><img src="https://img.example.com/2020/07/lost.jpg" alt="" class="wp-image-24399"/>' ) );
 $GLOBALS['filters']['spoko_content_mcp_image_attachment'] = function ( $id, $ids ) { return $ids[0]; };
 $f = new ReflectionMethod( 'Spoko_Content_MCP', 'find_attachment' );
-if ( PHP_VERSION_ID < 80100 ) {
-	$f->setAccessible( true );
-}
 check( 'filter picks the attachment', 769 === $f->invoke( null, 'https://img.example.com/2020/07/productGfx_643a-300x200.jpg', 1 ) );
 check( 'foreign host never looked up', 0 === $f->invoke( null, 'https://photos.example.org/2020/07/productGfx_643a.jpg', 1 ) );
 unset( $GLOBALS['filters']['spoko_content_mcp_image_attachment'] );
@@ -207,9 +204,6 @@ check( 'second run is a no-op', ! $r['linked'] && false === $r['saved'] && ! $GL
 
 // 5. public address is optional: without it URLs stay as WordPress gives them
 $public = new ReflectionMethod( 'Spoko_Content_MCP', 'public_media_url' );
-if ( PHP_VERSION_ID < 80100 ) {
-	$public->setAccessible( true );
-}
 check( 'with base: uploads URL rewritten', 'https://example.com/images/2021/06/a.jpg' === $public->invoke( null, 'https://cms.example.com/images/2021/06/a.jpg' ) );
 check( 'with base: foreign host unchanged', 'https://cdn.example.com/a.jpg' === $public->invoke( null, 'https://cdn.example.com/a.jpg' ) );
 $GLOBALS['filters']['spoko_content_mcp_media_base'] = function () { return ''; };
@@ -242,9 +236,6 @@ check( 'relative src still linked', array( array( 'path' => '24', 'href' => '/im
 // 7. a media base with another scheme is refused too (checked after the rewrite)
 $GLOBALS['filters']['spoko_content_mcp_media_base'] = function () { return 'ftp://media.example.com'; };
 $full = new ReflectionMethod( 'Spoko_Content_MCP', 'full_image_url' );
-if ( PHP_VERSION_ID < 80100 ) {
-	$full->setAccessible( true );
-}
 check( 'ftp media base -> not linked', '' === $full->invoke( null, 0, 'https://cms.example.com/images/2021/06/b-300x200.jpg' ) );
 $GLOBALS['filters']['spoko_content_mcp_media_base'] = function () { return 'https://example.com/images'; };
 check( 'https media base -> linked on it', 'https://example.com/images/2021/06/b.jpg' === $full->invoke( null, 0, 'https://cms.example.com/images/2021/06/b-300x200.jpg' ) );

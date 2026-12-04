@@ -182,7 +182,7 @@ class Fake_WPDB {
 }
 $GLOBALS['wpdb'] = new Fake_WPDB();
 
-// Polyfills WordPress loads on older PHP (str_starts_with(), str_contains()), so the harness runs on PHP 7.4.
+// WordPress core helpers and fallbacks that WordPress loads at boot.
 require ABSPATH . WPINC . '/compat.php';
 require ABSPATH . WPINC . '/class-wp-block-parser-block.php';
 require ABSPATH . WPINC . '/class-wp-block-parser-frame.php';
@@ -219,9 +219,6 @@ function texts( $id ) {
 }
 function private_call( $method, ...$args ) {
 	$m = new ReflectionMethod( 'Spoko_Content_MCP', $method );
-	if ( PHP_VERSION_ID < 80100 ) {
-		$m->setAccessible( true );
-	}
 	return $m->invoke( null, ...$args );
 }
 $script = '<!-- wp:html --><script>alert(1)</script><p>kept</p><!-- /wp:html -->';
@@ -292,9 +289,6 @@ check( 'get-outline and get-blocks describe content as data', false !== strpos( 
 $db   = $GLOBALS['wpdb'];
 $lock = '_spoko_content_mcp_lock_2';
 $wait = new ReflectionProperty( 'Spoko_Content_MCP', 'lock_wait' );
-if ( PHP_VERSION_ID < 80100 ) {
-	$wait->setAccessible( true );
-}
 $wait->setValue( null, 0.3 );
 
 // A write takes the lock, reads the post fresh inside it, and releases it.

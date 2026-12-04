@@ -55,7 +55,7 @@ repository: a WordPress plugin that gives AI agents write access to post content
 
 ### PHP and WordPress conventions
 
-- PHP 7.4 compatible (no 8.x-only syntax or functions without a WordPress polyfill).
+- PHP 8.1 compatible (no 8.2+ syntax or functions without a WordPress polyfill).
 - WordPress Coding Standards; errors as `WP_Error`, not exceptions.
 - `preg_*` results that can be `null` (PCRE errors, invalid UTF-8 with `/u`) are not passed on
   unchecked.

@@ -7,7 +7,7 @@
 
 [![Latest release](https://img.shields.io/github/v/release/spokospace/wordpress-content-mcp)](https://github.com/spokospace/wordpress-content-mcp/releases)
 [![WordPress](https://img.shields.io/badge/WordPress-6.9%2B-21759b)](https://wordpress.org)
-[![PHP](https://img.shields.io/badge/PHP-7.4%2B-777bb4)](https://www.php.net)
+[![PHP](https://img.shields.io/badge/PHP-8.1%2B-777bb4)](https://www.php.net)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green)](LICENSE)
 [![Made by spoko.space](https://img.shields.io/badge/made%20by-spoko.space-0d87cd)](https://spoko.space)
 
@@ -33,7 +33,7 @@ touch, or overwrite an edit someone made a minute ago. This plugin gives it smal
 
 ## Requirements
 
-- WordPress 6.9+ (Abilities API in core), PHP 7.4+
+- WordPress 6.9+ (Abilities API in core), PHP 8.1+
 - The [MCP Adapter](https://github.com/WordPress/mcp-adapter) plugin, tested with 0.5.0. The
   plugin header says `Requires Plugins: mcp-adapter`, which WordPress checks only against a plugin
   installed in `wp-content/plugins/mcp-adapter`. If the adapter is loaded another way (as a
@@ -841,6 +841,9 @@ Passed on MariaDB 11.8 and MySQL 9.4 for 2.6.0. All exit 0 when everything passe
 
 ## Changelog
 
+- **Unreleased**: the minimum PHP version is now **8.1** (was 7.4; PHP 7.4 has been out of support
+  since November 2022). Sites on older PHP keep the version they have and are not offered this
+  update. Existing code is unchanged.
 - **Unreleased**: new tool `create-term`: an agent creates a category or tag when `create-draft` refuses one as
   unknown (`unknown_term`). It needs the taxonomy's `edit_terms` (an Editor), returns the existing term instead of a
   duplicate (`created: false`), takes `parent`, `description`, `dry_run` and Polylang `lang` / `translation_of`. On by

@@ -11,7 +11,7 @@ revision. `create-draft` (on unless a site turns it off) inserts a new post or p
 `pending` and a person approves it on the review page; only `publish-post`, registered in `direct`
 mode, publishes for the agent. The GitHub build also ships `updater.php` (`Spoko_Content_MCP_Updater`), which updates
 the plugin from GitHub releases; the WordPress.org build ships without it. Requirements: WordPress
-6.9+, PHP 7.4+, the MCP Adapter plugin. There is no Composer, no build step and no CI.
+6.9+, PHP 8.1+, the MCP Adapter plugin. There is no Composer, no build step and no CI.
 
 ## Task routing
 
@@ -36,8 +36,9 @@ the plugin from GitHub releases; the WordPress.org build ships without it. Requi
 
 ## Conventions observed in the code
 
-- WordPress Coding Standards (tabs, `array()`, Yoda conditions, snake_case), not PSR-12. PHP 7.4
-  syntax only: no union types, `match`, enums, named arguments or `str_contains()`.
+- WordPress Coding Standards (tabs, `array()`, Yoda conditions, snake_case), not PSR-12. PHP 8.1
+  is the minimum: no 8.2+ features (readonly classes, DNF types, `json_validate()`). Existing code is not
+  rewritten to 8.x syntax; new code may use PHP 8.0/8.1 features.
 - Errors are returned as `WP_Error` with a stable code and a human sentence, never thrown.
 - Code comments and docs are in English.
 - `phpcs:ignore` comments carry the reason after `--`.

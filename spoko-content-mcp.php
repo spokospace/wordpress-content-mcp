@@ -5,7 +5,7 @@
  * Description:       Lets AI agents read and edit posts and their Gutenberg blocks safely, through the WordPress MCP Adapter.
  * Version:           2.7.2
  * Requires at least: 6.9
- * Requires PHP:      7.4
+ * Requires PHP:      8.1
  * Requires Plugins:  mcp-adapter
  * Author:            spoko.space
  * Author URI:        https://spoko.space
