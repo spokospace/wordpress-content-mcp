@@ -403,9 +403,14 @@ duplicate: with `lang` and no `slug` the new term gets the slug `<slug>-<lang>` 
 the answer has a `slug_changed` warning with the slug the term got. `create-draft` with `lang` finds such a term by
 name or slug even when it has no translation pair. A
 clash the tool cannot resolve answers `term_exists` in English, with the `term_id` of the term in the way (never
-WordPress's own text, which is in the site's language).
+WordPress's own text, which is in the site's language); a dry run answers it too. A real call holds a lock on the
+taxonomy from its first check to its last write, so two calls cannot both find a translation slot free or a name
+unused: one waits, and `term_busy` comes back when the other takes too long (`lock_lost`, with the new term removed
+again, when a call outlives the lock). When Polylang does not keep the new term in the original's translations, the
+term is removed again and the answer is `translation_failed`. Only a term the call itself made is ever removed.
 
-The tool never edits or deletes an existing term. Turn it off, like `create-draft`:
+The tool never edits or deletes an existing term (only a term the same call made, when Polylang did not pair it).
+Turn it off, like `create-draft`:
 
 ```php
 define( 'SPOKO_CONTENT_MCP_CREATE_TERMS', false );
@@ -814,7 +819,9 @@ byte, and keeps the wrapper HTML of the parents.
 iframes, PDF objects and inline SVG. `create-draft.php` covers `create-draft`: the draft-only status,
 permissions, filtering, terms, the featured image, `source_key` duplicates and their lock, warnings.
 `create-term.php` covers `create-term`: registration, the switch and the taxonomy filter, the `edit_terms` check,
-creating, dry run, slashing, duplicates by slug and name, parents, a race with `wp_insert_term()` and Polylang.
+creating, dry run, slashing (a backslash in a name), duplicates by slug and name, parents, a race with
+`wp_insert_term()`, the write lock, and Polylang (a twin in another language, a made slug under another parent, a
+pairing Polylang did not keep).
 `publishing.php` covers the publish modes, `request-publish`, the review page's decisions (nonce,
 the approver's rights, the fingerprint, approve, schedule, send back), `publish-post`, dates, the
 queue, the link and image check and `check-links` with stubbed HTTP responses (status codes,

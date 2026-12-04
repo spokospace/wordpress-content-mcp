@@ -12,7 +12,23 @@ define( 'ABSPATH', __DIR__ . '/' );
 $GLOBALS['filters'] = array();
 $GLOBALS['options'] = array();
 function apply_filters( $tag, $value, ...$args ) { return isset( $GLOBALS['filters'][ $tag ] ) ? $GLOBALS['filters'][ $tag ]( $value, ...$args ) : $value; }
-function add_action() {}
+// Hooks run for real: create-term listens on create_term to know which term wp_insert_term() really made.
+$GLOBALS['actions'] = array();
+function add_action( $tag, $cb, $priority = 10, $args = 1 ) { $GLOBALS['actions'][ $tag ][] = $cb; }
+function remove_action( $tag, $cb, $priority = 10 ) {
+	foreach ( $GLOBALS['actions'][ $tag ] ?? array() as $i => $known ) {
+		if ( $known === $cb ) {
+			unset( $GLOBALS['actions'][ $tag ][ $i ] );
+			return true;
+		}
+	}
+	return false;
+}
+function do_action( $tag, ...$args ) {
+	foreach ( $GLOBALS['actions'][ $tag ] ?? array() as $cb ) {
+		$cb( ...$args );
+	}
+}
 function add_filter() {}
 function plugin_basename( $f ) { return 'spoko-content-mcp/spoko-content-mcp.php'; }
 function get_option( $name, $default = false ) { return $GLOBALS['options'][ $name ] ?? $default; }
@@ -89,11 +105,12 @@ function get_term_by( $field, $value, $taxonomy ) {
 	}
 	return false;
 }
-// As core: a string is tried as a slug (sanitized), then as a name (case-insensitive); a parent narrows both.
+// As core: a string is tried as a slug (sanitized), then as a name (case-insensitive); a parent narrows both. Core
+// unslashes the string, so a backslash in a name is lost ("A\B" is looked up as "AB").
 function term_exists( $term, $taxonomy = '', $parent = null ) {
 	foreach ( array( 'slug', 'name' ) as $by ) {
 		foreach ( $GLOBALS['terms'] as $row ) {
-			$hit = 'slug' === $by ? $row[3] === sanitize_title( $term ) : 0 === strcasecmp( $row[2], $term );
+			$hit = 'slug' === $by ? $row[3] === sanitize_title( $term ) : 0 === strcasecmp( $row[2], stripslashes( $term ) );
 			if ( $row[1] === $taxonomy && $hit && ( null === $parent || $row[4] === $parent ) ) {
 				return array( 'term_id' => (string) $row[0], 'term_taxonomy_id' => (string) $row[0] );
 			}
@@ -103,7 +120,8 @@ function term_exists( $term, $taxonomy = '', $parent = null ) {
 }
 // As core: unslashes name and description and stores & as &amp;. A second name (flat taxonomy: anywhere,
 // hierarchical: under the same parent) is refused with term_exists, unless a slug was sent that differs from the
-// existing term's and is not taken; slugs are made unique with a suffix. $GLOBALS['insert_error'] forces an error.
+// existing term's and no sibling has; slugs are made unique with a suffix. $GLOBALS['insert_error'] forces an error,
+// $GLOBALS['insert_returns'] an older term's ID as core's duplicate check gives it.
 function wp_insert_term( $name, $taxonomy, $args = array() ) {
 	$GLOBALS['inserts'][] = array( $name, $taxonomy, $args );
 	if ( isset( $GLOBALS['insert_error'] ) ) {
@@ -115,24 +133,110 @@ function wp_insert_term( $name, $taxonomy, $args = array() ) {
 	$stored = preg_replace( '/&(?!#?\w+;)/', '&amp;', $name ); // _wp_specialchars(), no double encoding
 	$parent = (int) ( $args['parent'] ?? 0 );
 	$slug   = ! empty( $args['slug'] ) ? $args['slug'] : sanitize_title( $name );
-	$taken  = false;
+	$taken  = false; // The slug anywhere in the taxonomy: made unique.
+	$near   = false; // The slug on a sibling (anywhere in a flat taxonomy): with a name twin, term_exists.
 	foreach ( $GLOBALS['terms'] as $row ) {
-		$taken = $taken || ( $row[1] === $taxonomy && $row[3] === $slug );
+		$hit   = $row[1] === $taxonomy && $row[3] === $slug;
+		$taken = $taken || $hit;
+		$near  = $near || ( $hit && ( ! is_taxonomy_hierarchical( $taxonomy ) || $row[4] === $parent ) );
 	}
 	foreach ( $GLOBALS['terms'] as $row ) {
 		$same_scope = ! is_taxonomy_hierarchical( $taxonomy ) || $row[4] === $parent;
-		if ( $row[1] === $taxonomy && 0 === strcasecmp( $row[2], $stored ) && $same_scope && ( empty( $args['slug'] ) || $taken || $row[3] === $slug ) ) {
+		if ( $row[1] === $taxonomy && 0 === strcasecmp( $row[2], $stored ) && $same_scope && ( empty( $args['slug'] ) || $near || $row[3] === $slug ) ) {
 			return new WP_Error( 'term_exists', 'Istnieje już taksonomia o takiej nazwie i uproszczonej nazwie.', $row[0] );
 		}
+	}
+	if ( isset( $GLOBALS['insert_returns'] ) ) {
+		// Core's duplicate check after the insert: the new row is dropped and an older term comes back, no create_term.
+		$id = $GLOBALS['insert_returns'];
+		unset( $GLOBALS['insert_returns'] );
+		return array( 'term_id' => $id, 'term_taxonomy_id' => $id );
 	}
 	if ( $taken ) {
 		$slug .= '-2';
 	}
 	$id                 = $GLOBALS['next_id']++;
 	$GLOBALS['terms'][] = array( $id, $taxonomy, $stored, $slug, $parent, wp_unslash( $args['description'] ?? '' ) );
+	do_action( 'create_term', $id, $id, $taxonomy, $args );
 	return array( 'term_id' => $id, 'term_taxonomy_id' => $id );
 }
 function get_edit_term_link( $id, $taxonomy ) { return "https://cms.example.com/wp-admin/term.php?tag_ID=$id&taxonomy=$taxonomy"; }
+// As core's get_terms( slug | name, parent, lang ): every language (lang '' or none), oldest first. A name has its
+// slashes stripped (so a backslash survives only when the caller slashed it) and is compared as stored (& as &amp;).
+function get_terms( $args ) {
+	$GLOBALS['get_terms_calls'][] = $args;
+	$found = array();
+	foreach ( $GLOBALS['terms'] as $row ) {
+		if ( $row[1] !== $args['taxonomy'] || ( isset( $args['parent'] ) && $row[4] !== (int) $args['parent'] ) ) {
+			continue;
+		}
+		$hit = isset( $args['slug'] ) ? $row[3] === $args['slug'] : 0 === strcasecmp( $row[2], preg_replace( '/&(?!#?\w+;)/', '&amp;', stripslashes( $args['name'] ) ) );
+		if ( $hit ) {
+			$found[ $row[0] ] = 'ids' === ( $args['fields'] ?? '' ) ? $row[0] : make_term( $row );
+		}
+	}
+	ksort( $found );
+	return array_values( $found );
+}
+function wp_delete_term( $id, $taxonomy ) {
+	$GLOBALS['deleted_terms'][] = $id;
+	foreach ( $GLOBALS['terms'] as $i => $row ) {
+		if ( $row[0] === (int) $id && $row[1] === $taxonomy ) {
+			unset( $GLOBALS['terms'][ $i ] );
+			return true;
+		}
+	}
+	return false;
+}
+function wp_generate_uuid4() { return uniqid( '', true ); }
+// The options table, for the write lock create-term takes (INSERT IGNORE / SELECT / DELETE on one row).
+class Fake_WPDB {
+	public $options    = 'wp_options';
+	public $rows       = array();
+	public $log        = array();
+	public $last_error = '';
+	public function suppress_errors( $on = true ) { return false; }
+	public function prepare( $query, ...$args ) {
+		$i = 0;
+		return preg_replace_callback( '/%s/', function () use ( &$i, $args ) { return "'" . addslashes( (string) $args[ $i++ ] ) . "'"; }, $query );
+	}
+	public function query( $sql ) {
+		$this->log[] = $sql;
+		if ( preg_match( "/^INSERT IGNORE INTO wp_options \\(option_name, option_value, autoload\\) VALUES \\('([^']*)', '([^']*)', 'off'\\)$/", $sql, $m ) ) {
+			if ( isset( $this->rows[ $m[1] ] ) ) {
+				return 0;
+			}
+			$this->rows[ $m[1] ] = $m[2];
+			return 1;
+		}
+		if ( preg_match( "/^DELETE FROM wp_options WHERE option_name = '([^']*)' AND option_value = '([^']*)'$/", $sql, $m ) ) {
+			if ( isset( $this->rows[ $m[1] ] ) && $this->rows[ $m[1] ] === $m[2] ) {
+				unset( $this->rows[ $m[1] ] );
+				return 1;
+			}
+			return 0;
+		}
+		// check_lock(): compare-and-renew; MySQL reports 0 rows when the value does not change.
+		if ( preg_match( "/^UPDATE wp_options SET option_value = '([^']*)' WHERE option_name = '([^']*)' AND option_value = '([^']*)'$/", $sql, $m ) ) {
+			if ( isset( $this->rows[ $m[2] ] ) && $this->rows[ $m[2] ] === $m[3] ) {
+				$this->rows[ $m[2] ] = $m[1];
+				return $m[1] === $m[3] ? 0 : 1;
+			}
+			return 0;
+		}
+		throw new RuntimeException( "Unexpected query: $sql" );
+	}
+	public function get_var( $sql ) {
+		$this->log[] = $sql;
+		if ( preg_match( "/^SELECT option_value FROM wp_options WHERE option_name = '([^']*)'$/", $sql, $m ) ) {
+			return $this->rows[ $m[1] ] ?? null;
+		}
+		throw new RuntimeException( "Unexpected query: $sql" );
+	}
+}
+$GLOBALS['wpdb']            = new Fake_WPDB();
+$GLOBALS['get_terms_calls'] = array();
+$GLOBALS['deleted_terms']   = array();
 
 require __DIR__ . '/post-types-stub.php';
 require dirname( __DIR__ ) . '/spoko-content-mcp.php';
@@ -223,6 +327,16 @@ $r = create( array( 'name' => "O'Brien \\ <b>R&D</b>", 'description' => " <i>Abo
 check( 'tags are stripped, backslashes and quotes survive wp_insert_term()', true === $r['created'] && "O'Brien \\ R&D" === $r['term']['name'] && "About it's" === $r['term']['description'] );
 $last = end( $GLOBALS['inserts'] );
 check( 'name and arguments were slashed for wp_insert_term()', "O\\'Brien \\\\ R&D" === $last[0] && "About it\\'s" === $last[2]['description'] );
+// A backslash name with a slug of its own: only the name can find it again (get_terms() must get it slashed).
+$r         = create( array( 'name' => 'A\\B', 'slug' => 'literal-path' ) );
+$backslash = $r['term']['term_id'];
+$before    = inserted_count();
+$r         = create( array( 'name' => 'A\\B', 'slug' => 'another-path' ) );
+check( 'a name with a backslash is found again by name, also with a new slug (no twin)', false === $r['created'] && $backslash === $r['term']['term_id'] && 'name' === $r['matched_by'] && $before === inserted_count() );
+$r = create( array( 'name' => 'A\\B' ) );
+check( 'and without a slug', false === $r['created'] && $backslash === $r['term']['term_id'] && $before === inserted_count() );
+$r = create( array( 'name' => 'AB' ) );
+check( 'the name without the backslash is another term', true === $r['created'] && $backslash !== $r['term']['term_id'] );
 
 $r = create( array( 'name' => 'Fish & Chips' ) );
 check( 'a name with & is returned as it was sent, though core stores &amp;', true === $r['created'] && 'Fish & Chips' === $r['term']['name'] && 'Fish &amp; Chips' === get_term( $r['term']['term_id'], 'post_tag' )->name );
@@ -284,6 +398,23 @@ $r                       = create( array( 'name' => 'Raced tag' ) );
 check( 'a term_exists from WordPress (a race) returns that term', false === $r['created'] && 13 === $r['term']['term_id'] && 'name' === $r['matched_by'] );
 $GLOBALS['insert_error'] = new WP_Error( 'db_insert_error', 'broken' );
 check( 'another WordPress error is passed through', 'db_insert_error' === code( create( array( 'name' => 'Broken tag' ) ) ) );
+// Core's duplicate check after the insert hands back an older term as a success, without create_term.
+$GLOBALS['insert_returns'] = 13;
+$deleted                   = count( $GLOBALS['deleted_terms'] );
+$r                         = create( array( 'name' => 'Raced by slug' ) );
+check( 'an older term wp_insert_term() hands back is the match, not a term this call made', false === $r['created'] && 13 === $r['term']['term_id'] && $deleted === count( $GLOBALS['deleted_terms'] ) );
+// Another create_term callback (registered earlier, so it runs first) inserts a helper term of the same taxonomy.
+$helper = function ( $id, $tt_id, $tax ) {
+	static $done = false;
+	if ( ! $done && 'post_tag' === $tax ) {
+		$done = true;
+		wp_insert_term( 'Helper tag', 'post_tag' );
+	}
+};
+add_action( 'create_term', $helper );
+$r = create( array( 'name' => 'Nested tag' ) );
+remove_action( 'create_term', $helper );
+check( 'a term another create_term callback inserts first does not hide the one this call made', true === $r['created'] && 'Nested tag' === $r['term']['name'] );
 
 // ---------------------------------------------------------------------------------------------------------
 // Polylang
@@ -311,6 +442,9 @@ if ( true ) {
 		return isset( $GLOBALS['term_lang'][ $id ] ) ? array( $GLOBALS['term_lang'][ $id ] => $id ) : array();
 	}
 	function pll_save_term_translations( $group ) {
+		if ( ! empty( $GLOBALS['refuse_pairing'] ) ) {
+			return array();
+		}
 		$GLOBALS['saved_groups'][] = $group;
 		foreach ( $GLOBALS['term_groups'] as $i => $old ) {
 			if ( array_intersect( $old, $group ) ) {
@@ -378,10 +512,13 @@ $GLOBALS['term_lang'][301]     = 'pl';
 $r                             = create( array( 'name' => 'Odd', 'lang' => 'pl' ) );
 check( 'a suffixed slug already in this language is the existing term, matched by slug', false === $r['created'] && 301 === $r['term']['term_id'] && 'slug' === $r['matched_by'] );
 
-// What core still refuses (a slug sent that is taken) is never passed through in core's words.
+// What core refuses (a name another language has, with a slug sent that is taken) is refused before the insert,
+// in English, and a dry run answers the same.
 $before = inserted_count();
-$r      = create( array( 'name' => 'wheels', 'lang' => 'pl', 'slug' => 'wheels' ) );
-check( 'a slug that is taken by another language\'s term: own English term_exists with the term ID', 'term_exists' === code( $r ) && array( 'term_id' => 13 ) === $r->data && false === strpos( $r->message, 'Istnieje' ) && 'A post_tag term with this name or slug already exists: term 13. Send a different name, or a slug that is not taken.' === $r->message && $before + 1 === inserted_count() );
+$r      = create( array( 'name' => 'wheels', 'lang' => 'pl', 'slug' => 'wheels', 'dry_run' => true ) );
+check( 'a dry run of what WordPress would refuse is term_exists too, not would_create', 'term_exists' === code( $r ) && array( 'term_id' => 13 ) === $r->data && $before === inserted_count() );
+$r = create( array( 'name' => 'wheels', 'lang' => 'pl', 'slug' => 'wheels' ) );
+check( 'a slug that is taken by another language\'s term: own English term_exists with the term ID, nothing inserted', 'term_exists' === code( $r ) && array( 'term_id' => 13 ) === $r->data && false === strpos( $r->message, 'Istnieje' ) && 'A post_tag term with this name or slug already exists: term 13. Send a different name, or a slug that is not taken.' === $r->message && $before === inserted_count() );
 $GLOBALS['insert_error'] = new WP_Error( 'term_exists', 'Istnieje już taksonomia o takiej nazwie i uproszczonej nazwie.', 10 );
 $r                       = create( array( 'name' => 'Raced', 'lang' => 'pl' ) );
 check( 'a race with a term of another language: own message, not core\'s', 'term_exists' === code( $r ) && array( 'term_id' => 10 ) === $r->data && false === strpos( $r->message, 'Istnieje' ) );
@@ -399,6 +536,18 @@ $r = create( array( 'name' => 'wheels', 'lang' => 'en' ) );
 check( 'the same name in the same language is the existing term', false === $r['created'] && 13 === $r['term']['term_id'] );
 $r = create( array( 'name' => 'wheels' ) );
 check( 'without lang the existing term is returned', 13 === $r['term']['term_id'] && false === $r['created'] );
+
+// Every same-name term is looked at, not only the oldest: an English twin with a lower ID does not hide the Polish
+// term (which has its own slug), so no second Polish term is made.
+$GLOBALS['terms'][]        = array( 310, 'post_tag', 'Common', 'common', 0 );
+$GLOBALS['terms'][]        = array( 311, 'post_tag', 'Common', 'common-polski', 0 );
+$GLOBALS['term_lang'][310] = 'en';
+$GLOBALS['term_lang'][311] = 'pl';
+$before                    = inserted_count();
+$r                         = create( array( 'name' => 'Common', 'lang' => 'pl' ) );
+check( 'the Polish term with its own slug is found behind the older English one', false === $r['created'] && 311 === $r['term']['term_id'] && 'name' === $r['matched_by'] && $before === inserted_count() );
+$r = create( array( 'name' => 'Common', 'lang' => 'pl', 'dry_run' => true ) );
+check( 'and a dry run says the same', false === $r['would_create'] && 311 === $r['term']['term_id'] );
 
 // translation_of
 $before = inserted_count();
@@ -443,6 +592,73 @@ $r = create( array( 'taxonomy' => 'category', 'name' => 'Reviews', 'parent' => 3
 check( 'an existing English category is not the match for a Polish one, and a parent in English is refused first', 'bad_parent' === code( $r ) );
 $r = create( array( 'taxonomy' => 'category', 'name' => 'Reviews', 'parent' => 3, 'lang' => 'en' ) );
 check( 'in the language of the existing category the match is returned', false === $r['created'] && 5 === $r['term']['term_id'] );
+
+// The <slug>-<lang> made for a root category belongs to a Polish child elsewhere in the tree: not a match.
+$GLOBALS['terms'][]        = array( 320, 'category', 'Desk', 'desk', 0 );
+$GLOBALS['terms'][]        = array( 321, 'category', 'Desk', 'desk-pl', 4 );
+$GLOBALS['term_lang'][320] = 'en';
+$GLOBALS['term_lang'][321] = 'pl';
+$before                    = inserted_count();
+$r                         = create( array( 'taxonomy' => 'category', 'name' => 'Desk', 'lang' => 'pl' ) );
+check( 'a made slug held by a term under another parent is term_exists, never that term as the match', 'term_exists' === code( $r ) && array( 'term_id' => 321 ) === $r->data && $before === inserted_count() );
+$r = create( array( 'taxonomy' => 'category', 'name' => 'Desk', 'lang' => 'pl', 'parent' => 4 ) );
+check( 'under its own parent it is the match', false === $r['created'] && 321 === $r['term']['term_id'] );
+$r = create( array( 'taxonomy' => 'category', 'name' => 'Desk', 'lang' => 'pl', 'slug' => 'desk-polski' ) );
+check( 'with a slug of its own the Polish root category is made', true === $r['created'] && 0 === $r['term']['parent'] && 'desk-polski' === $r['term']['slug'] );
+// A slug sent that only a non-sibling has: core makes it unique, no term_exists (hierarchical taxonomy).
+$GLOBALS['terms'][]        = array( 322, 'category', 'Chair', 'chair', 4 );
+$GLOBALS['terms'][]        = array( 323, 'category', 'Lamp', 'lamp', 0 );
+$GLOBALS['term_lang'][322] = 'de';
+$GLOBALS['term_lang'][323] = 'en';
+$r                         = create( array( 'taxonomy' => 'category', 'name' => 'Lamp', 'lang' => 'pl', 'slug' => 'chair', 'dry_run' => true ) );
+check( 'a sent slug held by a term under another parent: a dry run would create, with slug_changed', true === $r['would_create'] && array( 'slug_changed' ) === warning_codes( $r ) );
+$r = create( array( 'taxonomy' => 'category', 'name' => 'Lamp', 'lang' => 'pl', 'slug' => 'chair' ) );
+check( 'and the real call creates the root category with a unique slug', true === $r['created'] && 0 === $r['term']['parent'] && 'chair-2' === $r['term']['slug'] && array( 'slug_changed' ) === warning_codes( $r ) );
+
+// ---------------------------------------------------------------------------------------------------------
+// The write lock: one real call per taxonomy, from the first check to the last write
+// ---------------------------------------------------------------------------------------------------------
+
+$wait = new ReflectionProperty( 'Spoko_Content_MCP', 'lock_wait' );
+$wait->setValue( null, 0.2 );
+$key                    = Spoko_Content_MCP::LOCK_PREFIX . 'term_' . md5( 'post_tag' );
+$GLOBALS['wpdb']->rows  = array( $key => time() . ':other-call' );
+$before                 = inserted_count();
+$r                      = create( array( 'name' => 'Locked out' ) );
+check( 'while another create-term call in the taxonomy runs: term_busy, nothing inserted', 'term_busy' === code( $r ) && $before === inserted_count() );
+$r = create( array( 'taxonomy' => 'category', 'name' => 'Other taxonomy' ) );
+check( 'another taxonomy is not held up', true === $r['created'] );
+$r = create( array( 'name' => 'Locked out', 'dry_run' => true ) );
+check( 'a dry run takes no lock', true === $r['would_create'] );
+$GLOBALS['wpdb']->rows = array();
+$GLOBALS['wpdb']->log  = array();
+$r                     = create( array( 'name' => 'Unlocked' ) );
+check( 'a real call takes the lock and releases it', true === $r['created'] && array() === $GLOBALS['wpdb']->rows && 1 === count( preg_grep( '/^INSERT IGNORE .*' . preg_quote( $key, '/' ) . '/', $GLOBALS['wpdb']->log ) ) );
+check( 'and confirms it still holds the lock before the insert and again before Polylang', 2 === count( preg_grep( '/^UPDATE wp_options .*' . preg_quote( $key, '/' ) . '/', $GLOBALS['wpdb']->log ) ) );
+$GLOBALS['wpdb']->log = array();
+$r                    = create( array( 'taxonomy' => 'nav_menu', 'name' => 'Menu' ) );
+check( 'a taxonomy the tool does not serve is refused before any lock', 'cannot_create_terms' === code( $r ) && array() === $GLOBALS['wpdb']->log );
+// Another call takes the taxonomy over while wp_insert_term() runs: no language, no pairing, the new term goes.
+$steal = function () use ( $key ) { $GLOBALS['wpdb']->rows[ $key ] = time() . ':other-call'; };
+add_action( 'create_term', $steal );
+$before  = inserted_count();
+$deleted = count( $GLOBALS['deleted_terms'] );
+$r       = create( array( 'name' => 'Overtaken', 'translation_of' => 13, 'lang' => 'de' ) );
+remove_action( 'create_term', $steal );
+check( 'a lock lost during the insert: lock_lost, the term this call made is removed, nothing paired', 'lock_lost' === code( $r ) && false !== strpos( $r->message, 'create-term' ) && $before + 1 === inserted_count() && $deleted + 1 === count( $GLOBALS['deleted_terms'] ) && ! isset( pll_get_term_translations( 13 )['de'] ) );
+$GLOBALS['wpdb']->rows = array();
+$wait->setValue( null, 10.0 );
+
+// Polylang does not keep the pairing: the new term is removed again and the call fails.
+$GLOBALS['refuse_pairing'] = true;
+$before                    = inserted_count();
+$r                         = create( array( 'name' => 'Unpaired', 'translation_of' => 13, 'lang' => 'de' ) );
+$made                      = end( $GLOBALS['inserts'] );
+check( 'a pairing Polylang did not save: translation_failed', 'translation_failed' === code( $r ) && false !== strpos( $r->message, 'term 13' ) && $before + 1 === inserted_count() );
+check( 'and the term the call made is gone', ! array_filter( $GLOBALS['terms'], function ( $row ) { return 'Unpaired' === $row[2]; } ) && count( $GLOBALS['deleted_terms'] ) > 0 );
+unset( $GLOBALS['refuse_pairing'] );
+$r = create( array( 'name' => 'Unpaired', 'translation_of' => 13, 'lang' => 'de' ) );
+check( 'once Polylang saves it, the same call pairs the term', true === $r['created'] && 'de' === $r['term']['lang'] && $r['term']['term_id'] === ( pll_get_term_translations( 13 )['de'] ?? null ) );
 
 echo "\n$pass passed, $fail failed\n";
 exit( $fail ? 1 : 0 );

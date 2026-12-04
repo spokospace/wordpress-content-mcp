@@ -2666,6 +2666,20 @@ final class Spoko_Content_MCP {
 	}
 
 	/**
+	 * Whether a lock row name belongs to create-term (a taxonomy) rather than a post.
+	 */
+	private static function is_term_lock( string $name ): bool {
+		return 0 === strpos( $name, self::LOCK_PREFIX . 'term_' );
+	}
+
+	/**
+	 * Lock key of create-term: one real call per taxonomy at a time.
+	 */
+	private static function term_lock_key( string $taxonomy ): string {
+		return 'term_' . md5( $taxonomy );
+	}
+
+	/**
 	 * draft_exists when create-draft already made a post (in any status but trash) from this source_key.
 	 *
 	 * @return WP_Error|null
@@ -2786,11 +2800,32 @@ final class Spoko_Content_MCP {
 				return $own;
 			}
 		}
-		$term = '' === $entry ? null : term_exists( $entry, $taxonomy );
-		if ( ! $term && is_string( $entry ) && ctype_digit( $entry ) ) {
-			$term = term_exists( (int) $entry, $taxonomy );
+		$term_id = 0;
+		if ( is_string( $entry ) && false !== strpos( $entry, '\\' ) ) {
+			// term_exists() strips the backslash from a name ("A\B" is looked up as "AB" and finds that term): look the
+			// name up slashed first.
+			$ids     = get_terms(
+				array(
+					'taxonomy'   => $taxonomy,
+					'name'       => wp_slash( $entry ),
+					'hide_empty' => false,
+					'fields'     => 'ids',
+					'number'     => 1,
+					'orderby'    => 'term_id',
+					'order'      => 'ASC',
+					'lang'       => '', // Polylang: every language, as term_exists().
+				)
+			);
+			$term_id = is_array( $ids ) && $ids ? (int) reset( $ids ) : 0;
 		}
-		$term_id = $term ? (int) $term['term_id'] : 0;
+		if ( ! $term_id && '' !== $entry ) {
+			$term    = term_exists( $entry, $taxonomy );
+			$term_id = $term ? (int) $term['term_id'] : 0;
+		}
+		if ( ! $term_id && is_string( $entry ) && ctype_digit( $entry ) ) {
+			$term    = term_exists( (int) $entry, $taxonomy );
+			$term_id = $term ? (int) $term['term_id'] : 0;
+		}
 		if ( $term_id && '' !== $lang && function_exists( 'pll_get_term' ) && pll_get_term_language( $term_id ) ) {
 			// A translated term: use its translation in the draft's language, or none, never another language's.
 			$term_id = (int) pll_get_term( $term_id, $lang );
@@ -2813,7 +2848,7 @@ final class Spoko_Content_MCP {
 		$by_slug = sanitize_title( $entry );
 		foreach ( array(
 			'slug' => $by_slug,
-			'name' => $entry,
+			'name' => wp_slash( $entry ), // get_terms() strips slashes from a name: keep a backslash in it.
 		) as $field => $value ) {
 			if ( '' === $value ) {
 				continue;
@@ -2841,19 +2876,37 @@ final class Spoko_Content_MCP {
 	/**
 	 * create-term: creates a category, a tag or a term of another taxonomy from term_taxonomies(), or returns the
 	 * term that already has this slug (or this name under the same parent) instead of making a second one. Every
-	 * check runs before the insert, so a refused call creates nothing.
+	 * check runs before the insert, so a refused call creates nothing. A real call holds the taxonomy's write lock
+	 * from the first check to the last write, so two calls cannot both pass a check (a free translation slot, no
+	 * term of this name) and then both write.
 	 *
 	 * @param array $input Ability input.
 	 * @return array|WP_Error
 	 */
 	public static function create_term( $input = array() ) {
 		$taxonomy = (string) $input['taxonomy'];
-		$dry_run  = ! empty( $input['dry_run'] );
 		if ( ! in_array( $taxonomy, self::term_taxonomies(), true ) || ! get_taxonomy( $taxonomy ) ) {
 			return new WP_Error( 'cannot_create_terms', sprintf( 'Terms of "%s" cannot be created with this tool.', $taxonomy ) );
 		}
+		// A dry run saves nothing and takes no lock.
+		return self::with_lock(
+			empty( $input['dry_run'] ) ? self::term_lock_key( $taxonomy ) : null,
+			static function () use ( $input, $taxonomy ) {
+				return self::create_term_checked( $input, $taxonomy );
+			}
+		);
+	}
 
-		$name = trim( wp_strip_all_tags( (string) $input['name'] ) );
+	/**
+	 * create-term once the taxonomy is allowed, inside the taxonomy's lock in a real call.
+	 *
+	 * @param array  $input    Ability input.
+	 * @param string $taxonomy Taxonomy, one of term_taxonomies().
+	 * @return array|WP_Error
+	 */
+	private static function create_term_checked( $input, string $taxonomy ) {
+		$dry_run = ! empty( $input['dry_run'] );
+		$name    = trim( wp_strip_all_tags( (string) $input['name'] ) );
 		if ( '' === $name ) {
 			return new WP_Error( 'no_name', 'The name is empty.' );
 		}
@@ -2913,25 +2966,40 @@ final class Spoko_Content_MCP {
 			}
 		}
 
-		$existing = self::find_existing_term( $taxonomy, $name, $slug, $parent, $lang, $polylang );
+		$slug_term  = '' === $slug ? null : get_term_by( 'slug', $slug, $taxonomy );
+		$candidates = self::term_candidates( $taxonomy, $name, $parent );
+		$existing   = self::find_existing_term( $slug_term, $candidates, $lang, $polylang );
 		if ( $existing ) {
 			return self::existing_term_result( $existing[0], $existing[1], $taxonomy, $original, $lang, $dry_run, $warnings );
 		}
 
 		// A term of this name (or slug) in another language is no duplicate, but core refuses a second one unless the
 		// slug differs: use <slug>-<lang>, Polylang's own convention (uncategorized-pl). A slug the agent sent stays.
-		if ( $polylang && '' !== $lang && '' === $slug && self::term_candidates( $taxonomy, $name, '', $parent ) ) {
+		if ( $polylang && '' !== $lang && '' === $slug && $candidates ) {
 			$base = sanitize_title( $name );
 			if ( '' !== $base ) {
 				$slug  = $base . '-' . $lang;
 				$taken = get_term_by( 'slug', $slug, $taxonomy );
 				if ( $taken ) {
-					// <slug>-<lang> is already there: the term to return when it is in this language (or none).
-					if ( in_array( (string) pll_get_term_language( $taken->term_id ), array( '', $lang ), true ) ) {
+					// <slug>-<lang> is already there: the term to return when it is in this language (or none) and
+					// under the parent asked for. A slug made here never matches a term somewhere else in the tree.
+					$same_parent = ! is_taxonomy_hierarchical( $taxonomy ) || (int) $taken->parent === $parent;
+					if ( $same_parent && in_array( (string) pll_get_term_language( $taken->term_id ), array( '', $lang ), true ) ) {
 						return self::existing_term_result( $taken, 0 === strcasecmp( self::term_name( $taken ), $name ) ? 'name' : 'slug', $taxonomy, $original, $lang, $dry_run, $warnings );
 					}
 					return self::term_exists_error( (int) $taken->term_id, $taxonomy );
 				}
+			}
+		}
+
+		// What wp_insert_term() refuses, refused here, so a dry run answers as the real call: a term of this name under
+		// this parent (core looks in every language) when no slug is sent, or the slug sent is taken (by it or another
+		// term; in a hierarchical taxonomy only a sibling's slug counts). A slug made above as <slug>-<lang> is free:
+		// $slug_term is null for it.
+		$slug_clash = $slug_term && ( ! is_taxonomy_hierarchical( $taxonomy ) || (int) $slug_term->parent === $parent );
+		foreach ( $candidates as $candidate ) {
+			if ( 'name' === $candidate[1] && ( '' === $slug || $slug_clash ) ) {
+				return self::term_exists_error( (int) $candidate[0]->term_id, $taxonomy );
 			}
 		}
 
@@ -2946,7 +3014,7 @@ final class Spoko_Content_MCP {
 			'translation_of' => $original ? $original : null,
 		);
 		if ( $dry_run ) {
-			if ( '' !== $slug && get_term_by( 'slug', $slug, $taxonomy ) ) {
+			if ( $slug_term ) {
 				// Taken by a term in another language: WordPress would make the slug unique (the exact value is not known here).
 				$warnings[] = self::slug_changed_warning( $slug, '' );
 			}
@@ -2967,8 +3035,29 @@ final class Spoko_Content_MCP {
 		if ( '' !== $slug ) {
 			$args['slug'] = $slug;
 		}
-		// wp_insert_term() unslashes what it gets, as core's REST controller expects: slash it first.
-		$inserted = wp_insert_term( wp_slash( $name ), $taxonomy, wp_slash( $args ) );
+		$lost = self::check_lock();
+		if ( $lost ) {
+			return $lost;
+		}
+		// wp_insert_term() can answer with an older term of the same slug and parent (its duplicate check after the
+		// insert) as if it had made it. Only a term it fires create_term for is new, and only that one is this call's to
+		// pair or to delete. Every ID is kept: another create_term callback may insert a term of its own first.
+		$made   = array();
+		$listen = static function ( $term_id, $tt_id = 0, $tax = '' ) use ( &$made, $taxonomy ) {
+			if ( $tax === $taxonomy ) {
+				$made[] = (int) $term_id;
+			}
+		};
+		add_action( 'create_term', $listen, 10, 3 );
+		try {
+			// wp_insert_term() unslashes what it gets, as core's REST controller expects: slash it first.
+			$inserted = wp_insert_term( wp_slash( $name ), $taxonomy, wp_slash( $args ) );
+		} finally {
+			remove_action( 'create_term', $listen, 10 );
+		}
+		if ( ! is_wp_error( $inserted ) && ! in_array( (int) $inserted['term_id'], $made, true ) ) {
+			$inserted = new WP_Error( 'term_exists', '', (int) $inserted['term_id'] );
+		}
 		if ( is_wp_error( $inserted ) ) {
 			// A parallel call (or a rule find_existing_term() does not know) made the term first: answer with it.
 			$id    = 'term_exists' === $inserted->get_error_code() ? (int) $inserted->get_error_data( 'term_exists' ) : 0;
@@ -2983,6 +3072,12 @@ final class Spoko_Content_MCP {
 			return $inserted;
 		}
 		$term_id = (int) $inserted['term_id'];
+		// The lock again before the language and the pairing: another call may hold the taxonomy by now.
+		$lost = self::check_lock();
+		if ( $lost ) {
+			wp_delete_term( $term_id, $taxonomy );
+			return $lost;
+		}
 		if ( '' !== $lang ) {
 			pll_set_term_language( $term_id, $lang );
 		}
@@ -2991,6 +3086,11 @@ final class Spoko_Content_MCP {
 			$group          = pll_get_term_translations( $original );
 			$group[ $lang ] = $term_id;
 			pll_save_term_translations( $group );
+			// Success only when the group holds the new term now; otherwise the term this call made is removed again.
+			if ( (int) ( pll_get_term_translations( $original )[ $lang ] ?? 0 ) !== $term_id ) {
+				wp_delete_term( $term_id, $taxonomy );
+				return new WP_Error( 'translation_failed', sprintf( 'Polylang did not add the new term to the translations of term %d, so it was not kept. Retry; translation_exists then names the term that has the slot.', $original ) );
+			}
 		}
 		$created = get_term( $term_id, $taxonomy );
 		if ( '' !== $slug && $created && ! is_wp_error( $created ) && $created->slug !== $slug ) {
@@ -3081,16 +3181,15 @@ final class Spoko_Content_MCP {
 	 * the slug made from it, under the same parent (anywhere in a flat taxonomy). With
 	 * Polylang, a term in another language than $lang does not count: each language has its own.
 	 *
-	 * @param string $taxonomy Taxonomy.
-	 * @param string $name     Cleaned name.
-	 * @param string $slug     Sanitized slug, or ''.
-	 * @param int    $parent   Parent term ID, 0 for none.
-	 * @param string $lang     Language slug, or ''.
-	 * @param bool   $polylang Whether Polylang places terms of this taxonomy.
+	 * @param WP_Term|false|null $slug_term  The term with the slug sent, if any.
+	 * @param array[]            $candidates term_candidates() for the name.
+	 * @param string             $lang       Language slug, or ''.
+	 * @param bool               $polylang   Whether Polylang places terms of this taxonomy.
 	 * @return array|null array( WP_Term, 'slug' | 'name' ), or null.
 	 */
-	private static function find_existing_term( string $taxonomy, string $name, string $slug, int $parent, string $lang, bool $polylang ) {
-		foreach ( self::term_candidates( $taxonomy, $name, $slug, $parent ) as $candidate ) {
+	private static function find_existing_term( $slug_term, array $candidates, string $lang, bool $polylang ) {
+		// A slug sent is unique in the taxonomy: WordPress would add a suffix to it, not make a twin.
+		foreach ( array_merge( $slug_term ? array( array( $slug_term, 'slug' ) ) : array(), $candidates ) as $candidate ) {
 			$in = $polylang ? (string) pll_get_term_language( $candidate[0]->term_id ) : '';
 			if ( '' === $lang || '' === $in || $in === $lang ) {
 				return $candidate;
@@ -3117,34 +3216,42 @@ final class Spoko_Content_MCP {
 	}
 
 	/**
-	 * The terms in the way of a new one, in any language: one with the slug sent, and one with this name (or the slug
-	 * made from it) under the same parent (anywhere in a flat taxonomy).
+	 * The terms in the way of a new one, in any language: every term with the slug made from the name or with the
+	 * name itself, under the same parent (anywhere in a flat taxonomy), oldest first. Every one, not only the first:
+	 * a term in the language asked for must be found when another language's twin has a lower ID.
 	 *
 	 * @param string $taxonomy Taxonomy.
 	 * @param string $name     Cleaned name.
-	 * @param string $slug     Sanitized slug, or ''.
 	 * @param int    $parent   Parent term ID, 0 for none.
-	 * @return array[] array( array( WP_Term, 'slug' | 'name' ), ... ), the slug match first.
+	 * @return array[] array( array( WP_Term, 'slug' | 'name' ), ... ).
 	 */
-	private static function term_candidates( string $taxonomy, string $name, string $slug, int $parent ): array {
+	private static function term_candidates( string $taxonomy, string $name, int $parent ): array {
 		$found = array();
-		if ( '' !== $slug ) {
-			// A slug sent is unique in the taxonomy: WordPress would add a suffix to it, not make a twin.
-			$term = get_term_by( 'slug', $slug, $taxonomy );
-			if ( $term ) {
-				$found[] = array( $term, 'slug' );
+		$query = array(
+			'taxonomy'               => $taxonomy,
+			'hide_empty'             => false,
+			'orderby'                => 'term_id',
+			'order'                  => 'ASC',
+			'update_term_meta_cache' => false,
+			'lang'                   => '', // Polylang: every language.
+		);
+		if ( is_taxonomy_hierarchical( $taxonomy ) ) {
+			$query['parent'] = $parent;
+		}
+		// get_terms() strips slashes from a name (term_exists() loses the backslash in "A\B" that way): slash it.
+		foreach ( array(
+			'slug' => sanitize_title( $name ),
+			'name' => wp_slash( $name ),
+		) as $field => $value ) {
+			$terms = '' === $value ? array() : get_terms( array( $field => $value ) + $query );
+			foreach ( is_array( $terms ) ? $terms : array() as $term ) {
+				if ( $term instanceof WP_Term && ! isset( $found[ (int) $term->term_id ] ) ) {
+					// Core stores & as &amp;: compare the name as the agent sent it.
+					$found[ (int) $term->term_id ] = array( $term, 0 === strcasecmp( self::term_name( $term ), $name ) ? 'name' : 'slug' );
+				}
 			}
 		}
-		// A string is tried as a slug (made from the name), then as a name, under this parent in a hierarchical taxonomy.
-		$match = term_exists( $name, $taxonomy, is_taxonomy_hierarchical( $taxonomy ) ? $parent : null );
-		if ( $match ) {
-			$term = get_term( (int) $match['term_id'], $taxonomy );
-			if ( $term && ! is_wp_error( $term ) ) {
-				// Core stores & as &amp;: compare the name as the agent sent it.
-				$found[] = array( $term, 0 === strcasecmp( self::term_name( $term ), $name ) ? 'name' : 'slug' );
-			}
-		}
-		return $found;
+		return array_values( $found );
 	}
 
 	/**
@@ -3537,6 +3644,9 @@ final class Spoko_Content_MCP {
 		if ( self::is_source_lock( $name ) ) {
 			return new WP_Error( 'post_busy', 'Another create-draft call with this source_key (or translating the same post into the same language) is still running. Retry in a moment.' );
 		}
+		if ( self::is_term_lock( $name ) ) {
+			return new WP_Error( 'term_busy', 'Another create-term call in this taxonomy is still running. Retry in a moment.' );
+		}
 		return new WP_Error( 'post_busy', 'Another write to this post is still running. Read the post again and retry.' );
 	}
 
@@ -3565,6 +3675,9 @@ final class Spoko_Content_MCP {
 			if ( $held !== $renewed ) {
 				if ( self::is_source_lock( $name ) ) {
 					return new WP_Error( 'lock_lost', 'This create-draft call took too long and another call took over its source_key. Retry; draft_exists tells whether the other call made the draft.' );
+				}
+				if ( self::is_term_lock( $name ) ) {
+					return new WP_Error( 'lock_lost', 'This create-term call took too long and another call took over the taxonomy. Retry; the answer then names the term if the other call made it.' );
 				}
 				return new WP_Error( 'lock_lost', 'This write took too long and another write took over the post. Read the post again and retry.' );
 			}

@@ -21,7 +21,8 @@ function do_action() {}
 function esc_url( $u ) { return $u; }
 function wp_strip_all_tags( $s ) { return trim( strip_tags( $s ) ); }
 function is_wp_error( $x ) { return $x instanceof WP_Error; }
-function wp_slash( $value ) { $GLOBALS['slashed'] = true; return $value; }
+// Records that the post data was slashed; slashes for real only where a test asks (term lookups by name).
+function wp_slash( $value ) { $GLOBALS['slashed'] = true; return empty( $GLOBALS['real_slash'] ) || ! is_string( $value ) ? $value : addslashes( $value ); }
 function wp_json_encode( $d, $o = 0 ) { return json_encode( $d, $o ); }
 function plugin_basename( $f ) { return 'spoko-content-mcp/spoko-content-mcp.php'; }
 function wp_generate_uuid4() { return bin2hex( random_bytes( 16 ) ); }
@@ -122,7 +123,8 @@ function term_exists( $term, $taxonomy ) {
 		}
 	}
 	foreach ( is_int( $term ) ? array() : $GLOBALS['terms'][ $taxonomy ] as $row ) {
-		if ( $row[1] === $term ) {
+		// Core unslashes the string, so a backslash in a name is lost ("A\B" is looked up as "AB").
+		if ( $row[1] === stripslashes( $term ) ) {
 			return array( 'term_id' => (string) $row[0], 'term_taxonomy_id' => (string) $row[0] );
 		}
 	}
@@ -597,15 +599,16 @@ if ( true ) {
 	// Tags 10 (en) and 12 (pl) are translations of each other; 11 is English only; categories are not translated.
 	// Terms 51/52 (tag), 53/54 (tag with &) and 60/61 (category) have the same name in en and pl and are NOT paired:
 	// what create-term makes without translation_of. 62/63 are the same, paired.
-	function pll_get_term_language( $id ) { return array( 10 => 'en', 11 => 'en', 12 => 'pl', 51 => 'en', 52 => 'pl', 53 => 'en', 54 => 'pl', 60 => 'en', 61 => 'pl', 62 => 'en', 63 => 'pl' )[ $id ] ?? false; }
-	function pll_get_term( $id, $lang ) { return array( 10 => array( 'en' => 10, 'pl' => 12 ), 11 => array( 'en' => 11 ), 12 => array( 'en' => 10, 'pl' => 12 ), 51 => array( 'en' => 51 ), 52 => array( 'pl' => 52 ), 53 => array( 'en' => 53 ), 54 => array( 'pl' => 54 ), 60 => array( 'en' => 60 ), 61 => array( 'pl' => 61 ), 62 => array( 'en' => 62, 'pl' => 63 ), 63 => array( 'en' => 62, 'pl' => 63 ) )[ $id ][ $lang ] ?? false; }
+	function pll_get_term_language( $id ) { return array( 10 => 'en', 11 => 'en', 12 => 'pl', 51 => 'en', 52 => 'pl', 53 => 'en', 54 => 'pl', 60 => 'en', 61 => 'pl', 62 => 'en', 63 => 'pl', 55 => 'pl' )[ $id ] ?? false; }
+	function pll_get_term( $id, $lang ) { return array( 10 => array( 'en' => 10, 'pl' => 12 ), 11 => array( 'en' => 11 ), 12 => array( 'en' => 10, 'pl' => 12 ), 51 => array( 'en' => 51 ), 52 => array( 'pl' => 52 ), 53 => array( 'en' => 53 ), 54 => array( 'pl' => 54 ), 60 => array( 'en' => 60 ), 61 => array( 'pl' => 61 ), 62 => array( 'en' => 62, 'pl' => 63 ), 63 => array( 'en' => 62, 'pl' => 63 ), 55 => array( 'pl' => 55 ) )[ $id ][ $lang ] ?? false; }
 	// As core's get_terms( slug | name, lang, fields ids ): a name is compared as stored (& as &amp;), case-insensitively.
 	function get_terms( $args ) {
 		$GLOBALS['get_terms_calls'][] = $args;
 		$ids = array();
 		foreach ( $GLOBALS['terms'][ $args['taxonomy'] ] as $row ) {
-			$hit = isset( $args['slug'] ) ? $row[2] === $args['slug'] : 0 === strcasecmp( $row[1], preg_replace( '/&(?!#?\w+;)/', '&amp;', $args['name'] ) );
-			if ( $hit && pll_get_term_language( $row[0] ) === $args['lang'] ) {
+			// A name has its slashes stripped (a backslash survives only when the caller slashed it); lang '' is every language.
+			$hit = isset( $args['slug'] ) ? $row[2] === $args['slug'] : 0 === strcasecmp( $row[1], preg_replace( '/&(?!#?\w+;)/', '&amp;', stripslashes( $args['name'] ) ) );
+			if ( $hit && ( '' === ( $args['lang'] ?? '' ) || pll_get_term_language( $row[0] ) === $args['lang'] ) ) {
 				$ids[] = $row[0];
 			}
 		}
@@ -630,6 +633,9 @@ $GLOBALS['terms']['post_tag'][] = array( 62, 'Polo test', 'polo-test' );
 $GLOBALS['terms']['post_tag'][] = array( 63, 'Polo test', 'polo-test-pl' );
 $GLOBALS['terms']['category'][] = array( 60, 'Silnik test', 'silnik-test' );
 $GLOBALS['terms']['category'][] = array( 61, 'Silnik test', 'silnik-test-pl' );
+$GLOBALS['terms']['post_tag'][] = array( 55, 'A\B tag', 'literal-path' );
+// What term_exists() finds for "A\B tag" once the backslash is gone: never the answer for A\B tag.
+$GLOBALS['terms']['post_tag'][] = array( 56, 'AB tag', 'ab-tag' );
 $before = inserted_count();
 $r      = create( array( 'lang' => 'de' ) );
 check( 'an unknown language is refused', is_wp_error( $r ) && 'unknown_language' === $r->code && $before === inserted_count() );
@@ -662,6 +668,12 @@ check( 'a name no term has in any language is still unknown', is_wp_error( $r ) 
 $GLOBALS['get_terms_calls'] = array();
 $r                          = create( array( 'tags' => array( 'Golf IV test' ) ) );
 check( 'without lang no language search runs and the first match (English) is used', array( 51 ) === $r['tags'] && array() === $GLOBALS['get_terms_calls'] );
+$GLOBALS['real_slash'] = true;
+$r = create( array( 'lang' => 'pl', 'tags' => array( 'A\B tag' ) ) );
+check( 'a name with a backslash is found in the draft language', ! is_wp_error( $r ) && array( 55 ) === $r['tags'] );
+$r = create( array( 'tags' => array( 'A\B tag' ) ) );
+check( 'and without lang: the slashed name first, not the AB tag term_exists() would find', ! is_wp_error( $r ) && array( 55 ) === $r['tags'] );
+$GLOBALS['real_slash'] = false;
 $r = create( array( 'lang' => 'pl' ) );
 check( 'the language is set on the draft', 'pl' === ( $GLOBALS['languages'][ $r['post_id'] ] ?? null ) && 'pl' === $r['lang'] && array() === $r['warnings'] );
 $r = create( array( 'post_type' => 'case_study', 'lang' => 'pl' ) );
