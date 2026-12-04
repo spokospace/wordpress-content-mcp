@@ -7,6 +7,7 @@
     "commands": [
       "for f in *.php tests/*.php; do php -l \"$f\" >/dev/null || exit 1; done",
       "php tests/updater.php",
+      "php tests/media-upload.php",
       "php tests/settings.php",
       "php tests/media-usage.php",
       "php tests/link-images.php \"${WP_ROOT:?set WP_ROOT to a WordPress checkout}\" spoko-content-mcp.php",

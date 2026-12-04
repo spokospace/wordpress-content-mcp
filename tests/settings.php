@@ -119,7 +119,7 @@ $out = Spoko_Content_MCP_Settings::sanitize(
 		'evil'          => '<script>',
 	)
 );
-check( 'only known keys are stored', array( 'create_drafts', 'media_base', 'publish_mode', 'hold_live_edits' ) === array_keys( $out ) );
+check( 'only known keys are stored', array( 'create_drafts', 'media_base', 'publish_mode', 'hold_live_edits', 'media_upload' ) === array_keys( $out ) );
 check( 'the checkbox becomes true', true === $out['create_drafts'] );
 check( 'the media base is trimmed, without a trailing slash', 'https://example.com/images' === $out['media_base'] );
 $out = Spoko_Content_MCP_Settings::sanitize( array() );
@@ -141,9 +141,18 @@ check( 'a media base without a host is refused', 'https://old.example.com' === $
 Spoko_Content_MCP_Settings::sanitize( array( 'media_base' => 'https://' ) );
 check( 'a second sanitizer run on the same save adds no second notice', array( 'bad_media_base' ) === $GLOBALS['errors'] );
 $out = Spoko_Content_MCP_Settings::sanitize( 'not an array' );
-check( 'a non-array post is treated as empty', array( 'create_drafts' => false, 'media_base' => '', 'publish_mode' => 'approval', 'hold_live_edits' => false ) === $out );
+check( 'a non-array post is treated as empty', array( 'create_drafts' => false, 'media_base' => '', 'publish_mode' => 'approval', 'hold_live_edits' => false, 'media_upload' => false ) === $out );
 $out = Spoko_Content_MCP_Settings::sanitize( array( 'hold_live_edits' => '1' ) );
 check( 'hold_live_edits: a ticked box is stored as true', true === $out['hold_live_edits'] );
+check( 'media_upload is off by default', false === Spoko_Content_MCP::setting( 'media_upload' ) && false === Spoko_Content_MCP::media_upload_enabled() );
+$out = Spoko_Content_MCP_Settings::sanitize( array( 'media_upload' => '1' ) );
+check( 'media_upload: a ticked box is stored as true', true === $out['media_upload'] );
+$GLOBALS['options'][ $opt ] = array( 'media_upload' => true );
+check( 'media_upload: the saved option turns it on', true === Spoko_Content_MCP::media_upload_enabled() );
+$GLOBALS['filters']['spoko_content_mcp_media_upload'] = function ( $on ) { return false; };
+check( 'media_upload: the filter has the last word', false === Spoko_Content_MCP::media_upload_enabled() );
+unset( $GLOBALS['filters']['spoko_content_mcp_media_upload'] );
+$GLOBALS['options'] = array();
 
 // Publish mode.
 $GLOBALS['options'][ $opt ] = array();

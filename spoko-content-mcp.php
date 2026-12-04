@@ -85,6 +85,12 @@ final class Spoko_Content_MCP {
 			'filter'   => 'spoko_content_mcp_hold_live_edits',
 			'default'  => false,
 		),
+		// Let agents add images to the media library (Spoko_Content_MCP_Media_Upload).
+		'media_upload'  => array(
+			'constant' => 'SPOKO_CONTENT_MCP_MEDIA_UPLOAD',
+			'filter'   => 'spoko_content_mcp_media_upload',
+			'default'  => false,
+		),
 	);
 
 	/**
@@ -741,6 +747,10 @@ final class Spoko_Content_MCP {
 			);
 		}
 
+		if ( self::media_upload_enabled() ) {
+			$abilities += Spoko_Content_MCP_Media_Upload::abilities();
+		}
+
 		return $abilities + Spoko_Content_MCP_Publishing::abilities();
 	}
 
@@ -779,6 +789,16 @@ final class Spoko_Content_MCP {
 	 */
 	private static function create_drafts_enabled(): bool {
 		return (bool) apply_filters( 'spoko_content_mcp_create_drafts', self::setting( 'create_drafts' ) );
+	}
+
+	/**
+	 * Whether prepare-media-upload, upload-media and the PUT endpoint exist. Off by default; a site turns it on on
+	 * the settings screen, with the constant SPOKO_CONTENT_MCP_MEDIA_UPLOAD (true) or with the filter
+	 * spoko_content_mcp_media_upload. Like create_drafts it is read at registration, so the filter must not depend
+	 * on the current user.
+	 */
+	public static function media_upload_enabled(): bool {
+		return (bool) apply_filters( 'spoko_content_mcp_media_upload', self::setting( 'media_upload' ) );
 	}
 
 	/**
@@ -1107,29 +1127,39 @@ final class Spoko_Content_MCP {
 			if ( ! self::can_read_attachment( $attachment ) ) {
 				continue;
 			}
-			$item = array(
-				'id'    => $attachment->ID,
-				'title' => get_the_title( $attachment ),
-				'mime'  => $attachment->post_mime_type,
-				'url'   => wp_get_attachment_url( $attachment->ID ),
-			);
-			if ( wp_attachment_is_image( $attachment->ID ) ) {
-				$item['sizes'] = array();
-				foreach ( array( 'medium', 'large', 'full' ) as $size ) {
-					$src = wp_get_attachment_image_src( $attachment->ID, $size );
-					if ( $src ) {
-						$item['sizes'][ $size ] = array(
-							'url'    => $src[0],
-							'width'  => $src[1],
-							'height' => $src[2],
-						);
-					}
-				}
-			}
-			$results[] = $item;
+			$results[] = self::media_item( $attachment );
 		}
 
 		return array( 'media' => $results );
+	}
+
+	/**
+	 * One media-library entry as find-media and upload-media return it: id, title, mime, url and, for images,
+	 * the medium, large and full sizes.
+	 *
+	 * @param WP_Post $attachment Attachment.
+	 */
+	public static function media_item( $attachment ): array {
+		$item = array(
+			'id'    => $attachment->ID,
+			'title' => get_the_title( $attachment ),
+			'mime'  => $attachment->post_mime_type,
+			'url'   => wp_get_attachment_url( $attachment->ID ),
+		);
+		if ( wp_attachment_is_image( $attachment->ID ) ) {
+			$item['sizes'] = array();
+			foreach ( array( 'medium', 'large', 'full' ) as $size ) {
+				$src = wp_get_attachment_image_src( $attachment->ID, $size );
+				if ( $src ) {
+					$item['sizes'][ $size ] = array(
+						'url'    => $src[0],
+						'width'  => $src[1],
+						'height' => $src[2],
+					);
+				}
+			}
+		}
+		return $item;
 	}
 
 	/* ---------------------------------------------------------------------
@@ -3705,6 +3735,9 @@ require_once __DIR__ . '/publishing.php';
 // Edits to live posts held for approval, and their preview.
 require_once __DIR__ . '/held.php';
 Spoko_Content_MCP_Held::init();
+// Media upload: the one-time PUT endpoint and its two abilities (off unless the setting is on).
+require_once __DIR__ . '/media-upload.php';
+Spoko_Content_MCP_Media_Upload::init();
 
 // The settings screen exists only in wp-admin; the settings themselves are read through Spoko_Content_MCP::setting().
 if ( is_admin() ) {

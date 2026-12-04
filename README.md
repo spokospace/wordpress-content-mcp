@@ -89,16 +89,17 @@ tools.
   [Publishing](#publishing)), holding edits to published posts for approval (see
   [Edits to published posts](#edits-to-published-posts)), the list of tools an agent gets now, read
   or write, and the post types they work on.
-- **Media:** the public media address for headless sites (see [link-images](#link-images)).
+- **Media:** whether agents may upload images (see [Media upload](#media-upload)) and the public media address
+  for headless sites (see [link-images](#link-images)).
 - **Accounts with an application password:** each user's role and what it can also do through the
   REST API with that password (change settings, save raw HTML, delete other people's posts,
   publish, and, while edits to published posts are held, change published posts without approval),
   since the password is not limited to these tools.
 
 A constant in `wp-config.php` wins over the screen and locks its field: `SPOKO_CONTENT_MCP_CREATE_DRAFTS`,
-`SPOKO_CONTENT_MCP_PUBLISH`, `SPOKO_CONTENT_MCP_HOLD_LIVE_EDITS`, `SPOKO_CONTENT_MCP_MEDIA_BASE`. The filters
+`SPOKO_CONTENT_MCP_PUBLISH`, `SPOKO_CONTENT_MCP_HOLD_LIVE_EDITS`, `SPOKO_CONTENT_MCP_MEDIA_UPLOAD`, `SPOKO_CONTENT_MCP_MEDIA_BASE`. The filters
 (`spoko_content_mcp_create_drafts`, `spoko_content_mcp_publish_mode`, `spoko_content_mcp_hold_live_edits`,
-`spoko_content_mcp_media_base`) run last, as before, and the screen notes when one is in use. The
+`spoko_content_mcp_media_upload`, `spoko_content_mcp_media_base`) run last, as before, and the screen notes when one is in use. The
 screen saves one option, `spoko_content_mcp_settings`. Raw HTML for the agent
 (`SPOKO_CONTENT_MCP_ALLOW_UNFILTERED_HTML`) is not on the screen: it stays a constant or a filter.
 
@@ -115,6 +116,8 @@ screen saves one option, `spoko_content_mcp_settings`. Raw HTML for the agent
 | `check-links` | no | Check the links and images of one post: missing or unpublished posts, deleted attachments, missing files, `#fragment` targets, and other sites over HTTP. |
 | `find-media` | no | Search the media library by title or file name: IDs, URLs, image sizes. |
 | `find-media-usage` | no | For up to 100 attachments, every place that uses their files or IDs: posts of any status, featured images, post meta, widgets, theme mods, site icon. |
+| `prepare-media-upload` | yes | Only when [media upload](#media-upload) is on. A one-time URL the agent sends an image to with HTTP PUT. |
+| `upload-media` | yes | Only when [media upload](#media-upload) is on. Adds the file sent to that URL to the media library; returns the `find-media` shape plus `path`. |
 | `replace-block` | yes | Replace the block at a path with new markup. |
 | `insert-blocks` | yes | Insert blocks before or after a path. |
 | `delete-block` | yes | Delete the block at a path. |
@@ -245,6 +248,30 @@ readable by the user, and the post type must support thumbnails (the checks `cre
 Featured images have no revisions, so the result carries `previous`: call the tool again with that
 ID to undo. Setting the image the post already has saves nothing. `find-posts` shows the current
 one as `featured_media` (0 when none). Headless frontends often use it as the cover and `og:image`.
+
+### Media upload
+
+Off by default. Turn it on under **Settings → Spoko Content Editor → Media → Upload**, with
+`define( 'SPOKO_CONTENT_MCP_MEDIA_UPLOAD', true );` or the `spoko_content_mcp_media_upload` filter, and restart
+the MCP client: two tools appear. The image never passes through the model.
+
+1. `prepare-media-upload` (`filename`, optional `size`) returns a one-time `upload_url`, an `upload_key`, the
+   expiry (10 minutes) and `max_bytes`.
+2. The agent sends the file from its own machine: `curl -sS -T photo.jpg "<upload_url>"` (HTTP PUT, raw body).
+3. `upload-media` (`upload_key`, `title`, `alt`, `caption`, `description`, optional `post_id`, `dry_run`) adds the
+   stored file to the media library and returns what `find-media` returns plus `path`, so the ID goes straight into
+   `link-images`, `replace-media`, `set-featured-image` or `create-draft`.
+
+The PUT endpoint is `/wp-json/spoko-media/v1/upload/<token>`. The token is the only credential: it is stored
+hashed, belongs to the account that prepared it, works once and expires after 10 minutes. The bytes wait in
+`wp-content/uploads/spoko-content-mcp-tmp/` (with `.htaccess`, `web.config` and `index.php` guards; on nginx deny
+that folder in the server config) until `upload-media` moves them into the library or the ticket expires; expired
+tickets are deleted on the next `prepare-media-upload` and by a one-off cron event. Only JPEG, PNG, GIF, WebP and
+AVIF are accepted, checked by name and by content (`wp_check_filetype_and_ext()`, `getimagesize()`); SVG is refused.
+The default limit is 20 MB; the filter `spoko_content_mcp_media_upload_max_bytes` changes it. Both tools need
+`upload_files`, a `post_id` also needs `edit_post`. Errors: `upload_off`, `bad_file_type`, `upload_too_large`,
+`upload_empty`, `upload_not_found`, `upload_expired`, `upload_used`, `not_uploaded`, `cannot_edit`, `upload_dir`,
+`upload_failed`.
 
 ### find-media-usage
 
@@ -708,6 +735,7 @@ No WordPress install or database needed:
 ```bash
 php tests/link-images.php /path/to/wordpress spoko-content-mcp.php
 php tests/replace-media.php /path/to/wordpress spoko-content-mcp.php
+php tests/media-upload.php
 php tests/write-path.php /path/to/wordpress spoko-content-mcp.php
 php tests/inner-content.php /path/to/wordpress spoko-content-mcp.php
 php tests/agent-html.php /path/to/wordpress spoko-content-mcp.php
@@ -755,6 +783,11 @@ Passed on MariaDB 11.8 and MySQL 9.4 for 2.6.0. All exit 0 when everything passe
 
 ## Changelog
 
+- **Unreleased**: media upload, off by default. `prepare-media-upload` returns a one-time PUT URL (10
+  minutes, single use, token stored hashed) and `upload-media` turns the file sent there into a
+  media-library attachment, so an agent can add a photo without it passing through the model. Images
+  only (no SVG), 20 MB by default. Turn it on with the new setting `media_upload` (settings screen,
+  `SPOKO_CONTENT_MCP_MEDIA_UPLOAD`, filter `spoko_content_mcp_media_upload`).
 - **2.7.2**: GitHub build only: the **View details** popup on the Plugins screen shows the
   plugin's WordPress.org page (banner, description, FAQ, screenshots, ratings) with the GitHub
   release's version and package. The WordPress.org build has no self-updater and does not change.
