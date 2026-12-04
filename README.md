@@ -396,9 +396,12 @@ name (or the slug WordPress makes from it) under the same parent (anywhere, in a
 `created: false`, `matched_by` (`name` or `slug`) and the `term`; a `description` or `parent` sent with it is not applied.
 A new term answers `created: true`, `saved: true`. The `term` has `term_id`, `name`, `slug`, `taxonomy`, `parent`,
 `description`, `lang`, `translations` and `edit_link`. With `dry_run: true` the answer is `would_create: true` and a
-`term` without `term_id`, or the existing term. A term of the same name in another Polylang language does not count
-as a duplicate; whether WordPress then accepts a second name in a flat taxonomy is up to Polylang, and a refusal is
-passed through (`term_exists`).
+`term` without `term_id`, or the existing term. The `name` is returned as you sent it (`Fish & Chips`, although
+WordPress stores `Fish &amp; Chips`). A term of the same name in another Polylang language does not count as a
+duplicate: with `lang` and no `slug` the new term gets the slug `<slug>-<lang>` (Polylang's own convention, e.g.
+`uncategorized-pl`), because WordPress refuses a second term of the same name otherwise; a `slug` you send is kept. A
+clash the tool cannot resolve answers `term_exists` in English, with the `term_id` of the term in the way (never
+WordPress's own text, which is in the site's language).
 
 The tool never edits or deletes an existing term. Turn it off, like `create-draft`:
 
@@ -840,7 +843,9 @@ Passed on MariaDB 11.8 and MySQL 9.4 for 2.6.0. All exit 0 when everything passe
   unknown (`unknown_term`). It needs the taxonomy's `edit_terms` (an Editor), returns the existing term instead of a
   duplicate (`created: false`), takes `parent`, `description`, `dry_run` and Polylang `lang` / `translation_of`. On by
   default; turn it off on the settings screen, with `SPOKO_CONTENT_MCP_CREATE_TERMS` or the filter
-  `spoko_content_mcp_create_terms`; `spoko_content_mcp_term_taxonomies` adds other taxonomies.
+  `spoko_content_mcp_create_terms`; `spoko_content_mcp_term_taxonomies` adds other taxonomies. The same name in a
+  second Polylang language gets the slug `<slug>-<lang>`; the term name is returned decoded (`Fish & Chips`); the
+  tool is marked idempotent.
 - **Unreleased**: media upload, off by default. `prepare-media-upload` returns a one-time PUT URL (10
   minutes, single use, token stored hashed) and `upload-media` turns the file sent there into a
   media-library attachment, so an agent can add a photo without it passing through the model. Images

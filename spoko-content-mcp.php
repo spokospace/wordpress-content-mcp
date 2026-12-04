@@ -779,7 +779,8 @@ final class Spoko_Content_MCP {
 				),
 				'execute_callback'    => array( __CLASS__, 'create_term' ),
 				'permission_callback' => array( __CLASS__, 'can_create_input_term' ),
-				'meta'                => array( 'annotations' => self::write( false ) ),
+				// Idempotent: the same call again returns the term the first one made and changes nothing.
+				'meta'                => array( 'annotations' => self::write( false, true ) ),
 			);
 		}
 
@@ -927,11 +928,11 @@ final class Spoko_Content_MCP {
 		);
 	}
 
-	private static function write( bool $destructive ): array {
+	private static function write( bool $destructive, bool $idempotent = false ): array {
 		return array(
 			'readonly'    => false,
 			'destructive' => $destructive,
-			'idempotent'  => false,
+			'idempotent'  => $idempotent,
 		);
 	}
 
@@ -2866,6 +2867,23 @@ final class Spoko_Content_MCP {
 			return self::existing_term_result( $existing[0], $existing[1], $taxonomy, $original, $lang, $dry_run, $warnings );
 		}
 
+		// A term of this name (or slug) in another language is no duplicate, but core refuses a second one unless the
+		// slug differs: use <slug>-<lang>, Polylang's own convention (uncategorized-pl). A slug the agent sent stays.
+		if ( $polylang && '' !== $lang && '' === $slug && self::term_candidates( $taxonomy, $name, '', $parent ) ) {
+			$base = sanitize_title( $name );
+			if ( '' !== $base ) {
+				$slug  = $base . '-' . $lang;
+				$taken = get_term_by( 'slug', $slug, $taxonomy );
+				if ( $taken ) {
+					// <slug>-<lang> is already there: the term to return when it is in this language (or none).
+					if ( in_array( (string) pll_get_term_language( $taken->term_id ), array( '', $lang ), true ) ) {
+						return self::existing_term_result( $taken, 0 === strcasecmp( self::term_name( $taken ), $name ) ? 'name' : 'slug', $taxonomy, $original, $lang, $dry_run, $warnings );
+					}
+					return self::term_exists_error( (int) $taken->term_id, $taxonomy );
+				}
+			}
+		}
+
 		$term = array(
 			'term_id'        => null,
 			'name'           => $name,
@@ -2902,6 +2920,10 @@ final class Spoko_Content_MCP {
 			$found = $id ? get_term( $id, $taxonomy ) : null;
 			if ( $found && ! is_wp_error( $found ) && ( '' === $lang || ! $polylang || in_array( (string) pll_get_term_language( $found->term_id ), array( '', $lang ), true ) ) ) {
 				return self::existing_term_result( $found, 'name', $taxonomy, $original, $lang, false, $warnings );
+			}
+			if ( 'term_exists' === $inserted->get_error_code() ) {
+				// Never core's text: it is in the site's language, and an agent needs the ID of the clashing term.
+				return self::term_exists_error( $id, $taxonomy );
 			}
 			return $inserted;
 		}
@@ -2993,6 +3015,43 @@ final class Spoko_Content_MCP {
 	 * @return array|null array( WP_Term, 'slug' | 'name' ), or null.
 	 */
 	private static function find_existing_term( string $taxonomy, string $name, string $slug, int $parent, string $lang, bool $polylang ) {
+		foreach ( self::term_candidates( $taxonomy, $name, $slug, $parent ) as $candidate ) {
+			$in = $polylang ? (string) pll_get_term_language( $candidate[0]->term_id ) : '';
+			if ( '' === $lang || '' === $in || $in === $lang ) {
+				return $candidate;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * create-term's own answer for a term_exists that is not a match: English, with the ID of the term in the way.
+	 *
+	 * @param int    $id       ID of the clashing term, or 0 when WordPress did not say.
+	 * @param string $taxonomy Taxonomy.
+	 */
+	private static function term_exists_error( int $id, string $taxonomy ): WP_Error {
+		if ( ! $id ) {
+			return new WP_Error( 'term_exists', sprintf( 'A %s term with this name or slug already exists. Send a different name, or a slug that is not taken.', $taxonomy ) );
+		}
+		return new WP_Error(
+			'term_exists',
+			sprintf( 'A %s term with this name or slug already exists: term %d. Send a different name, or a slug that is not taken.', $taxonomy, $id ),
+			array( 'term_id' => $id )
+		);
+	}
+
+	/**
+	 * The terms in the way of a new one, in any language: one with the slug sent, and one with this name (or the slug
+	 * made from it) under the same parent (anywhere in a flat taxonomy).
+	 *
+	 * @param string $taxonomy Taxonomy.
+	 * @param string $name     Cleaned name.
+	 * @param string $slug     Sanitized slug, or ''.
+	 * @param int    $parent   Parent term ID, 0 for none.
+	 * @return array[] array( array( WP_Term, 'slug' | 'name' ), ... ), the slug match first.
+	 */
+	private static function term_candidates( string $taxonomy, string $name, string $slug, int $parent ): array {
 		$found = array();
 		if ( '' !== $slug ) {
 			// A slug sent is unique in the taxonomy: WordPress would add a suffix to it, not make a twin.
@@ -3006,16 +3065,20 @@ final class Spoko_Content_MCP {
 		if ( $match ) {
 			$term = get_term( (int) $match['term_id'], $taxonomy );
 			if ( $term && ! is_wp_error( $term ) ) {
-				$found[] = array( $term, 0 === strcasecmp( $term->name, $name ) ? 'name' : 'slug' );
+				// Core stores & as &amp;: compare the name as the agent sent it.
+				$found[] = array( $term, 0 === strcasecmp( self::term_name( $term ), $name ) ? 'name' : 'slug' );
 			}
 		}
-		foreach ( $found as $candidate ) {
-			$in = $polylang ? (string) pll_get_term_language( $candidate[0]->term_id ) : '';
-			if ( '' === $lang || '' === $in || $in === $lang ) {
-				return $candidate;
-			}
-		}
-		return null;
+		return $found;
+	}
+
+	/**
+	 * A term's name as written, not as core stores it ("Fish & Chips", not "Fish &amp; Chips").
+	 *
+	 * @param WP_Term $term The term.
+	 */
+	private static function term_name( $term ): string {
+		return html_entity_decode( (string) $term->name, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
 	}
 
 	/**
@@ -3057,7 +3120,7 @@ final class Spoko_Content_MCP {
 		$link = get_edit_term_link( $term->term_id, $taxonomy );
 		return array(
 			'term_id'      => (int) $term->term_id,
-			'name'         => $term->name,
+			'name'         => self::term_name( $term ),
 			'slug'         => $term->slug,
 			'taxonomy'     => $taxonomy,
 			'parent'       => (int) $term->parent,

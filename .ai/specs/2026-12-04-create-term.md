@@ -64,7 +64,13 @@ taxonomy changes the site's structure.
   the new term takes the parent's language.
 - **Polylang** (`lang`, `translation_of`, as in `create-draft`): `lang` is ignored with a warning without Polylang
   (`polylang_inactive`) or for a taxonomy Polylang does not translate (`polylang_untranslated_taxonomy`); an unknown
-  language is `unknown_language`. A term of the same name in another language is not a duplicate. `translation_of`
+  language is `unknown_language`. A term of the same name in another language is not a duplicate, but core refuses a
+  second term of the same name (flat taxonomy: anywhere; hierarchical: under the same parent) unless the slug differs
+  and is free. So with `lang`, no `slug`, and such a term in another language, the new term gets the slug
+  `<slug>-<lang>` (Polylang's convention, e.g. `uncategorized-pl`; found live on 4.12.2026: without it
+  `"Polo 6R"` in `pl` was refused). If that slug exists: in `lang` (or in no language) that term is returned
+  (`matched_by`), in another language the call is refused (`term_exists`). A `slug` the agent sends is kept as it is.
+  `translation_of`
   needs `lang`, a term of the same taxonomy with a language other than `lang` and the right `edit_term`, and a
   translation group with no term in `lang` yet (`bad_translation`, `translation_exists` with the term's ID). The new
   term joins the original's group; the original is not changed.
@@ -75,7 +81,11 @@ taxonomy changes the site's structure.
   `warnings`.
 - **Slashing:** `wp_insert_term()` unslashes its input, so name, slug and description go through `wp_slash()` first
   (as core's REST controller does); a backslash or apostrophe in a name survives.
-- **Annotations:** write, not destructive, not idempotent. The tool never changes or deletes an existing term.
+- **Name as sent.** Core stores `&` as `&amp;`; `term.name` is returned decoded (`html_entity_decode`), so it matches
+  what the agent sent, and `matched_by` compares the decoded name. Dedup is by slug and is not affected.
+- **Annotations:** write, not destructive, **idempotent** (`idempotentHint: true`): the same call again returns the
+  existing term and changes nothing (a different `description` or `parent` is ignored for an existing term; a
+  repeated `translation_of` is `translation_exists`). The tool never changes or deletes an existing term.
 - **No lock.** Two calls with the same name race into `wp_insert_term()`, whose duplicate check answers one of them
   with `term_exists`; that becomes the existing-term answer above.
 - **Switch:** like `create_drafts`, on by default, constant → saved option → default, the filter last, read at
@@ -86,8 +96,10 @@ taxonomy changes the site's structure.
 ## Errors (stable codes)
 
 `no_name`, `bad_slug`, `bad_parent`, `unknown_parent`, `unknown_language`, `bad_translation`,
-`translation_exists`, `cannot_create_terms`, and WordPress's own `WP_Error` from `wp_insert_term()` passed through
-(e.g. `invalid_term`, `db_insert_error`). `create-draft` keeps `unknown_term` and its message now ends with a hint to
+`translation_exists`, `cannot_create_terms`, `term_exists` (the plugin's own English message with `term_id` of the
+clashing term, when a term in another language or a taken slug is in the way; core's localized `term_exists` text is
+never passed through), and WordPress's other `WP_Error`s from `wp_insert_term()` passed through (e.g.
+`invalid_term`, `db_insert_error`). `create-draft` keeps `unknown_term` and its message now ends with a hint to
 use `create-term` when it is registered; the code is unchanged.
 
 ## Backward compatibility
@@ -101,5 +113,4 @@ name or meaning (`BACKWARD_COMPATIBILITY.md`). The one edited string is the huma
 account creates a tag and a child category over MCP and a Contributor is refused; the new tag then works in
 `create-draft`; a repeated call returns the existing term; names with an apostrophe, a backslash, `&` and non-Latin
 letters; a hierarchical parent; the switch hides the tool after a client restart; with Polylang: `lang`,
-`translation_of`, the same name in two languages (whether `wp_insert_term()` accepts it with the plugin's
-language filter on) and a parent in another language.
+`translation_of`, the same name in two languages (checked live on 4.12.2026: needed the `<slug>-<lang>` slug) and a parent in another language.
