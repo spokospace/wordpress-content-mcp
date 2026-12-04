@@ -44,7 +44,7 @@ touch, or overwrite an edit someone made a minute ago. This plugin gives it smal
 - A WordPress user for the agent (an application password). The tools run with that user's own
   capabilities: `edit_post` for the post, `upload_files` for `find-media` and `find-media-usage`,
   `upload_files` plus `delete_post` on each attachment for `delete-media`, `edit_posts` (or
-  `edit_pages`, or a custom post type's own `create_posts`) for `create-draft`. Give it the smallest role that works (Contributor to prepare
+  `edit_pages`, or a custom post type's own `create_posts`) for `create-draft`, the taxonomy's `edit_terms` (an Editor: `manage_categories`) for `create-term`. Give it the smallest role that works (Contributor to prepare
   drafts, Author for its own posts, Editor for everyone's), never an administrator account.
 
 ## Install
@@ -85,7 +85,7 @@ tools.
 
 - **Connect an MCP client:** this site's endpoint, the configuration above with it filled in, and
   whether the MCP Adapter is active.
-- **Tools:** create-draft on or off, the publish mode (`off`, `approval`, `direct`, see
+- **Tools:** create-draft and create-term on or off, the publish mode (`off`, `approval`, `direct`, see
   [Publishing](#publishing)), holding edits to published posts for approval (see
   [Edits to published posts](#edits-to-published-posts)), the list of tools an agent gets now, read
   or write, and the post types they work on.
@@ -97,8 +97,8 @@ tools.
   since the password is not limited to these tools.
 
 A constant in `wp-config.php` wins over the screen and locks its field: `SPOKO_CONTENT_MCP_CREATE_DRAFTS`,
-`SPOKO_CONTENT_MCP_PUBLISH`, `SPOKO_CONTENT_MCP_HOLD_LIVE_EDITS`, `SPOKO_CONTENT_MCP_MEDIA_UPLOAD`, `SPOKO_CONTENT_MCP_MEDIA_BASE`. The filters
-(`spoko_content_mcp_create_drafts`, `spoko_content_mcp_publish_mode`, `spoko_content_mcp_hold_live_edits`,
+`SPOKO_CONTENT_MCP_CREATE_TERMS`, `SPOKO_CONTENT_MCP_PUBLISH`, `SPOKO_CONTENT_MCP_HOLD_LIVE_EDITS`, `SPOKO_CONTENT_MCP_MEDIA_UPLOAD`, `SPOKO_CONTENT_MCP_MEDIA_BASE`. The filters
+(`spoko_content_mcp_create_drafts`, `spoko_content_mcp_create_terms`, `spoko_content_mcp_publish_mode`, `spoko_content_mcp_hold_live_edits`,
 `spoko_content_mcp_media_upload`, `spoko_content_mcp_media_base`) run last, as before, and the screen notes when one is in use. The
 screen saves one option, `spoko_content_mcp_settings`. Raw HTML for the agent
 (`SPOKO_CONTENT_MCP_ALLOW_UNFILTERED_HTML`) is not on the screen: it stays a constant or a filter.
@@ -128,6 +128,7 @@ screen saves one option, `spoko_content_mcp_settings`. Raw HTML for the agent
 | `set-featured-image` | yes | Set, change or remove the featured image of an existing post. |
 | `delete-media` | yes | Permanently delete up to 100 attachments and their files, skipping any that are still used. |
 | `create-draft` | yes | Create a new post, page or custom post type entry as a draft, e.g. from a Markdown file. Never publishes. |
+| `create-term` | yes | Create a category or tag (needs the right to create terms, an Editor; a term that already exists is returned, not duplicated). |
 | `request-publish` | status only | Ask a person to publish or schedule a prepared post: it becomes Pending Review and the agent gets a review link (`approval` and `direct` mode). |
 | `publish-post` | status only | Publish, schedule, reschedule or unschedule a post without a person (`direct` mode only, off by default). |
 | `discard-held-edit` | held edit only | Throw away an edit held for approval; the published post is not touched (only while [edits to published posts](#edits-to-published-posts) are held). |
@@ -340,7 +341,7 @@ does for `insert-blocks`, and maps the front matter to the fields:
 | `post_type` | | `post` (default), `page` or a [custom post type](#post-types). |
 | `slug` | `slug` | A warning (`slug_taken`) when another post already uses it. |
 | `excerpt` | `excerpt`, `description` | Plain text. |
-| `categories`, `tags` | `categories`, `tags` | Existing terms by name, slug or ID. Unknown ones refuse the call (`unknown_term`); terms are not created. |
+| `categories`, `tags` | `categories`, `tags` | Existing terms by name, slug or ID. Unknown ones refuse the call (`unknown_term`); this tool does not create terms, [`create-term`](#create-term) does. |
 | `featured_media` | `image`, `cover` | An image attachment ID from `find-media` (`bad_media` otherwise). |
 | `lang` | `lang` | Polylang language slug; ignored with a warning without Polylang (`polylang_inactive`) or for a post type Polylang does not translate (`polylang_untranslated_type`). |
 | `translation_of` | `translation_of` | Polylang: the ID of the post this draft translates (from `find-posts`). Needs `lang` and `edit_post` on the original, which must be the same post type and in another language. The draft joins the original's translation group; the original is not changed. `translation_exists` (with the translation's `post_id` when you may edit it) when the group already has `lang`; `bad_translation` for the other refusals; ignored with the same warnings as `lang`. The response has `translation_of` and `translations`. |
@@ -367,6 +368,60 @@ a particular agent from creating drafts, give its WordPress user a role without 
 `link_not_public`, `link_missing_file`, `link_no_attachment`, `link_mismatch`, `link_redirect`,
 `link_unchecked`, each with its block path). Links to other sites are requested only with
 `check_external: true`, so creating a draft stays fast.
+
+### create-term
+
+Creates a category or a tag, so a new tag does not need a person in wp-admin first. It is a tool of its own and
+not a flag on `create-draft` because it needs a different right: assigning a term needs `assign_terms`
+(`edit_posts`, a Contributor can tag), creating one needs the taxonomy's `edit_terms` (`manage_categories` for
+categories and tags, so an Editor; the check wp-admin makes when you add a term). An Author or Contributor
+account is refused and a person creates the term. (Core's REST API lets even a Contributor create tags with
+`assign_terms`; this tool is stricter on purpose, since new terms change the structure of the site.) Typical flow: `create-draft` answers `unknown_term` with the
+names, the agent calls `create-term` for each (after asking, if the person wants to approve new tags) and repeats
+`create-draft`.
+
+| Field | Notes |
+|---|---|
+| `taxonomy` (required) | `category` or `post_tag`. Other taxonomies only through the filter below. |
+| `name` (required) | Plain text, up to 200 characters (`no_name` when nothing is left after removing tags). |
+| `slug` | Made from the name when left out (`bad_slug` when it has no usable character). |
+| `parent` | The ID of a parent term in the same taxonomy: categories only (`bad_parent` for a tag, `unknown_parent` when it does not exist). |
+| `description` | Plain text. |
+| `lang` | Polylang language slug; ignored with a warning without Polylang (`polylang_inactive`) or for a taxonomy Polylang does not translate (`polylang_untranslated_taxonomy`); `unknown_language` for a language the site does not have. Without `lang`, a term under a parent takes the parent's language. |
+| `translation_of` | Polylang: the ID of the term this one translates. Needs `lang` and `edit_term` on the original, which must be in another language. The new term joins the original's translation group. `translation_exists` (with the term's `term_id`) when the group already has `lang`, `bad_translation` for the other refusals. |
+| `dry_run` | Checks everything and creates nothing. |
+
+A term that already exists is **returned, not duplicated**: one with the same slug (when you send one), or the same
+name (or the slug WordPress makes from it) under the same parent (anywhere, in a tag taxonomy). The answer has
+`created: false`, `matched_by` (`name` or `slug`) and the `term`; a `description` or `parent` sent with it is not applied.
+A new term answers `created: true`, `saved: true`. The `term` has `term_id`, `name`, `slug`, `taxonomy`, `parent`,
+`description`, `lang`, `translations` and `edit_link`. With `dry_run: true` the answer is `would_create: true` and a
+`term` without `term_id`, or the existing term. The `name` is returned as you sent it (`Fish & Chips`, although
+WordPress stores `Fish &amp; Chips`). A term of the same name in another Polylang language does not count as a
+duplicate: with `lang` and no `slug` the new term gets the slug `<slug>-<lang>` (Polylang's own convention, e.g.
+`uncategorized-pl`), because WordPress refuses a second term of the same name otherwise; a `slug` you send is kept, and when WordPress still has to change it (it belongs to a term in another language)
+the answer has a `slug_changed` warning with the slug the term got. `create-draft` with `lang` finds such a term by
+name or slug even when it has no translation pair. A
+clash the tool cannot resolve answers `term_exists` in English, with the `term_id` of the term in the way (never
+WordPress's own text, which is in the site's language).
+
+The tool never edits or deletes an existing term. Turn it off, like `create-draft`:
+
+```php
+define( 'SPOKO_CONTENT_MCP_CREATE_TERMS', false );
+// or
+add_filter( 'spoko_content_mcp_create_terms', '__return_false' );
+```
+
+The switch is read when the tools are registered, before the user is known, so it is per site; to keep one agent
+from creating terms, give its user a role without `edit_terms`. Other taxonomies are added (or removed) with
+`spoko_content_mcp_term_taxonomies`, which must not depend on the current user:
+
+```php
+add_filter( 'spoko_content_mcp_term_taxonomies', fn ( array $taxonomies ) => array_merge( $taxonomies, array( 'genre' ) ) );
+```
+
+Design: [`.ai/specs/2026-12-04-create-term.md`](.ai/specs/2026-12-04-create-term.md).
 
 ## Publishing
 
@@ -629,6 +684,7 @@ add_filter( 'spoko_content_mcp_hold_live_edits', fn ( bool $hold, ?WP_Post $post
   tools. An account that has `edit_published_posts` can still change published posts through the
   core REST API with the same application password; give the agent a Contributor account (or an
   Author account for other people's posts) and it can only propose.
+- **Terms need their own right.** `create-draft` only assigns terms that exist (`assign_terms`, which a Contributor has). `create-term` needs the taxonomy's `edit_terms` (an Editor), checks every input before it inserts, strips markup from the name and description, and never changes or deletes an existing term. A site that does not want agents to change its categories and tags turns it off.
 - **Media.** `find-media` lists only files the user may read, as the REST API does.
   `find-media-usage` names the posts that use a file but leaves out the title of a post the user
   may not read. `delete-media` deletes only attachments the user may delete and that nothing uses.
@@ -660,12 +716,11 @@ Done: drafts (`create-draft`), review and approval (`request-publish` and the re
 direct publishing and scheduling (`publish-post`, opt-in), the link and image check (`check-links`),
 [Polylang](https://wordpress.org/plugins/polylang/) translations (`create-draft` with `translation_of`,
 `find-posts` by language), approving edits to published posts on the same review page (opt-in,
-[#9](https://github.com/spokospace/wordpress-content-mcp/issues/9)).
+[#9](https://github.com/spokospace/wordpress-content-mcp/issues/9)), creating categories and tags (`create-term`).
 Next, with the same hash, dry-run and revision rules
 (design: [`.ai/specs/2026-12-01-create-draft-from-markdown.md`](.ai/specs/2026-12-01-create-draft-from-markdown.md)):
 
-- updating a draft's title, slug, excerpt, terms and featured image;
-- creating categories and tags.
+- updating a draft's title, slug, excerpt, terms and featured image.
 
 Moving posts to the trash stays with a person.
 
@@ -740,6 +795,7 @@ php tests/write-path.php /path/to/wordpress spoko-content-mcp.php
 php tests/inner-content.php /path/to/wordpress spoko-content-mcp.php
 php tests/agent-html.php /path/to/wordpress spoko-content-mcp.php
 php tests/create-draft.php /path/to/wordpress spoko-content-mcp.php
+php tests/create-term.php
 php tests/publishing.php /path/to/wordpress spoko-content-mcp.php
 php tests/hold-live-edits.php /path/to/wordpress spoko-content-mcp.php
 php tests/settings.php
@@ -757,6 +813,8 @@ byte, and keeps the wrapper HTML of the parents.
 `agent-html.php` runs WordPress's real kses and HTML API on agent markup: allowed and refused
 iframes, PDF objects and inline SVG. `create-draft.php` covers `create-draft`: the draft-only status,
 permissions, filtering, terms, the featured image, `source_key` duplicates and their lock, warnings.
+`create-term.php` covers `create-term`: registration, the switch and the taxonomy filter, the `edit_terms` check,
+creating, dry run, slashing, duplicates by slug and name, parents, a race with `wp_insert_term()` and Polylang.
 `publishing.php` covers the publish modes, `request-publish`, the review page's decisions (nonce,
 the approver's rights, the fingerprint, approve, schedule, send back), `publish-post`, dates, the
 queue, the link and image check and `check-links` with stubbed HTTP responses (status codes,
@@ -783,6 +841,14 @@ Passed on MariaDB 11.8 and MySQL 9.4 for 2.6.0. All exit 0 when everything passe
 
 ## Changelog
 
+- **Unreleased**: new tool `create-term`: an agent creates a category or tag when `create-draft` refuses one as
+  unknown (`unknown_term`). It needs the taxonomy's `edit_terms` (an Editor), returns the existing term instead of a
+  duplicate (`created: false`), takes `parent`, `description`, `dry_run` and Polylang `lang` / `translation_of`. On by
+  default; turn it off on the settings screen, with `SPOKO_CONTENT_MCP_CREATE_TERMS` or the filter
+  `spoko_content_mcp_create_terms`; `spoko_content_mcp_term_taxonomies` adds other taxonomies. The same name in a
+  second Polylang language gets the slug `<slug>-<lang>`; the term name is returned decoded (`Fish & Chips`); the
+  tool is marked idempotent. A `slug` that WordPress had to change comes back as a `slug_changed` warning, and
+  `create-draft` with `lang` now finds a term of that language by name or slug even without a translation pair.
 - **Unreleased**: media upload, off by default. `prepare-media-upload` returns a one-time PUT URL (10
   minutes, single use, token stored hashed) and `upload-media` turns the file sent there into a
   media-library attachment, so an agent can add a photo without it passing through the model. Images

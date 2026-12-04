@@ -9,6 +9,7 @@
       "php tests/updater.php",
       "php tests/media-upload.php",
       "php tests/settings.php",
+      "php tests/create-term.php",
       "php tests/media-usage.php",
       "php tests/link-images.php \"${WP_ROOT:?set WP_ROOT to a WordPress checkout}\" spoko-content-mcp.php",
       "php tests/replace-media.php \"${WP_ROOT:?set WP_ROOT to a WordPress checkout}\" spoko-content-mcp.php",

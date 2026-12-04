@@ -16,6 +16,7 @@ function add_action() {}
 function add_filter() {}
 function get_option( $name, $default = false ) { return $GLOBALS['options'][ $name ] ?? $default; }
 function is_admin() { return false; }
+function taxonomy_exists( $taxonomy ) { return in_array( $taxonomy, array( 'category', 'post_tag' ), true ); }
 function do_action() {}
 function esc_url( $u ) { return $u; }
 function wp_strip_all_tags( $s ) { return trim( strip_tags( $s ) ); }
@@ -423,6 +424,11 @@ $r      = create( array( 'categories' => array( 'News', 'Nope' ), 'tags' => arra
 check( 'unknown terms refused with the list', is_wp_error( $r ) && 'unknown_term' === $r->code && array( 'categories' => array( 'Nope' ), 'tags' => array( 'missing' ) ) === $r->data['unknown'] );
 $r = create( array( 'post_type' => 'page', 'categories' => array( 'News' ) ) );
 check( 'a page takes no categories', is_wp_error( $r ) && 'unknown_term' === $r->code );
+check( 'the unknown_term message points to create-term while it is on', false !== strpos( $r->message, 'create-term' ) );
+$GLOBALS['options'][ Spoko_Content_MCP::SETTINGS_OPTION ] = array( 'create_terms' => false );
+$r2 = create( array( 'categories' => array( 'Nope' ) ) );
+check( 'and does not once it is off', 'unknown_term' === $r2->code && false === strpos( $r2->message, 'create-term' ) );
+unset( $GLOBALS['options'][ Spoko_Content_MCP::SETTINGS_OPTION ] );
 $GLOBALS['caps'] = array( 'edit_posts' );
 $r = create( array( 'tags' => array( 'seo' ) ) );
 check( 'assigning needs assign_terms', is_wp_error( $r ) && 'cannot_assign_terms' === $r->code );
@@ -595,8 +601,22 @@ if ( true ) {
 	function pll_set_post_language( $id, $lang ) { $GLOBALS['languages'][ $id ] = $lang; }
 	function pll_is_translated_post_type( $type ) { return in_array( $type, array( 'post', 'page' ), true ); }
 	// Tags 10 (en) and 12 (pl) are translations of each other; 11 is English only; categories are not translated.
-	function pll_get_term_language( $id ) { return array( 10 => 'en', 11 => 'en', 12 => 'pl' )[ $id ] ?? false; }
-	function pll_get_term( $id, $lang ) { return array( 10 => array( 'en' => 10, 'pl' => 12 ), 11 => array( 'en' => 11 ), 12 => array( 'en' => 10, 'pl' => 12 ) )[ $id ][ $lang ] ?? false; }
+	// Terms 51/52 (tag), 53/54 (tag with &) and 60/61 (category) have the same name in en and pl and are NOT paired:
+	// what create-term makes without translation_of. 62/63 are the same, paired.
+	function pll_get_term_language( $id ) { return array( 10 => 'en', 11 => 'en', 12 => 'pl', 51 => 'en', 52 => 'pl', 53 => 'en', 54 => 'pl', 60 => 'en', 61 => 'pl', 62 => 'en', 63 => 'pl' )[ $id ] ?? false; }
+	function pll_get_term( $id, $lang ) { return array( 10 => array( 'en' => 10, 'pl' => 12 ), 11 => array( 'en' => 11 ), 12 => array( 'en' => 10, 'pl' => 12 ), 51 => array( 'en' => 51 ), 52 => array( 'pl' => 52 ), 53 => array( 'en' => 53 ), 54 => array( 'pl' => 54 ), 60 => array( 'en' => 60 ), 61 => array( 'pl' => 61 ), 62 => array( 'en' => 62, 'pl' => 63 ), 63 => array( 'en' => 62, 'pl' => 63 ) )[ $id ][ $lang ] ?? false; }
+	// As core's get_terms( slug | name, lang, fields ids ): a name is compared as stored (& as &amp;), case-insensitively.
+	function get_terms( $args ) {
+		$GLOBALS['get_terms_calls'][] = $args;
+		$ids = array();
+		foreach ( $GLOBALS['terms'][ $args['taxonomy'] ] as $row ) {
+			$hit = isset( $args['slug'] ) ? $row[2] === $args['slug'] : 0 === strcasecmp( $row[1], preg_replace( '/&(?!#?\w+;)/', '&amp;', $args['name'] ) );
+			if ( $hit && pll_get_term_language( $row[0] ) === $args['lang'] ) {
+				$ids[] = $row[0];
+			}
+		}
+		return $ids;
+	}
 	function pll_get_post_language( $id ) { return $GLOBALS['languages'][ $id ] ?? false; }
 	// Translation groups: post ID => group (language => post ID), shared by every post of the group.
 	function pll_get_post_translations( $id ) { return $GLOBALS['groups'][ $id ] ?? ( isset( $GLOBALS['languages'][ $id ] ) ? array( $GLOBALS['languages'][ $id ] => $id ) : array() ); }
@@ -608,6 +628,14 @@ if ( true ) {
 		return $group;
 	}
 }
+$GLOBALS['terms']['post_tag'][] = array( 51, 'Golf IV test', 'golf-iv-test' );
+$GLOBALS['terms']['post_tag'][] = array( 52, 'Golf IV test', 'golf-iv-test-pl' );
+$GLOBALS['terms']['post_tag'][] = array( 53, 'Fish &amp; Chips', 'fish-chips' );
+$GLOBALS['terms']['post_tag'][] = array( 54, 'Fish &amp; Chips', 'fish-chips-pl' );
+$GLOBALS['terms']['post_tag'][] = array( 62, 'Polo test', 'polo-test' );
+$GLOBALS['terms']['post_tag'][] = array( 63, 'Polo test', 'polo-test-pl' );
+$GLOBALS['terms']['category'][] = array( 60, 'Silnik test', 'silnik-test' );
+$GLOBALS['terms']['category'][] = array( 61, 'Silnik test', 'silnik-test-pl' );
 $before = inserted_count();
 $r      = create( array( 'lang' => 'de' ) );
 check( 'an unknown language is refused', is_wp_error( $r ) && 'unknown_language' === $r->code && $before === inserted_count() );
@@ -617,6 +645,29 @@ check( 'a tag is taken in the draft language; untranslated categories stay', arr
 $before = inserted_count();
 $r      = create( array( 'lang' => 'pl', 'tags' => array( '2024' ) ) );
 check( 'a tag with no translation in that language is unknown', is_wp_error( $r ) && 'unknown_term' === $r->code && $before === inserted_count() );
+// Same name in two languages, no pair: the term of the draft's language is found by name (create-term without translation_of).
+$r = create( array( 'lang' => 'pl', 'tags' => array( 'Golf IV test' ) ) );
+check( 'an unpaired tag of the draft language is found by name', array( 52 ) === $r['tags'] );
+$r = create( array( 'lang' => 'en', 'tags' => array( 'Golf IV test' ) ) );
+check( 'and the English draft gets the English one', array( 51 ) === $r['tags'] );
+$r = create( array( 'lang' => 'pl', 'tags' => array( 'golf-iv-test' ) ) );
+check( 'the slug of an English tag with no Polish translation stays unknown (never the English tag itself)', is_wp_error( $r ) && 'unknown_term' === $r->code );
+$r = create( array( 'lang' => 'pl', 'tags' => array( 'golf-iv-test-pl', 52, '52' ) ) );
+check( 'by slug of the Polish term, by ID and by ID as a string still work', array( 52 ) === $r['tags'] );
+$r = create( array( 'lang' => 'pl', 'tags' => array( 'Fish & Chips' ) ) );
+check( 'a name with & is found among the Polish tags (stored as &amp;)', array( 54 ) === $r['tags'] );
+$r = create( array( 'lang' => 'pl', 'categories' => array( 'Silnik test' ) ) );
+check( 'an unpaired category of the draft language is found by name', array( 61 ) === $r['categories'] );
+$r = create( array( 'lang' => 'pl', 'tags' => array( 'Polo test' ), 'categories' => array( 'silnik-test-pl' ) ) );
+check( 'a paired tag still resolves to its Polish twin; a category by slug', array( 63 ) === $r['tags'] && array( 61 ) === $r['categories'] );
+$r = create( array( 'lang' => 'pl', 'tags' => array( 'polo-test' ) ) );
+check( 'the English slug of a paired tag gives its Polish translation', array( 63 ) === $r['tags'] );
+$before = inserted_count();
+$r      = create( array( 'lang' => 'pl', 'tags' => array( 'Golf IV missing' ) ) );
+check( 'a name no term has in any language is still unknown', is_wp_error( $r ) && 'unknown_term' === $r->code && $before === inserted_count() );
+$GLOBALS['get_terms_calls'] = array();
+$r                          = create( array( 'tags' => array( 'Golf IV test' ) ) );
+check( 'without lang no language search runs and the first match (English) is used', array( 51 ) === $r['tags'] && array() === $GLOBALS['get_terms_calls'] );
 $r = create( array( 'lang' => 'pl' ) );
 check( 'the language is set on the draft', 'pl' === ( $GLOBALS['languages'][ $r['post_id'] ] ?? null ) && 'pl' === $r['lang'] && array() === $r['warnings'] );
 $r = create( array( 'post_type' => 'case_study', 'lang' => 'pl' ) );

@@ -115,6 +115,15 @@ final class Spoko_Content_MCP_Settings {
 						'info'
 					);
 				}
+			} elseif ( 'create_terms' === $key ) {
+				$output[ $key ] = ! empty( $input[ $key ] );
+				if ( Spoko_Content_MCP::setting( $key ) !== $output[ $key ] ) {
+					self::notice(
+						'restart_client_terms',
+						__( 'create-term was turned on or off. MCP clients read the tool list when they start, so restart them to see the change.', 'spoko-content-mcp' ),
+						'info'
+					);
+				}
 			} elseif ( 'hold_live_edits' === $key ) {
 				$output[ $key ] = ! empty( $input[ $key ] );
 				if ( Spoko_Content_MCP::setting( $key ) !== $output[ $key ] ) {
@@ -296,6 +305,17 @@ final class Spoko_Content_MCP_Settings {
 								<?php esc_html_e( 'Let agents create new posts and pages as drafts (create-draft). Drafts are never published by the plugin.', 'spoko-content-mcp' ); ?>
 							</label>
 							<?php self::render_lock_note( 'create_drafts' ); ?>
+						</td>
+					</tr>
+					<tr>
+						<th scope="row"><?php esc_html_e( 'Categories and tags', 'spoko-content-mcp' ); ?></th>
+						<td>
+							<?php $locked = Spoko_Content_MCP::setting_locked( 'create_terms' ); ?>
+							<label>
+								<input type="checkbox" name="<?php echo esc_attr( $option ); ?>[create_terms]" value="1" <?php checked( Spoko_Content_MCP::setting( 'create_terms' ) ); ?> <?php disabled( $locked ); ?>>
+								<?php esc_html_e( 'Let agents create categories and tags (create-term). It changes the structure of the site, so the account needs the right to create terms (an Editor, not an Author or Contributor); a term that already exists is returned, not duplicated.', 'spoko-content-mcp' ); ?>
+							</label>
+							<?php self::render_lock_note( 'create_terms' ); ?>
 						</td>
 					</tr>
 					<tr>

@@ -23,6 +23,7 @@ function add_filter() {}
 function plugin_basename( $f ) { return 'spoko-content-mcp/spoko-content-mcp.php'; }
 function get_option( $name, $default = false ) { return $GLOBALS['options'][ $name ] ?? $default; }
 function is_admin() { return false; }
+function taxonomy_exists( $taxonomy ) { return in_array( $taxonomy, array( 'category', 'post_tag' ), true ); }
 function __( $s ) { return $s; }
 function wp_json_encode( $d, $o = 0 ) { return json_encode( $d, $o ); }
 function is_wp_error( $x ) { return $x instanceof WP_Error; }

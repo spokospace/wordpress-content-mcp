@@ -38,6 +38,8 @@ if ( 'drafts_off' === $constant ) {
 	define( 'SPOKO_CONTENT_MCP_MEDIA_BASE', 'https://const.example.com/img' );
 } elseif ( 'publish' === $constant ) {
 	define( 'SPOKO_CONTENT_MCP_PUBLISH', 'off' );
+} elseif ( 'terms_off' === $constant ) {
+	define( 'SPOKO_CONTENT_MCP_CREATE_TERMS', false );
 }
 
 require dirname( __DIR__ ) . '/spoko-content-mcp.php';
@@ -62,6 +64,14 @@ if ( 'drafts_off' === $constant ) {
 	check( 'the constant beats a saved option', false === Spoko_Content_MCP::setting( 'create_drafts' ) );
 	$out = Spoko_Content_MCP_Settings::sanitize( array( 'media_base' => '' ) );
 	check( 'a locked field keeps what was saved, though the disabled checkbox is not posted', true === $out['create_drafts'] );
+	echo "\n$pass passed, $fail failed\n";
+	exit( $fail ? 1 : 0 );
+}
+if ( 'terms_off' === $constant ) {
+	$GLOBALS['options'][ $opt ] = array( 'create_terms' => true );
+	check( 'the create-term constant beats a saved option', false === Spoko_Content_MCP::setting( 'create_terms' ) );
+	$out = Spoko_Content_MCP_Settings::sanitize( array( 'media_base' => '' ) );
+	check( 'a locked create-term keeps what was saved', true === $out['create_terms'] );
 	echo "\n$pass passed, $fail failed\n";
 	exit( $fail ? 1 : 0 );
 }
@@ -119,18 +129,18 @@ $out = Spoko_Content_MCP_Settings::sanitize(
 		'evil'          => '<script>',
 	)
 );
-check( 'only known keys are stored', array( 'create_drafts', 'media_base', 'publish_mode', 'hold_live_edits', 'media_upload' ) === array_keys( $out ) );
+check( 'only known keys are stored', array( 'create_drafts', 'create_terms', 'media_base', 'publish_mode', 'hold_live_edits', 'media_upload' ) === array_keys( $out ) );
 check( 'the checkbox becomes true', true === $out['create_drafts'] );
 check( 'the media base is trimmed, without a trailing slash', 'https://example.com/images' === $out['media_base'] );
 $out = Spoko_Content_MCP_Settings::sanitize( array() );
 check( 'an unticked checkbox turns create-draft off', false === $out['create_drafts'] );
 check( 'turning create-draft off asks to restart the client', in_array( 'restart_client', $GLOBALS['errors'], true ) );
 $GLOBALS['errors']          = array();
-$GLOBALS['options'][ $opt ] = array( 'create_drafts' => true );
-Spoko_Content_MCP_Settings::sanitize( array( 'create_drafts' => '1' ) );
+$GLOBALS['options'][ $opt ] = array( 'create_drafts' => true, 'create_terms' => true );
+Spoko_Content_MCP_Settings::sanitize( array( 'create_drafts' => '1', 'create_terms' => '1' ) );
 check( 'saving without a change asks for no restart', array() === $GLOBALS['errors'] );
-// create_drafts saved as off, so the media cases below (no checkbox posted) change nothing else.
-$GLOBALS['options'][ $opt ] = array( 'create_drafts' => false, 'media_base' => 'https://old.example.com' );
+// create_drafts and create_terms saved as off, so the media cases below (no checkbox posted) change nothing else.
+$GLOBALS['options'][ $opt ] = array( 'create_drafts' => false, 'create_terms' => false, 'media_base' => 'https://old.example.com' );
 check( 'an empty media base clears it', '' === $out['media_base'] );
 $GLOBALS['errors'] = array();
 $out = Spoko_Content_MCP_Settings::sanitize( array( 'media_base' => 'javascript:alert(1)' ) );
@@ -141,7 +151,7 @@ check( 'a media base without a host is refused', 'https://old.example.com' === $
 Spoko_Content_MCP_Settings::sanitize( array( 'media_base' => 'https://' ) );
 check( 'a second sanitizer run on the same save adds no second notice', array( 'bad_media_base' ) === $GLOBALS['errors'] );
 $out = Spoko_Content_MCP_Settings::sanitize( 'not an array' );
-check( 'a non-array post is treated as empty', array( 'create_drafts' => false, 'media_base' => '', 'publish_mode' => 'approval', 'hold_live_edits' => false, 'media_upload' => false ) === $out );
+check( 'a non-array post is treated as empty', array( 'create_drafts' => false, 'create_terms' => false, 'media_base' => '', 'publish_mode' => 'approval', 'hold_live_edits' => false, 'media_upload' => false ) === $out );
 $out = Spoko_Content_MCP_Settings::sanitize( array( 'hold_live_edits' => '1' ) );
 check( 'hold_live_edits: a ticked box is stored as true', true === $out['hold_live_edits'] );
 check( 'media_upload is off by default', false === Spoko_Content_MCP::setting( 'media_upload' ) && false === Spoko_Content_MCP::media_upload_enabled() );
@@ -153,6 +163,26 @@ $GLOBALS['filters']['spoko_content_mcp_media_upload'] = function ( $on ) { retur
 check( 'media_upload: the filter has the last word', false === Spoko_Content_MCP::media_upload_enabled() );
 unset( $GLOBALS['filters']['spoko_content_mcp_media_upload'] );
 $GLOBALS['options'] = array();
+
+// create-term.
+$terms_on = new ReflectionMethod( 'Spoko_Content_MCP', 'create_terms_enabled' );
+if ( PHP_VERSION_ID < 80100 ) {
+	$terms_on->setAccessible( true );
+}
+check( 'create-term is on by default', true === Spoko_Content_MCP::setting( 'create_terms' ) && true === $terms_on->invoke( null ) );
+$GLOBALS['options'][ $opt ] = array( 'create_terms' => false );
+check( 'create-term follows the saved option', false === $terms_on->invoke( null ) );
+$GLOBALS['filters']['spoko_content_mcp_create_terms'] = function ( $on ) { return true; };
+check( 'create-term: the filter has the last word', true === $terms_on->invoke( null ) );
+$GLOBALS['filters'] = array();
+$GLOBALS['errors']  = array();
+$out = Spoko_Content_MCP_Settings::sanitize( array() );
+check( 'an unticked box keeps create-term off, with no restart notice', false === $out['create_terms'] && ! in_array( 'restart_client_terms', $GLOBALS['errors'], true ) );
+$GLOBALS['options'][ $opt ] = array( 'create_terms' => true );
+$out = Spoko_Content_MCP_Settings::sanitize( array() );
+check( 'turning create-term off asks to restart the client', false === $out['create_terms'] && in_array( 'restart_client_terms', $GLOBALS['errors'], true ) );
+$GLOBALS['options'] = array();
+$GLOBALS['errors']  = array();
 
 // Publish mode.
 $GLOBALS['options'][ $opt ] = array();
@@ -190,7 +220,7 @@ check( 'in direct mode publishing is not flagged', 2 === count( Spoko_Content_MC
 $GLOBALS['options'][ $opt ] = array();
 
 // The constants, each in its own process.
-foreach ( array( 'drafts_off', 'media', 'publish' ) as $case ) {
+foreach ( array( 'drafts_off', 'media', 'publish', 'terms_off' ) as $case ) {
 	$cmd = sprintf( '%s %s', escapeshellarg( PHP_BINARY ), escapeshellarg( __FILE__ ) );
 	putenv( "SPOKO_TEST_CONSTANT=$case" );
 	exec( $cmd, $lines, $code );
