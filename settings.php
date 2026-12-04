@@ -124,6 +124,15 @@ final class Spoko_Content_MCP_Settings {
 						'info'
 					);
 				}
+			} elseif ( 'media_upload' === $key ) {
+				$output[ $key ] = ! empty( $input[ $key ] );
+				if ( Spoko_Content_MCP::setting( $key ) !== $output[ $key ] ) {
+					self::notice(
+						'restart_client_upload',
+						__( 'Media upload was turned on or off, which adds or removes prepare-media-upload and upload-media. Restart MCP clients to see the change.', 'spoko-content-mcp' ),
+						'info'
+					);
+				}
 			} elseif ( 'media_base' === $key ) {
 				$output[ $key ] = self::sanitize_media_base( $input[ $key ] ?? '', (string) ( $previous[ $key ] ?? '' ) );
 			} elseif ( 'publish_mode' === $key ) {
@@ -311,6 +320,16 @@ final class Spoko_Content_MCP_Settings {
 
 				<h2><?php esc_html_e( 'Media', 'spoko-content-mcp' ); ?></h2>
 				<table class="form-table" role="presentation">
+					<tr>
+						<th scope="row"><?php esc_html_e( 'Upload', 'spoko-content-mcp' ); ?></th>
+						<td>
+							<label>
+								<input type="checkbox" name="<?php echo esc_attr( $option ); ?>[media_upload]" value="1" <?php checked( Spoko_Content_MCP::setting( 'media_upload' ) ); ?> <?php disabled( Spoko_Content_MCP::setting_locked( 'media_upload' ) ); ?>>
+								<?php esc_html_e( 'Let agents add images to the media library (prepare-media-upload, upload-media). The agent gets a one-time URL, valid for ten minutes, and sends the file to it; only JPEG, PNG, GIF, WebP and AVIF up to 20 MB are accepted, and the account needs the upload_files capability.', 'spoko-content-mcp' ); ?>
+							</label>
+							<?php self::render_lock_note( 'media_upload' ); ?>
+						</td>
+					</tr>
 					<tr>
 						<th scope="row"><label for="spoko-content-mcp-media-base"><?php esc_html_e( 'Public media address', 'spoko-content-mcp' ); ?></label></th>
 						<td>

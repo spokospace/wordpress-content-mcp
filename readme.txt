@@ -32,6 +32,7 @@ An agent that rewrites a whole post to change one paragraph can break blocks it 
 * `check-links`: check the links and images of one post, including links to other sites.
 * `find-media`: search the media library by title or file name.
 * `find-media-usage`: for up to 100 attachments, every place that uses their files or IDs: the content of posts of any status (drafts and private posts included), featured images, post meta, widgets, theme mods and the site icon.
+* `prepare-media-upload` and `upload-media` (off by default, see "Media upload" below): add an image to the media library without it passing through the model.
 * `delete-media`: permanently delete up to 100 attachments and their files, skipping every one that is still used somewhere.
 * `replace-block`, `insert-blocks`, `delete-block`, `move-blocks`, `unwrap-block`: edit blocks by path.
 * `link-images`: link every unlinked image of a post to its full-size file, so a lightbox can open it.
@@ -71,6 +72,10 @@ Both tools take a date (ISO 8601, in the site's time zone unless it has an offse
 = Edits to published posts =
 
 Off by default. With it on (Settings > Spoko Content Editor, or `define( 'SPOKO_CONTENT_MCP_HOLD_LIVE_EDITS', true );`, or the `spoko_content_mcp_hold_live_edits` filter), an agent's edit to a published, private or scheduled post does not change the post. The change is stored next to it and the tool answers `held: true` with a review link and a preview link. The agent keeps working on the held version: reads return it and its content hash, and further edits stack on it. A person opens Posts > Agent requests, sees the diff against the published content, and approves (the post is saved under that person's account, with a revision), sends the edit back with a comment, or discards it. If someone changed the published post in the meantime, approving needs an extra tick, so that change is never replaced silently. While edits are held, a Contributor account can propose edits to published posts; it cannot change them through the REST API, so nothing it writes goes live without a person.
+
+= Media upload =
+
+Off by default. Turn it on under Settings > Spoko Content Editor > Media (or with `define( 'SPOKO_CONTENT_MCP_MEDIA_UPLOAD', true );`, or the `spoko_content_mcp_media_upload` filter) and restart the MCP client. `prepare-media-upload` gives the agent a one-time URL, valid for ten minutes; the agent sends the file to it from its own machine with an HTTP PUT (for example `curl -T photo.jpg URL`), so the image never passes through the model; `upload-media` then adds it to the media library with title, alt text, caption and description, and returns the attachment ID, URLs and sizes. The URL's token is stored hashed, works once and belongs to the account that asked for it. Only JPEG, PNG, GIF, WebP and AVIF up to 20 MB (`spoko_content_mcp_media_upload_max_bytes` changes the limit) are accepted, checked by name and content; SVG is refused. Files wait in a protected folder inside the uploads directory until `upload-media` or expiry; on nginx, deny that folder (`spoko-content-mcp-tmp`) in the server configuration. Both tools need `upload_files`.
 
 = HTML filtering =
 
@@ -150,6 +155,9 @@ The tools work on block content. Classic (freeform) content is reported as such 
 7. The end of the list of tools an agent gets, the public media address for headless sites, and the accounts with an application password, with what each can also do through the REST API.
 
 == Changelog ==
+
+= Unreleased =
+* New, off by default: media upload. `prepare-media-upload` returns a one-time PUT URL (10 minutes, single use, token stored hashed) and `upload-media` turns the file sent there into a media-library attachment, so an agent can add a photo without it passing through the model. Images only (JPEG, PNG, GIF, WebP, AVIF; no SVG), 20 MB by default. Turn it on with Settings > Spoko Content Editor, `SPOKO_CONTENT_MCP_MEDIA_UPLOAD` or the `spoko_content_mcp_media_upload` filter.
 
 = 2.7.2 =
 * GitHub build only: the "View details" popup on the Plugins screen shows the plugin's WordPress.org page (banner, description, FAQ, screenshots, ratings) with the GitHub release's version and package. The WordPress.org build has no self-updater and does not change.
