@@ -107,10 +107,6 @@ check( 'a corrupted option falls back to the defaults', true === Spoko_Content_M
 // The filters keep the last word (create_drafts_enabled and public_media_base are private).
 $enabled = new ReflectionMethod( 'Spoko_Content_MCP', 'create_drafts_enabled' );
 $base    = new ReflectionMethod( 'Spoko_Content_MCP', 'public_media_base' );
-if ( PHP_VERSION_ID < 80100 ) {
-	$enabled->setAccessible( true );
-	$base->setAccessible( true );
-}
 $GLOBALS['options'][ $opt ] = array( 'create_drafts' => false, 'media_base' => 'https://example.com/images/' );
 check( 'create-draft follows the saved option', false === $enabled->invoke( null ) );
 check( 'the media base loses its trailing slash', 'https://example.com/images' === $base->invoke( null ) );
@@ -166,9 +162,6 @@ $GLOBALS['options'] = array();
 
 // create-term.
 $terms_on = new ReflectionMethod( 'Spoko_Content_MCP', 'create_terms_enabled' );
-if ( PHP_VERSION_ID < 80100 ) {
-	$terms_on->setAccessible( true );
-}
 check( 'create-term is on by default', true === Spoko_Content_MCP::setting( 'create_terms' ) && true === $terms_on->invoke( null ) );
 $GLOBALS['options'][ $opt ] = array( 'create_terms' => false );
 check( 'create-term follows the saved option', false === $terms_on->invoke( null ) );

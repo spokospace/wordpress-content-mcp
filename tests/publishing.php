@@ -249,9 +249,6 @@ function check( $name, $ok ) {
 }
 function abilities() {
 	$m = new ReflectionMethod( 'Spoko_Content_MCP', 'abilities' );
-	if ( PHP_VERSION_ID < 80100 ) {
-		$m->setAccessible( true );
-	}
 	return $m->invoke( null );
 }
 function code( $r ) {
@@ -656,9 +653,6 @@ $GLOBALS['filters'] = array();
 
 // The time budget: one round fits, the rest is unchecked (budget).
 $budget = new ReflectionProperty( 'Spoko_Content_MCP_Links', 'http_budget' );
-if ( PHP_VERSION_ID < 80100 ) {
-	$budget->setAccessible( true );
-}
 $budget->setValue( null, Spoko_Content_MCP_Links::HTTP_TIMEOUT + 0.2 );
 $GLOBALS['http_delay'] = 0.3;
 $hrefs = '';

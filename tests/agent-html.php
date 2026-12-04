@@ -58,9 +58,6 @@ function check( $name, $ok ) {
 function filter_as( $markup, $unfiltered_html = true ) {
 	$GLOBALS['unfiltered_html'] = $unfiltered_html;
 	$m = new ReflectionMethod( 'Spoko_Content_MCP', 'filter_agent_markup' );
-	if ( PHP_VERSION_ID < 80100 ) {
-		$m->setAccessible( true );
-	}
 	return $m->invoke( null, $markup, new WP_Post() );
 }
 
