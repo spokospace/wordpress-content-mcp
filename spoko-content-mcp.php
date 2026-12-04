@@ -661,12 +661,12 @@ final class Spoko_Content_MCP {
 		);
 
 		// Without a post type there is nothing to create, and an empty enum is not a usable schema.
+		$terms = array(
+			'type'     => 'array',
+			'items'    => array( 'type' => array( 'string', 'integer' ) ),
+			'maxItems' => 50,
+		);
 		if ( $post_types && self::create_drafts_enabled() ) {
-			$terms                                   = array(
-				'type'     => 'array',
-				'items'    => array( 'type' => array( 'string', 'integer' ) ),
-				'maxItems' => 50,
-			);
 			$abilities['spoko-content/create-draft'] = array(
 				'label'               => 'Create draft',
 				'description'         => 'Create a new post, page or custom post type entry as a DRAFT from block markup. It never publishes: a person reviews and publishes the draft in WordPress. To turn a Markdown file into a draft, convert the body to block markup first (core/paragraph, core/heading, core/list with core/list-item inner blocks, core/quote, core/code with escaped content, core/table, core/image, core/separator) and map the front matter to the fields: title, slug, excerpt (or description), categories, tags, featured_media (an attachment ID from find-media), lang. Front matter keys such as date, draft, author or layout have no field and are ignored. Images must already be in the media library (find-media). Send source_key (e.g. the file path) so a retried call does not create a second draft. The response has content_hash for further edits with the block tools, and edit_link and preview_link for the person.',
@@ -727,6 +727,52 @@ final class Spoko_Content_MCP {
 				'execute_callback'    => array( __CLASS__, 'create_draft' ),
 				'permission_callback' => array( __CLASS__, 'can_create_input_post' ),
 				'meta'                => array( 'annotations' => self::write( false ) ),
+			);
+		}
+
+		// Not tied to the create-draft switch: it edits a draft that exists, with no more power than the block tools.
+		if ( $post_types ) {
+			$abilities['spoko-content/update-draft'] = array(
+				'label'               => 'Update a draft',
+				'description'         => 'Change the title, slug, excerpt, categories, tags or featured image of a DRAFT (a post, page or custom post type entry with status draft). Send only the fields to change; the others stay as they are. Categories and tags are the complete new list, as existing terms by name, slug or ID (unknown_term otherwise; create-term makes new ones when it is on): [] removes them all (a post is then back in the default category). featured_media is an attachment ID from find-media, 0 removes the image; slug "" lets WordPress make it from the title when the draft is published. The content is not touched: use the block tools for it. expected_hash is the content_hash of your latest read and guards the content only, so a change made to the title or terms in the meantime is overwritten; the response has previous and current values of every field sent, so a change can be undone with another call (the content revision is in revision_id). Published, pending, scheduled and private posts are refused (not_a_draft), and so is a post with an edit held for approval. Run with dry_run first.',
+				'input_schema'        => array(
+					'type'                 => 'object',
+					'properties'           => array(
+						'post_id'        => $post_id,
+						'expected_hash'  => array(
+							'type'        => 'string',
+							'description' => 'content_hash from the latest read of this draft (get-outline or get-blocks). The write is refused if the content changed since.',
+						),
+						'title'          => array(
+							'type'      => 'string',
+							'minLength' => 1,
+							'maxLength' => 300,
+						),
+						'slug'           => array(
+							'type'        => 'string',
+							'description' => 'URL part; "" removes it, so WordPress makes it from the title on publish.',
+							'maxLength'   => 200,
+						),
+						'excerpt'        => array(
+							'type'      => 'string',
+							'maxLength' => 1000,
+						),
+						'categories'     => array_merge( $terms, array( 'description' => 'The complete list of categories (replaces the current one): existing categories by name, slug or ID. [] removes them all.' ) ),
+						'tags'           => array_merge( $terms, array( 'description' => 'The complete list of tags (replaces the current one): existing tags by name, slug or ID. [] removes them all.' ) ),
+						'featured_media' => array(
+							'type'        => 'integer',
+							'description' => 'Attachment ID of an image from the media library, or 0 to remove the featured image.',
+							'minimum'     => 0,
+						),
+						'dry_run'        => $dry_run,
+					),
+					'required'             => array( 'post_id', 'expected_hash' ),
+					// No status, date, author or content: the status stays draft and the content has its own tools.
+					'additionalProperties' => false,
+				),
+				'execute_callback'    => array( __CLASS__, 'update_draft' ),
+				'permission_callback' => array( __CLASS__, 'can_update_input_draft' ),
+				'meta'                => array( 'annotations' => self::write( false, true ) ),
 			);
 		}
 
@@ -967,6 +1013,18 @@ final class Spoko_Content_MCP {
 		$type   = self::draft_type( (array) $input );
 		$object = in_array( $type, self::post_types(), true ) ? get_post_type_object( $type ) : null;
 		return $object && current_user_can( $object->cap->create_posts );
+	}
+
+	/**
+	 * Permission check for update-draft: edit_post on that post. Unlike the block tools it does not accept the right
+	 * to propose a held edit: a post with a held edit is refused.
+	 *
+	 * @param array $input Ability input.
+	 * @return bool
+	 */
+	public static function can_update_input_draft( $input = array() ): bool {
+		$post_id = isset( $input['post_id'] ) ? (int) $input['post_id'] : 0;
+		return $post_id > 0 && current_user_can( 'edit_post', $post_id );
 	}
 
 	/**
@@ -2606,6 +2664,239 @@ final class Spoko_Content_MCP {
 				) + $result;
 			}
 		);
+	}
+
+	/**
+	 * update-draft: changes the title, slug, excerpt, categories, tags or featured image of a draft and nothing
+	 * else. Every check runs before the first write, so a refused call changes nothing. The post is read again under
+	 * its write lock, which also checks expected_hash (the content only).
+	 *
+	 * @param array $input Ability input.
+	 * @return array|WP_Error
+	 */
+	public static function update_draft( $input = array() ) {
+		$fields = array_intersect_key( $input, array_flip( array( 'title', 'slug', 'excerpt', 'categories', 'tags', 'featured_media' ) ) );
+		if ( ! $fields ) {
+			return new WP_Error( 'nothing_to_update', 'Send at least one of title, slug, excerpt, categories, tags or featured_media.' );
+		}
+		$dry_run = ! empty( $input['dry_run'] );
+		return self::locked_write(
+			$input,
+			static function ( $post, bool $held ) use ( $input, $fields, $dry_run ) {
+				if ( $held || null !== Spoko_Content_MCP_Held::get( $post->ID ) ) {
+					return new WP_Error( 'held_edit', 'This post has an edit held for approval. A person decides it on the review page (or discard-held-edit throws it away) before its fields can be changed.' );
+				}
+				if ( 'draft' !== $post->post_status ) {
+					return new WP_Error( 'not_a_draft', sprintf( 'Post %d has status "%s": update-draft changes drafts only. A pending post goes back to draft in WordPress first, and a published post is edited with the block tools.', $post->ID, $post->post_status ) );
+				}
+				$type     = $post->post_type;
+				$warnings = array();
+				$previous = array();
+				$current  = array();
+				$update   = array( 'ID' => $post->ID );
+
+				if ( isset( $fields['title'] ) ) {
+					$title = trim( wp_strip_all_tags( (string) $fields['title'] ) );
+					if ( '' === $title ) {
+						return new WP_Error( 'no_title', 'The title is empty.' );
+					}
+					$previous['title'] = (string) $post->post_title;
+					$current['title']  = $title;
+					if ( $title !== $previous['title'] ) {
+						$update['post_title'] = $title;
+					}
+				}
+				if ( isset( $fields['excerpt'] ) ) {
+					$previous['excerpt'] = (string) $post->post_excerpt;
+					$current['excerpt']  = trim( wp_strip_all_tags( (string) $fields['excerpt'] ) );
+					if ( $current['excerpt'] !== $previous['excerpt'] ) {
+						$update['post_excerpt'] = $current['excerpt'];
+					}
+				}
+				if ( isset( $fields['slug'] ) ) {
+					$slug = sanitize_title( (string) $fields['slug'] );
+					if ( '' === $slug && '' !== trim( (string) $fields['slug'] ) ) {
+						return new WP_Error( 'bad_slug', 'The slug has no characters a URL can use. Send letters, digits or hyphens, or "" to remove it.' );
+					}
+					$previous['slug'] = (string) $post->post_name;
+					$current['slug']  = $slug;
+					if ( $slug !== $previous['slug'] ) {
+						$update['post_name'] = $slug;
+						// WordPress makes a draft's slug unique only when it is published: say so now.
+						$taken = '' === $slug ? null : self::find_one_post(
+							array(
+								'name'         => $slug,
+								'post_type'    => $type,
+								'post__not_in' => array( $post->ID ),
+								'fields'       => 'ids',
+							)
+						);
+						if ( $taken ) {
+							$warnings[] = array(
+								'code'    => 'slug_taken',
+								'post_id' => (int) $taken,
+								'message' => sprintf( 'Post %d already uses this slug; WordPress adds a suffix when the draft is published.', (int) $taken ),
+							);
+						}
+					}
+				}
+
+				// Terms in the language of this post (Polylang); the other translations of it are not touched.
+				$lang    = function_exists( 'pll_get_post_language' ) ? (string) pll_get_post_language( $post->ID ) : '';
+				$sent    = array();
+				$clear   = array();
+				$by_name = array(
+					'categories' => 'category',
+					'tags'       => 'post_tag',
+				);
+				foreach ( $by_name as $field => $taxonomy ) {
+					if ( ! isset( $fields[ $field ] ) ) {
+						continue;
+					}
+					if ( $fields[ $field ] ) {
+						$sent[ $field ] = $fields[ $field ];
+					} elseif ( is_object_in_taxonomy( $type, $taxonomy ) ) {
+						// Removing every term needs the same right as adding one (a post type without the taxonomy has none).
+						$object = get_taxonomy( $taxonomy );
+						if ( $object && ! current_user_can( $object->cap->assign_terms ) ) {
+							return new WP_Error( 'cannot_assign_terms', sprintf( 'You are not allowed to assign %s.', $field ) );
+						}
+						$clear[ $field ] = true;
+					}
+				}
+				// All the fields at once, so unknown_term names every term that is missing.
+				$resolved = $sent ? self::resolve_draft_terms( $type, $sent, $lang ) : array();
+				if ( is_wp_error( $resolved ) ) {
+					return $resolved;
+				}
+				$terms = array();
+				foreach ( $by_name as $field => $taxonomy ) {
+					if ( ! isset( $sent[ $field ] ) && ! isset( $clear[ $field ] ) ) {
+						continue;
+					}
+					$old = self::post_term_ids( $post->ID, $taxonomy );
+					$new = $resolved[ $taxonomy ] ?? array();
+					sort( $new );
+					$previous[ $field ] = $old;
+					$current[ $field ]  = $new;
+					if ( $new !== $old ) {
+						$terms[ $taxonomy ] = $new;
+					}
+				}
+
+				if ( isset( $fields['featured_media'] ) ) {
+					$media = (int) $fields['featured_media'];
+					if ( $media ) {
+						$bad = self::check_featured_media( $media, $type );
+						if ( $bad ) {
+							return $bad;
+						}
+					}
+					$previous['featured_media'] = (int) get_post_thumbnail_id( $post->ID );
+					$current['featured_media']  = $media;
+				}
+				$thumbnail = isset( $fields['featured_media'] ) && $previous['featured_media'] !== $current['featured_media'];
+
+				$changed = array();
+				foreach ( $current as $field => $value ) {
+					if ( $value !== $previous[ $field ] ) {
+						$changed[] = $field;
+					}
+				}
+				$result = array(
+					'post_id'      => $post->ID,
+					'changed'      => $changed,
+					'previous'     => $previous,
+					'current'      => $current,
+					'content_hash' => self::hash( (string) $post->post_content ),
+					'revision_id'  => null,
+					'warnings'     => $warnings,
+				);
+				if ( $dry_run || ! $changed ) {
+					return array(
+						'dry_run' => $dry_run,
+						'saved'   => false,
+					) + $result;
+				}
+
+				$lost = self::check_lock();
+				if ( $lost ) {
+					return $lost;
+				}
+				$before = self::latest_revision_id( $post->ID );
+				if ( count( $update ) > 1 ) {
+					$saved = wp_update_post( wp_slash( $update ), true );
+					if ( is_wp_error( $saved ) ) {
+						return $saved;
+					}
+				}
+				foreach ( $terms as $taxonomy => $ids ) {
+					if ( 'category' === $taxonomy ) {
+						wp_set_post_categories( $post->ID, $ids ); // An empty list gives the default category.
+					} else {
+						wp_set_post_terms( $post->ID, $ids, $taxonomy ); // IDs, so no term is created.
+					}
+				}
+				if ( $thumbnail ) {
+					if ( $current['featured_media'] ) {
+						set_post_thumbnail( $post->ID, $current['featured_media'] );
+					} else {
+						delete_post_thumbnail( $post->ID );
+					}
+				}
+
+				// What the post has now, so the response and the warnings tell what WordPress really kept: a plugin
+				// may change a title on save, and a post cannot have no category.
+				$after   = get_post( $post->ID );
+				$actual  = array(
+					'title'   => (string) $after->post_title,
+					'excerpt' => (string) $after->post_excerpt,
+					'slug'    => (string) $after->post_name,
+				);
+				$actual += array(
+					'categories'     => self::post_term_ids( $post->ID, 'category' ),
+					'tags'           => self::post_term_ids( $post->ID, 'post_tag' ),
+					'featured_media' => (int) get_post_thumbnail_id( $post->ID ),
+				);
+				foreach ( $current as $field => $wanted ) {
+					if ( $actual[ $field ] === $wanted ) {
+						continue;
+					}
+					$current[ $field ] = $actual[ $field ];
+					$warnings[]        = array(
+						'code'    => 'field_not_as_requested',
+						'field'   => $field,
+						'message' => sprintf( 'WordPress saved a different %s than the one sent (a plugin, or a rule such as the default category); current has what is stored.', $field ),
+					);
+				}
+				$result['changed']      = array_values( array_filter( array_keys( $current ), static function ( $field ) use ( $current, $previous ) { return $current[ $field ] !== $previous[ $field ]; } ) );
+				$result['current']      = $current;
+				$result['warnings']     = $warnings;
+				$result['content_hash'] = self::hash( (string) $after->post_content );
+				$revision               = self::latest_revision_id( $post->ID );
+				$result['revision_id']  = $revision !== $before ? $revision : null;
+				return array( 'saved' => true ) + $result;
+			}
+		);
+	}
+
+	/**
+	 * The IDs of the terms a post has in a taxonomy, sorted, in every Polylang language.
+	 *
+	 * @return int[]
+	 */
+	private static function post_term_ids( int $post_id, string $taxonomy ): array {
+		$ids = wp_get_post_terms(
+			$post_id,
+			$taxonomy,
+			array(
+				'fields' => 'ids',
+				'lang'   => '', // Polylang: every language.
+			)
+		);
+		$ids = is_array( $ids ) ? array_map( 'intval', $ids ) : array();
+		sort( $ids );
+		return $ids;
 	}
 
 	/**
