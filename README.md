@@ -405,8 +405,9 @@ name or slug even when it has no translation pair. A
 clash the tool cannot resolve answers `term_exists` in English, with the `term_id` of the term in the way (never
 WordPress's own text, which is in the site's language); a dry run answers it too. A real call holds a lock on the
 taxonomy from its first check to its last write, so two calls cannot both find a translation slot free or a name
-unused: one waits, and `term_busy` comes back when the other takes too long. When Polylang does not keep the new
-term in the original's translations, the term is removed again and the answer is `translation_failed`.
+unused: one waits, and `term_busy` comes back when the other takes too long (`lock_lost`, with the new term removed
+again, when a call outlives the lock). When Polylang does not keep the new term in the original's translations, the
+term is removed again and the answer is `translation_failed`. Only a term the call itself made is ever removed.
 
 The tool never edits or deletes an existing term (only a term the same call made, when Polylang did not pair it).
 Turn it off, like `create-draft`:

@@ -2994,9 +2994,11 @@ final class Spoko_Content_MCP {
 
 		// What wp_insert_term() refuses, refused here, so a dry run answers as the real call: a term of this name under
 		// this parent (core looks in every language) when no slug is sent, or the slug sent is taken (by it or another
-		// term). A slug made above as <slug>-<lang> is free: $slug_term is null for it.
+		// term; in a hierarchical taxonomy only a sibling's slug counts). A slug made above as <slug>-<lang> is free:
+		// $slug_term is null for it.
+		$slug_clash = $slug_term && ( ! is_taxonomy_hierarchical( $taxonomy ) || (int) $slug_term->parent === $parent );
 		foreach ( $candidates as $candidate ) {
-			if ( 'name' === $candidate[1] && ( '' === $slug || $slug_term ) ) {
+			if ( 'name' === $candidate[1] && ( '' === $slug || $slug_clash ) ) {
 				return self::term_exists_error( (int) $candidate[0]->term_id, $taxonomy );
 			}
 		}
@@ -3037,8 +3039,25 @@ final class Spoko_Content_MCP {
 		if ( $lost ) {
 			return $lost;
 		}
-		// wp_insert_term() unslashes what it gets, as core's REST controller expects: slash it first.
-		$inserted = wp_insert_term( wp_slash( $name ), $taxonomy, wp_slash( $args ) );
+		// wp_insert_term() can answer with an older term of the same slug and parent (its duplicate check after the
+		// insert) as if it had made it. Only a term it fires create_term for is new, and only that one is this call's to
+		// pair or to delete.
+		$made   = 0;
+		$listen = static function ( $term_id, $tt_id = 0, $tax = '' ) use ( &$made, $taxonomy ) {
+			if ( ! $made && $tax === $taxonomy ) {
+				$made = (int) $term_id;
+			}
+		};
+		add_action( 'create_term', $listen, 10, 3 );
+		try {
+			// wp_insert_term() unslashes what it gets, as core's REST controller expects: slash it first.
+			$inserted = wp_insert_term( wp_slash( $name ), $taxonomy, wp_slash( $args ) );
+		} finally {
+			remove_action( 'create_term', $listen, 10 );
+		}
+		if ( ! is_wp_error( $inserted ) && (int) $inserted['term_id'] !== $made ) {
+			$inserted = new WP_Error( 'term_exists', '', (int) $inserted['term_id'] );
+		}
 		if ( is_wp_error( $inserted ) ) {
 			// A parallel call (or a rule find_existing_term() does not know) made the term first: answer with it.
 			$id    = 'term_exists' === $inserted->get_error_code() ? (int) $inserted->get_error_data( 'term_exists' ) : 0;
@@ -3053,6 +3072,12 @@ final class Spoko_Content_MCP {
 			return $inserted;
 		}
 		$term_id = (int) $inserted['term_id'];
+		// The lock again before the language and the pairing: another call may hold the taxonomy by now.
+		$lost = self::check_lock();
+		if ( $lost ) {
+			wp_delete_term( $term_id, $taxonomy );
+			return $lost;
+		}
 		if ( '' !== $lang ) {
 			pll_set_term_language( $term_id, $lang );
 		}
