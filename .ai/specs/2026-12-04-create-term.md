@@ -69,7 +69,11 @@ taxonomy changes the site's structure.
   and is free. So with `lang`, no `slug`, and such a term in another language, the new term gets the slug
   `<slug>-<lang>` (Polylang's convention, e.g. `uncategorized-pl`; found live on 4.12.2026: without it
   `"Polo 6R"` in `pl` was refused). If that slug exists: in `lang` (or in no language) that term is returned
-  (`matched_by`), in another language the call is refused (`term_exists`). A `slug` the agent sends is kept as it is.
+  (`matched_by`), in another language the call is refused (`term_exists`). A `slug` the agent sends is kept as it is;
+  when WordPress still has to change it (the slug belongs to a term in another language, so the term gets e.g.
+  `polo-6r-test-2`), the answer carries a `slug_changed` warning with the slug the term got (a dry run warns that the
+  slug would change, without the new value). A child category with the name of a term under another parent keeps
+  core's slug (`turbo-test-silnik-test-pl`, not `turbo-test-pl`): unique and working, left as it is on purpose.
   `translation_of`
   needs `lang`, a term of the same taxonomy with a language other than `lang` and the right `edit_term`, and a
   translation group with no term in `lang` yet (`bad_translation`, `translation_exists` with the term's ID). The new
@@ -93,6 +97,19 @@ taxonomy changes the site's structure.
   conservative default can set `SPOKO_CONTENT_MCP_CREATE_TERMS` to `false`; flipping the default to off later is a
   one-line change (`SETTINGS['create_terms']['default']`).
 
+## `create-draft` finds a term without a pair (fix after the live re-test of 25cff6b)
+
+`create-term` without `translation_of` makes a Polish term that is not in the group of the English term of the same
+name. `create-draft` used to look a string up with `term_exists()` in any language, hit the English term, ask Polylang
+for its Polish translation and get none, so it answered `unknown_term` with the hint to use `create-term`, which then
+returned the Polish term again: a loop. Now, with `lang` set (Polylang, a translated taxonomy), `find_term_id()`
+first looks for a term **of that language** whose slug (as sanitized) or name is the entry (`get_terms()` with
+`lang`; the name is encoded as stored, so `Fish & Chips` matches `Fish &amp; Chips`; the language of each hit is
+checked again with `pll_get_term_language()`). Only when there is none does it fall back to the old rule: a match in
+any language counts through its translation in `lang`, or not at all. Paired terms, IDs and slugs behave as before;
+without `lang` nothing changes. When one name exists twice in a hierarchical taxonomy (different parents) the first
+hit still wins: that ambiguity is #71 and is not changed here.
+
 ## Errors (stable codes)
 
 `no_name`, `bad_slug`, `bad_parent`, `unknown_parent`, `unknown_language`, `bad_translation`,
@@ -113,4 +130,4 @@ name or meaning (`BACKWARD_COMPATIBILITY.md`). The one edited string is the huma
 account creates a tag and a child category over MCP and a Contributor is refused; the new tag then works in
 `create-draft`; a repeated call returns the existing term; names with an apostrophe, a backslash, `&` and non-Latin
 letters; a hierarchical parent; the switch hides the tool after a client restart; with Polylang: `lang`,
-`translation_of`, the same name in two languages (checked live on 4.12.2026: needed the `<slug>-<lang>` slug) and a parent in another language.
+`translation_of`, the same name in two languages (checked live on 4.12.2026: needed the `<slug>-<lang>` slug), a parent in another language, `create-draft` with `lang` and an unpaired term name (tag, category, `&`), and a `slug` taken by a term in another language (`slug_changed` warning).

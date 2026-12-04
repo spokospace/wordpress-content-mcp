@@ -391,6 +391,13 @@ check( 'a race with a term of another language: own message, not core\'s', 'term
 $GLOBALS['insert_error'] = new WP_Error( 'term_exists', 'Istnieje już taksonomia o takiej nazwie i uproszczonej nazwie.' );
 $r                       = create( array( 'name' => 'Raced', 'lang' => 'pl' ) );
 check( 'a term_exists that names no term still gets the English message', 'term_exists' === code( $r ) && false === strpos( $r->message, 'Istnieje' ) && '' === (string) ( $r->data['term_id'] ?? '' ) );
+$before = inserted_count();
+$r      = create( array( 'name' => 'Rims', 'lang' => 'pl', 'slug' => 'wheels', 'dry_run' => true ) );
+check( 'a dry run with a slug another language\'s term has warns that it would change', true === $r['would_create'] && array( 'slug_changed' ) === warning_codes( $r ) && $before === inserted_count() );
+$r = create( array( 'name' => 'Rims', 'lang' => 'pl', 'slug' => 'wheels' ) );
+check( 'a slug taken by another language\'s term and changed by WordPress is reported with the new slug', true === $r['created'] && 'wheels-2' === $r['term']['slug'] && array( 'slug_changed' ) === warning_codes( $r ) && false !== strpos( $r['warnings'][0]['message'], '"wheels-2"' ) );
+$r = create( array( 'name' => 'Rims free', 'lang' => 'pl', 'slug' => 'rims-free' ) );
+check( 'a slug that is kept gives no warning', true === $r['created'] && 'rims-free' === $r['term']['slug'] && array() === $r['warnings'] );
 $r = create( array( 'name' => 'wheels', 'lang' => 'en' ) );
 check( 'the same name in the same language is the existing term', false === $r['created'] && 13 === $r['term']['term_id'] );
 $r = create( array( 'name' => 'wheels' ) );

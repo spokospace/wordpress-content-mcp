@@ -2747,11 +2747,7 @@ final class Spoko_Content_MCP {
 				return new WP_Error( 'cannot_assign_terms', sprintf( 'You are not allowed to assign %s.', $field ) );
 			}
 			foreach ( $input[ $field ] as $entry ) {
-				$term_id = self::find_term_id( $entry, $taxonomy );
-				if ( $term_id && '' !== $lang && function_exists( 'pll_get_term' ) && pll_get_term_language( $term_id ) ) {
-					// A translated term: use its translation in the draft's language, or none, never another language's.
-					$term_id = (int) pll_get_term( $term_id, $lang );
-				}
+				$term_id = self::find_term_id( $entry, $taxonomy, $lang );
 				if ( $term_id ) {
 					$resolved[ $taxonomy ][ $term_id ] = $term_id;
 				} else {
@@ -2773,18 +2769,73 @@ final class Spoko_Content_MCP {
 
 	/**
 	 * An existing term: by ID for an integer; by slug, then name, then ID for a string (a tag may be called "2024").
+	 * With Polylang and a lang, the terms of that language are searched first (slug, then name), so a term that has
+	 * no pair in another language is found. Only then comes a match in any language, used through its translation in
+	 * the language, or not at all, never a term of another language.
 	 *
 	 * @param int|string $entry    Term ID, slug or name.
 	 * @param string     $taxonomy Taxonomy.
+	 * @param string     $lang     Language slug of the draft, or ''.
 	 * @return int Term ID, or 0.
 	 */
-	private static function find_term_id( $entry, string $taxonomy ): int {
+	private static function find_term_id( $entry, string $taxonomy, string $lang = '' ): int {
 		$entry = is_int( $entry ) ? $entry : trim( (string) $entry );
-		$term  = '' === $entry ? null : term_exists( $entry, $taxonomy );
+		if ( is_string( $entry ) && '' !== $entry ) {
+			$own = self::find_term_in_language( $entry, $taxonomy, $lang );
+			if ( $own ) {
+				return $own;
+			}
+		}
+		$term = '' === $entry ? null : term_exists( $entry, $taxonomy );
 		if ( ! $term && is_string( $entry ) && ctype_digit( $entry ) ) {
 			$term = term_exists( (int) $entry, $taxonomy );
 		}
-		return $term ? (int) $term['term_id'] : 0;
+		$term_id = $term ? (int) $term['term_id'] : 0;
+		if ( $term_id && '' !== $lang && function_exists( 'pll_get_term' ) && pll_get_term_language( $term_id ) ) {
+			// A translated term: use its translation in the draft's language, or none, never another language's.
+			$term_id = (int) pll_get_term( $term_id, $lang );
+		}
+		return $term_id;
+	}
+
+	/**
+	 * A term of the given language whose slug (as sanitized) or name is the entry. Polylang only; 0 otherwise.
+	 *
+	 * @param string $entry    Slug or name.
+	 * @param string $taxonomy Taxonomy.
+	 * @param string $lang     Language slug, or ''.
+	 * @return int Term ID, or 0.
+	 */
+	private static function find_term_in_language( string $entry, string $taxonomy, string $lang ): int {
+		if ( '' === $lang || ! function_exists( 'pll_get_term_language' ) || ( function_exists( 'pll_is_translated_taxonomy' ) && ! pll_is_translated_taxonomy( $taxonomy ) ) ) {
+			return 0;
+		}
+		$by_slug = sanitize_title( $entry );
+		foreach ( array(
+			'slug' => $by_slug,
+			'name' => $entry,
+		) as $field => $value ) {
+			if ( '' === $value ) {
+				continue;
+			}
+			// get_terms() encodes a name as it is stored (Fish &amp; Chips) and Polylang narrows the result to lang.
+			$ids = get_terms(
+				array(
+					'taxonomy'   => $taxonomy,
+					$field       => $value,
+					'lang'       => $lang,
+					'hide_empty' => false,
+					'fields'     => 'ids',
+				)
+			);
+			foreach ( is_array( $ids ) ? $ids : array() as $id ) {
+				// Whatever the query did with lang, only a term of this language counts.
+				if ( (string) pll_get_term_language( (int) $id ) === $lang ) {
+					return (int) $id;
+				}
+			}
+		}
+		return 0;
 	}
 
 	/**
@@ -2895,6 +2946,10 @@ final class Spoko_Content_MCP {
 			'translation_of' => $original ? $original : null,
 		);
 		if ( $dry_run ) {
+			if ( '' !== $slug && get_term_by( 'slug', $slug, $taxonomy ) ) {
+				// Taken by a term in another language: WordPress would make the slug unique (the exact value is not known here).
+				$warnings[] = self::slug_changed_warning( $slug, '' );
+			}
 			return array(
 				'dry_run'      => true,
 				'saved'        => false,
@@ -2937,11 +2992,31 @@ final class Spoko_Content_MCP {
 			$group[ $lang ] = $term_id;
 			pll_save_term_translations( $group );
 		}
+		$created = get_term( $term_id, $taxonomy );
+		if ( '' !== $slug && $created && ! is_wp_error( $created ) && $created->slug !== $slug ) {
+			// The slug was taken by a term in another language: WordPress made it unique. Tell the agent which one it got.
+			$warnings[] = self::slug_changed_warning( $slug, (string) $created->slug );
+		}
 		return array(
 			'saved'    => true,
 			'created'  => true,
-			'term'     => self::term_item( get_term( $term_id, $taxonomy ), $taxonomy ),
+			'term'     => self::term_item( $created, $taxonomy ),
 			'warnings' => $warnings,
+		);
+	}
+
+	/**
+	 * The warning for a slug that WordPress changed because another term has it.
+	 *
+	 * @param string $wanted The slug that was asked for.
+	 * @param string $got    The slug the term got, or '' in a dry run (not known before the insert).
+	 */
+	private static function slug_changed_warning( string $wanted, string $got ): array {
+		return array(
+			'code'    => 'slug_changed',
+			'message' => '' === $got
+				? sprintf( 'The slug "%s" is taken by another term (another language), so WordPress would change it to a unique one.', $wanted )
+				: sprintf( 'The slug "%s" is taken by another term (another language), so the term got the slug "%s".', $wanted, $got ),
 		);
 	}
 
