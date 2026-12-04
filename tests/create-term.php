@@ -146,9 +146,6 @@ function check( $name, $ok ) {
 }
 function abilities() {
 	$m = new ReflectionMethod( 'Spoko_Content_MCP', 'abilities' );
-	if ( PHP_VERSION_ID < 80100 ) {
-		$m->setAccessible( true );
-	}
 	return $m->invoke( null );
 }
 function create( $input ) {

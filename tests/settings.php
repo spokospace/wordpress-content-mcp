@@ -162,9 +162,6 @@ $GLOBALS['options'] = array();
 
 // create-term.
 $terms_on = new ReflectionMethod( 'Spoko_Content_MCP', 'create_terms_enabled' );
-if ( PHP_VERSION_ID < 80100 ) {
-	$terms_on->setAccessible( true );
-}
 check( 'create-term is on by default', true === Spoko_Content_MCP::setting( 'create_terms' ) && true === $terms_on->invoke( null ) );
 $GLOBALS['options'][ $opt ] = array( 'create_terms' => false );
 check( 'create-term follows the saved option', false === $terms_on->invoke( null ) );
