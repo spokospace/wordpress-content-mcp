@@ -414,8 +414,15 @@ class Spoko_Content_MCP_Media_Upload {
 			wp_schedule_single_event( $expiry + 60, self::PRUNE_HOOK );
 		}
 
+		$url = rest_url( trim( self::REST_NAMESPACE, '/' ) . '/upload/' . $token );
+		// Some sites filter rest_url() down to a path ("/wp-json/..."); the agent needs a full address for curl.
+		if ( 0 !== strpos( $url, 'http' ) ) {
+			$site = wp_parse_url( site_url() );
+			$url  = $site['scheme'] . '://' . $site['host'] . ( isset( $site['port'] ) ? ':' . $site['port'] : '' ) . '/' . ltrim( $url, '/' );
+		}
+
 		return array(
-			'upload_url'  => rest_url( trim( self::REST_NAMESPACE, '/' ) . '/upload/' . $token ),
+			'upload_url'  => $url,
 			'upload_key'  => $token,
 			'method'      => 'PUT',
 			'filename'    => $name,
