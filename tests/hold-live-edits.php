@@ -32,6 +32,7 @@ function add_filter() {}
 function do_action() {}
 function get_option( $name, $default = false ) { return $GLOBALS['options'][ $name ] ?? $default; }
 function is_admin() { return false; }
+function taxonomy_exists( $taxonomy ) { return in_array( $taxonomy, array( 'category', 'post_tag' ), true ); }
 function is_wp_error( $x ) { return $x instanceof WP_Error; }
 function wp_slash( $v ) { return $v; }
 function wp_unslash( $v ) { return $v; }

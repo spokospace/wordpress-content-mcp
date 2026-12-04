@@ -28,6 +28,7 @@ function add_action() {}
 function add_filter() {}
 function get_option( $name, $default = false ) { return $GLOBALS['options'][ $name ] ?? $default; }
 function is_admin() { return false; }
+function taxonomy_exists( $taxonomy ) { return in_array( $taxonomy, array( 'category', 'post_tag' ), true ); }
 function do_action() {}
 function esc_url( $u ) { return $u; }
 // esc_url_raw() stand-in with esc_url()'s rules for schemes: drop the characters esc_url() drops, then refuse a

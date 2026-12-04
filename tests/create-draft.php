@@ -16,6 +16,7 @@ function add_action() {}
 function add_filter() {}
 function get_option( $name, $default = false ) { return $GLOBALS['options'][ $name ] ?? $default; }
 function is_admin() { return false; }
+function taxonomy_exists( $taxonomy ) { return in_array( $taxonomy, array( 'category', 'post_tag' ), true ); }
 function do_action() {}
 function esc_url( $u ) { return $u; }
 function wp_strip_all_tags( $s ) { return trim( strip_tags( $s ) ); }
@@ -423,6 +424,11 @@ $r      = create( array( 'categories' => array( 'News', 'Nope' ), 'tags' => arra
 check( 'unknown terms refused with the list', is_wp_error( $r ) && 'unknown_term' === $r->code && array( 'categories' => array( 'Nope' ), 'tags' => array( 'missing' ) ) === $r->data['unknown'] );
 $r = create( array( 'post_type' => 'page', 'categories' => array( 'News' ) ) );
 check( 'a page takes no categories', is_wp_error( $r ) && 'unknown_term' === $r->code );
+check( 'the unknown_term message points to create-term while it is on', false !== strpos( $r->message, 'create-term' ) );
+$GLOBALS['options'][ Spoko_Content_MCP::SETTINGS_OPTION ] = array( 'create_terms' => false );
+$r2 = create( array( 'categories' => array( 'Nope' ) ) );
+check( 'and does not once it is off', 'unknown_term' === $r2->code && false === strpos( $r2->message, 'create-term' ) );
+unset( $GLOBALS['options'][ Spoko_Content_MCP::SETTINGS_OPTION ] );
 $GLOBALS['caps'] = array( 'edit_posts' );
 $r = create( array( 'tags' => array( 'seo' ) ) );
 check( 'assigning needs assign_terms', is_wp_error( $r ) && 'cannot_assign_terms' === $r->code );

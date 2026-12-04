@@ -68,6 +68,12 @@ final class Spoko_Content_MCP {
 			'filter'   => 'spoko_content_mcp_create_drafts',
 			'default'  => true,
 		),
+		// Let agents create categories and tags (create-term).
+		'create_terms'  => array(
+			'constant' => 'SPOKO_CONTENT_MCP_CREATE_TERMS',
+			'filter'   => 'spoko_content_mcp_create_terms',
+			'default'  => true,
+		),
 		'media_base'    => array(
 			'constant' => 'SPOKO_CONTENT_MCP_MEDIA_BASE',
 			'filter'   => 'spoko_content_mcp_media_base',
@@ -724,6 +730,59 @@ final class Spoko_Content_MCP {
 			);
 		}
 
+		// Creating a term needs no post type, but at least one taxonomy to create it in.
+		$term_taxonomies = self::create_terms_enabled() ? self::term_taxonomies() : array();
+		if ( $term_taxonomies ) {
+			$abilities['spoko-content/create-term'] = array(
+				'label'               => 'Create term',
+				'description'         => 'Create a category or tag (or a term of another taxonomy the site allows). Use it when create-draft refuses a category or tag with unknown_term: a person is not needed, but the account needs the right to create terms (an Editor, not a Contributor or Author). If a term with this slug, or this name under the same parent, already exists it is returned with created false and nothing is created, so it is safe to call before every create-draft. Send dry_run first to see whether the term is new. Categories can have a parent (a term ID, e.g. from an earlier create-term call). With Polylang send lang, and translation_of (the term ID of the original) to join its translation group. The response has the term with its term_id, name and slug, which create-draft takes in categories or tags.',
+				'input_schema'        => array(
+					'type'                 => 'object',
+					'properties'           => array(
+						'taxonomy'       => array(
+							'type' => 'string',
+							'enum' => $term_taxonomies,
+						),
+						'name'           => array(
+							'type'      => 'string',
+							'minLength' => 1,
+							'maxLength' => 200,
+						),
+						'slug'           => array(
+							'type'        => 'string',
+							'description' => 'URL part; made from the name when left out.',
+							'maxLength'   => 200,
+						),
+						'parent'         => array(
+							'type'        => 'integer',
+							'description' => 'ID of the parent term in the same taxonomy. Only for hierarchical taxonomies such as category.',
+							'minimum'     => 1,
+						),
+						'description'    => array(
+							'type'      => 'string',
+							'maxLength' => 2000,
+						),
+						'lang'           => array(
+							'type'        => 'string',
+							'description' => 'Polylang language slug, e.g. "pl". Ignored when Polylang is not active.',
+							'maxLength'   => 20,
+						),
+						'translation_of' => array(
+							'type'        => 'integer',
+							'description' => 'Polylang: term ID of the term this one translates. Needs lang, a language the original does not have a translation in yet.',
+							'minimum'     => 1,
+						),
+						'dry_run'        => $dry_run,
+					),
+					'required'             => array( 'taxonomy', 'name' ),
+					'additionalProperties' => false,
+				),
+				'execute_callback'    => array( __CLASS__, 'create_term' ),
+				'permission_callback' => array( __CLASS__, 'can_create_input_term' ),
+				'meta'                => array( 'annotations' => self::write( false ) ),
+			);
+		}
+
 		if ( $holds ) {
 			$abilities['spoko-content/discard-held-edit'] = array(
 				'label'               => 'Discard a held edit',
@@ -789,6 +848,33 @@ final class Spoko_Content_MCP {
 	 */
 	private static function create_drafts_enabled(): bool {
 		return (bool) apply_filters( 'spoko_content_mcp_create_drafts', self::setting( 'create_drafts' ) );
+	}
+
+	/**
+	 * Whether create-term is registered. On by default; a site turns it off on the settings screen, with the
+	 * constant SPOKO_CONTENT_MCP_CREATE_TERMS (false) or with the filter spoko_content_mcp_create_terms. Like
+	 * create_drafts it is read at registration, so the filter must not depend on the current user.
+	 */
+	private static function create_terms_enabled(): bool {
+		return (bool) apply_filters( 'spoko_content_mcp_create_terms', self::setting( 'create_terms' ) );
+	}
+
+	/**
+	 * Taxonomies create-term works in: category and post_tag, narrowed or extended by the filter
+	 * spoko_content_mcp_term_taxonomies (taxonomy slugs; unregistered ones are dropped). It feeds the taxonomy enum
+	 * built at registration, so the filter must not depend on the current user.
+	 *
+	 * @return string[]
+	 */
+	public static function term_taxonomies(): array {
+		$list  = (array) apply_filters( 'spoko_content_mcp_term_taxonomies', array( 'category', 'post_tag' ) );
+		$valid = array_filter(
+			$list,
+			static function ( $taxonomy ) {
+				return is_string( $taxonomy ) && taxonomy_exists( $taxonomy );
+			}
+		);
+		return array_values( array_unique( $valid ) );
 	}
 
 	/**
@@ -894,6 +980,20 @@ final class Spoko_Content_MCP {
 		}
 		$types = self::post_types();
 		return in_array( 'post', $types, true ) || array() === $types ? 'post' : $types[0];
+	}
+
+	/**
+	 * Permission check for create-term: the taxonomy's edit_terms capability, the one wp-admin checks to add a term
+	 * (manage_categories for category and post_tag, so an Editor, not an Author), for a taxonomy from
+	 * term_taxonomies(). Core's REST API is looser for flat taxonomies (assign_terms); this tool is not.
+	 *
+	 * @param array $input Ability input.
+	 * @return bool
+	 */
+	public static function can_create_input_term( $input = array() ): bool {
+		$taxonomy = isset( $input['taxonomy'] ) ? (string) $input['taxonomy'] : '';
+		$object   = in_array( $taxonomy, self::term_taxonomies(), true ) ? get_taxonomy( $taxonomy ) : null;
+		return $object && current_user_can( $object->cap->edit_terms );
 	}
 
 	/* ---------------------------------------------------------------------
@@ -2663,7 +2763,9 @@ final class Spoko_Content_MCP {
 			foreach ( $unknown as $field => $entries ) {
 				$list[] = $field . ': ' . implode( ', ', $entries );
 			}
-			return new WP_Error( 'unknown_term', 'These terms do not exist, and this tool does not create terms. ' . implode( '; ', $list ) . '.', array( 'unknown' => $unknown ) );
+			// create-term is the way to make them, when the site has it on (the account still needs the right to use it).
+			$hint = self::create_terms_enabled() && self::term_taxonomies() ? ' create-term creates them, for an account allowed to create terms; otherwise ask a person.' : '';
+			return new WP_Error( 'unknown_term', 'These terms do not exist, and this tool does not create terms. ' . implode( '; ', $list ) . '.' . $hint, array( 'unknown' => $unknown ) );
 		}
 		return array_map( 'array_values', $resolved );
 	}
@@ -2682,6 +2784,288 @@ final class Spoko_Content_MCP {
 			$term = term_exists( (int) $entry, $taxonomy );
 		}
 		return $term ? (int) $term['term_id'] : 0;
+	}
+
+	/**
+	 * create-term: creates a category, a tag or a term of another taxonomy from term_taxonomies(), or returns the
+	 * term that already has this slug (or this name under the same parent) instead of making a second one. Every
+	 * check runs before the insert, so a refused call creates nothing.
+	 *
+	 * @param array $input Ability input.
+	 * @return array|WP_Error
+	 */
+	public static function create_term( $input = array() ) {
+		$taxonomy = (string) $input['taxonomy'];
+		$dry_run  = ! empty( $input['dry_run'] );
+		if ( ! in_array( $taxonomy, self::term_taxonomies(), true ) || ! get_taxonomy( $taxonomy ) ) {
+			return new WP_Error( 'cannot_create_terms', sprintf( 'Terms of "%s" cannot be created with this tool.', $taxonomy ) );
+		}
+
+		$name = trim( wp_strip_all_tags( (string) $input['name'] ) );
+		if ( '' === $name ) {
+			return new WP_Error( 'no_name', 'The name is empty.' );
+		}
+		$slug = isset( $input['slug'] ) ? sanitize_title( (string) $input['slug'] ) : '';
+		if ( '' === $slug && isset( $input['slug'] ) && '' !== trim( (string) $input['slug'] ) ) {
+			return new WP_Error( 'bad_slug', 'The slug has no characters a URL can use. Send letters, digits or hyphens, or leave it out.' );
+		}
+		$description = isset( $input['description'] ) ? trim( wp_strip_all_tags( (string) $input['description'] ) ) : '';
+
+		// Polylang can tell the language of a term only for a taxonomy it translates.
+		$polylang = function_exists( 'pll_set_term_language' ) && ( ! function_exists( 'pll_is_translated_taxonomy' ) || pll_is_translated_taxonomy( $taxonomy ) );
+		$warnings = array();
+		$lang     = isset( $input['lang'] ) ? trim( (string) $input['lang'] ) : '';
+		if ( '' !== $lang ) {
+			if ( ! $polylang ) {
+				$warnings[] = self::polylang_term_warning( 'lang', $taxonomy );
+				$lang       = '';
+			} else {
+				$languages = (array) pll_languages_list( array( 'fields' => 'slug' ) );
+				if ( ! in_array( $lang, $languages, true ) ) {
+					return new WP_Error( 'unknown_language', sprintf( 'Unknown language "%s". Use one of: %s.', $lang, implode( ', ', $languages ) ) );
+				}
+			}
+		}
+
+		$original = 0;
+		if ( isset( $input['translation_of'] ) ) {
+			if ( ! $polylang ) {
+				$warnings[] = self::polylang_term_warning( 'translation_of', $taxonomy );
+			} else {
+				$original = (int) $input['translation_of'];
+				$bad      = self::check_term_translation_slot( $original, $taxonomy, $lang );
+				if ( $bad ) {
+					return $bad;
+				}
+			}
+		}
+
+		$parent = 0;
+		if ( isset( $input['parent'] ) ) {
+			$parent = (int) $input['parent'];
+			if ( ! is_taxonomy_hierarchical( $taxonomy ) ) {
+				return new WP_Error( 'bad_parent', sprintf( 'The taxonomy "%s" has no parent terms.', $taxonomy ) );
+			}
+			$parent_term = get_term( $parent, $taxonomy );
+			if ( ! $parent_term || is_wp_error( $parent_term ) ) {
+				return new WP_Error( 'unknown_parent', sprintf( 'Term %d does not exist in "%s".', $parent, $taxonomy ) );
+			}
+			if ( $polylang ) {
+				$parent_lang = (string) pll_get_term_language( $parent );
+				if ( '' !== $lang && '' !== $parent_lang && $parent_lang !== $lang ) {
+					return new WP_Error( 'bad_parent', sprintf( 'Term %d is in "%s", not in "%s". A term and its parent share a language.', $parent, $parent_lang, $lang ) );
+				}
+				if ( '' === $lang ) {
+					$lang = $parent_lang;
+				}
+			}
+		}
+
+		$existing = self::find_existing_term( $taxonomy, $name, $slug, $parent, $lang, $polylang );
+		if ( $existing ) {
+			return self::existing_term_result( $existing[0], $existing[1], $taxonomy, $original, $lang, $dry_run, $warnings );
+		}
+
+		$term = array(
+			'term_id'        => null,
+			'name'           => $name,
+			'slug'           => '' === $slug ? null : $slug,
+			'taxonomy'       => $taxonomy,
+			'parent'         => $parent,
+			'description'    => $description,
+			'lang'           => '' === $lang ? null : $lang,
+			'translation_of' => $original ? $original : null,
+		);
+		if ( $dry_run ) {
+			return array(
+				'dry_run'      => true,
+				'saved'        => false,
+				'created'      => false,
+				'would_create' => true,
+				'term'         => $term,
+				'warnings'     => $warnings,
+			);
+		}
+
+		$args = array(
+			'description' => $description,
+			'parent'      => $parent,
+		);
+		if ( '' !== $slug ) {
+			$args['slug'] = $slug;
+		}
+		// wp_insert_term() unslashes what it gets, as core's REST controller expects: slash it first.
+		$inserted = wp_insert_term( wp_slash( $name ), $taxonomy, wp_slash( $args ) );
+		if ( is_wp_error( $inserted ) ) {
+			// A parallel call (or a rule find_existing_term() does not know) made the term first: answer with it.
+			$id    = 'term_exists' === $inserted->get_error_code() ? (int) $inserted->get_error_data( 'term_exists' ) : 0;
+			$found = $id ? get_term( $id, $taxonomy ) : null;
+			if ( $found && ! is_wp_error( $found ) && ( '' === $lang || ! $polylang || in_array( (string) pll_get_term_language( $found->term_id ), array( '', $lang ), true ) ) ) {
+				return self::existing_term_result( $found, 'name', $taxonomy, $original, $lang, false, $warnings );
+			}
+			return $inserted;
+		}
+		$term_id = (int) $inserted['term_id'];
+		if ( '' !== $lang ) {
+			pll_set_term_language( $term_id, $lang );
+		}
+		if ( $original ) {
+			// Join the original's group: its other translations stay as they are.
+			$group          = pll_get_term_translations( $original );
+			$group[ $lang ] = $term_id;
+			pll_save_term_translations( $group );
+		}
+		return array(
+			'saved'    => true,
+			'created'  => true,
+			'term'     => self::term_item( get_term( $term_id, $taxonomy ), $taxonomy ),
+			'warnings' => $warnings,
+		);
+	}
+
+	/**
+	 * The warning for lang or translation_of sent to create-term when Polylang cannot place the term.
+	 *
+	 * @param string $field    lang or translation_of.
+	 * @param string $taxonomy Taxonomy of the term.
+	 */
+	private static function polylang_term_warning( string $field, string $taxonomy ): array {
+		if ( ! function_exists( 'pll_set_term_language' ) ) {
+			return array(
+				'code'    => 'polylang_inactive',
+				'message' => sprintf( 'Polylang is not active, so %s was ignored.', $field ),
+			);
+		}
+		return array(
+			'code'    => 'polylang_untranslated_taxonomy',
+			'message' => sprintf( 'Polylang does not translate the taxonomy "%s", so %s was ignored.', $taxonomy, $field ),
+		);
+	}
+
+	/**
+	 * create-term's translation_of (Polylang): the original is a term of the same taxonomy the user may edit, it has
+	 * a language other than lang, and its group has no term in lang yet.
+	 *
+	 * @param int    $original The term being translated.
+	 * @param string $taxonomy The new term's taxonomy.
+	 * @param string $lang     The new term's language.
+	 * @return WP_Error|null
+	 */
+	private static function check_term_translation_slot( int $original, string $taxonomy, string $lang ) {
+		if ( '' === $lang ) {
+			return new WP_Error( 'bad_translation', 'translation_of needs lang: the language of the new term.' );
+		}
+		$term = get_term( $original, $taxonomy );
+		if ( ! $term || is_wp_error( $term ) || ! current_user_can( 'edit_term', $original ) ) {
+			// One message for missing and not editable terms, so the error does not tell which IDs exist.
+			return new WP_Error( 'bad_translation', sprintf( 'Term %d is not a %s term you can edit, so the new term cannot be paired with it.', $original, $taxonomy ) );
+		}
+		$from = (string) pll_get_term_language( $original );
+		if ( '' === $from ) {
+			return new WP_Error( 'bad_translation', sprintf( 'Term %d has no language yet. A person sets it in WordPress first.', $original ) );
+		}
+		if ( $from === $lang ) {
+			return new WP_Error( 'bad_translation', sprintf( 'Term %d is already in "%s". A translation needs another language.', $original, $lang ) );
+		}
+		$existing = (int) ( pll_get_term_translations( $original )[ $lang ] ?? 0 );
+		$found    = $existing ? get_term( $existing, $taxonomy ) : null;
+		if ( $found && ! is_wp_error( $found ) ) {
+			return new WP_Error(
+				'translation_exists',
+				sprintf( 'Term %d already has a "%s" translation: term %d. Use that one.', $original, $lang, $existing ),
+				array( 'term_id' => $existing )
+			);
+		}
+		return null;
+	}
+
+	/**
+	 * The term create-term would duplicate: one with the slug sent (in the taxonomy), else one with this name, or
+	 * the slug made from it, under the same parent (anywhere in a flat taxonomy). With
+	 * Polylang, a term in another language than $lang does not count: each language has its own.
+	 *
+	 * @param string $taxonomy Taxonomy.
+	 * @param string $name     Cleaned name.
+	 * @param string $slug     Sanitized slug, or ''.
+	 * @param int    $parent   Parent term ID, 0 for none.
+	 * @param string $lang     Language slug, or ''.
+	 * @param bool   $polylang Whether Polylang places terms of this taxonomy.
+	 * @return array|null array( WP_Term, 'slug' | 'name' ), or null.
+	 */
+	private static function find_existing_term( string $taxonomy, string $name, string $slug, int $parent, string $lang, bool $polylang ) {
+		$found = array();
+		if ( '' !== $slug ) {
+			// A slug sent is unique in the taxonomy: WordPress would add a suffix to it, not make a twin.
+			$term = get_term_by( 'slug', $slug, $taxonomy );
+			if ( $term ) {
+				$found[] = array( $term, 'slug' );
+			}
+		}
+		// A string is tried as a slug (made from the name), then as a name, under this parent in a hierarchical taxonomy.
+		$match = term_exists( $name, $taxonomy, is_taxonomy_hierarchical( $taxonomy ) ? $parent : null );
+		if ( $match ) {
+			$term = get_term( (int) $match['term_id'], $taxonomy );
+			if ( $term && ! is_wp_error( $term ) ) {
+				$found[] = array( $term, 0 === strcasecmp( $term->name, $name ) ? 'name' : 'slug' );
+			}
+		}
+		foreach ( $found as $candidate ) {
+			$in = $polylang ? (string) pll_get_term_language( $candidate[0]->term_id ) : '';
+			if ( '' === $lang || '' === $in || $in === $lang ) {
+				return $candidate;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * create-term's answer for a term that already exists: it is returned as it is and nothing is created.
+	 *
+	 * @param WP_Term $term       The existing term.
+	 * @param string  $matched_by slug or name.
+	 * @param string  $taxonomy   Taxonomy.
+	 * @param int     $original   translation_of, or 0.
+	 * @param string  $lang       The language asked for, or ''.
+	 * @param bool    $dry_run    Whether the call was a dry run.
+	 * @param array   $warnings   Warnings so far.
+	 */
+	private static function existing_term_result( $term, string $matched_by, string $taxonomy, int $original, string $lang, bool $dry_run, array $warnings ): array {
+		if ( $original && function_exists( 'pll_get_term_translations' ) && ! in_array( (int) $term->term_id, array_map( 'intval', pll_get_term_translations( $original ) ), true ) ) {
+			$warnings[] = array(
+				'code'    => 'not_in_translation_group',
+				'message' => sprintf( 'Term %d already exists but is not a translation of term %d; it was not paired.', $term->term_id, $original ),
+			);
+		}
+		$result = array(
+			'saved'      => false,
+			'created'    => false,
+			'matched_by' => $matched_by,
+			'term'       => self::term_item( $term, $taxonomy ),
+			'warnings'   => $warnings,
+		);
+		return $dry_run ? array( 'dry_run' => true ) + $result + array( 'would_create' => false ) : $result;
+	}
+
+	/**
+	 * A term as create-term returns it.
+	 *
+	 * @param WP_Term $term     The term.
+	 * @param string  $taxonomy Taxonomy.
+	 */
+	private static function term_item( $term, string $taxonomy ): array {
+		$lang = function_exists( 'pll_get_term_language' ) ? pll_get_term_language( $term->term_id ) : false;
+		$link = get_edit_term_link( $term->term_id, $taxonomy );
+		return array(
+			'term_id'      => (int) $term->term_id,
+			'name'         => $term->name,
+			'slug'         => $term->slug,
+			'taxonomy'     => $taxonomy,
+			'parent'       => (int) $term->parent,
+			'description'  => $term->description,
+			'lang'         => $lang ? $lang : null,
+			'translations' => $lang && function_exists( 'pll_get_term_translations' ) ? (object) pll_get_term_translations( $term->term_id ) : null,
+			'edit_link'    => is_string( $link ) && '' !== $link ? $link : null,
+		);
 	}
 
 	/**
