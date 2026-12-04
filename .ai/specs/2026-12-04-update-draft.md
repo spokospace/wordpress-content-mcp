@@ -22,8 +22,7 @@ value of each. It never touches the content, the status, the date or the author.
 - **`featured_media` in `update-draft`: yes, and `set-featured-image` stays.** The use case is syncing a draft with
   its Markdown front matter after `create-draft`, where `image` / `cover` is one of the fields: one call instead
   of two, with the same checks (`check_featured_media()`, `bad_media`). `0` removes the image. The old tool keeps
-  working for any post, including live ones (held edits). The tool is unreleased, so the field can still be dropped
-  before 2.8 without a deprecation if the owner prefers.
+  working for any post, including live ones (held edits). Confirmed by the owner on 2026-12-04.
 - **Polylang: one translation at a time.** Changing the slug, title or terms of a post never touches its
   translations: slugs are per post (Polylang allows the same slug in two languages) and terms are resolved in the
   language of *this* post (`pll_get_post_language()`), by the same code as `create-draft`
@@ -37,8 +36,10 @@ value of each. It never touches the content, the status, the date or the author.
   `""` clears it), `slug` (sanitized; `""` removes it so WordPress makes one from the title on publish; a slug with no
   usable character is `bad_slug`; another post with the slug gives the warning `slug_taken`, as in `create-draft`:
   WordPress makes a draft's slug unique only on publish), `categories` and `tags` (the **complete** new list, by
-  name, slug or ID; `[]` removes all; a post cannot have no category, so WordPress then assigns the default one and
-  `current` says so), `featured_media` (attachment ID, `0` removes). Replacing the whole list, not add/remove, keeps
+  name, slug or ID; `[]` removes all; a post cannot have no category, so `[]` for categories means the default
+  category, as WordPress will apply it: `previous`, `current`, `dry_run` and the change detection all use that
+  effective set, so `[]` on a draft that has only the default category is no change; `tags: []` stays a real
+  empty list), `featured_media` (attachment ID, `0` removes). Replacing the whole list, not add/remove, keeps
   the call idempotent and the result easy to undo.
 - **Nothing sent** is `nothing_to_update`. A value equal to the current one is not a change: `changed` lists what
   differs, and a call that changes nothing writes nothing (`saved: false`, no revision).

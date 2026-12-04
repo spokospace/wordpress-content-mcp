@@ -11,6 +11,7 @@ define( 'ABSPATH', $argv[1] . '/' );
 define( 'WPINC', 'wp-includes' );
 
 $GLOBALS['filters'] = array();
+$GLOBALS['options'] = array( 'default_category' => 1 );
 function apply_filters( $tag, $value, ...$args ) { return isset( $GLOBALS['filters'][ $tag ] ) ? $GLOBALS['filters'][ $tag ]( $value, ...$args ) : $value; }
 function add_action() {}
 function add_filter() {}
@@ -498,7 +499,19 @@ $r = update( array( 'tags' => array() ) );
 check( 'an empty list removes every tag', true === $r['saved'] && array() === $GLOBALS['post_terms'][20]['post_tag'] && array() === $r['current']['tags'] && array( 10 ) === $r['previous']['tags'] );
 check( 'categories stay when only tags were sent', array( 3 ) === $GLOBALS['post_terms'][20]['category'] );
 $r = update( array( 'categories' => array() ) );
-check( 'an empty category list leaves the default category, and current says so', true === $r['saved'] && array( 1 ) === $GLOBALS['post_terms'][20]['category'] && array( 1 ) === $r['current']['categories'] && 'field_not_as_requested' === $r['warnings'][0]['code'] );
+check( 'an empty category list leaves the default category, and current says so', true === $r['saved'] && array( 1 ) === $GLOBALS['post_terms'][20]['category'] && array( 1 ) === $r['current']['categories'] && array() === $r['warnings'] );
+
+// A draft that has only the default category: [] is the effective default, so nothing changes (dry run, real call, repeat).
+reset_draft();
+$GLOBALS['post_terms'][20]['category'] = array( 1 );
+$r = update( array( 'categories' => array(), 'dry_run' => true ) );
+check( 'dry run: [] on a draft with only the default category is no change, and reports the default', true === $r['dry_run'] && array() === $r['changed'] && array( 1 ) === $r['current']['categories'] && array( 1 ) === $r['previous']['categories'] );
+$r = update( array( 'categories' => array() ) );
+check( 'real call: nothing written, no revision, no warning', false === $r['saved'] && array() === $r['changed'] && ! $GLOBALS['term_writes'] && ! $GLOBALS['updates'] && array() === $r['warnings'] );
+$r = update( array( 'categories' => array(), 'tags' => array() ) );
+check( 'with tags: [] only the tags change, and they are a real empty list', true === $r['saved'] && array( 'tags' => array() ) === array_intersect_key( $r['current'], array( 'tags' => 1 ) ) && array( 'tags' ) === $r['changed'] && array( array( 'post_tag', array() ) ) === $GLOBALS['term_writes'] );
+$r = update( array( 'categories' => array( 1 ) ) );
+check( 'the explicit default category is the same as []', false === $r['saved'] && array() === $r['changed'] );
 
 reset_draft();
 $r = update( array( 'title' => 'New', 'tags' => array( 'seo', 'no such tag' ), 'categories' => array( 'ghost' ) ) );

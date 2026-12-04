@@ -385,7 +385,7 @@ sent.
 | `title` | Plain text, not empty (`no_title`). |
 | `slug` | Sanitized (`bad_slug` when nothing usable is left); `""` removes it, WordPress then makes one from the title on publish. Warning `slug_taken` when another post uses it. |
 | `excerpt` | Plain text; `""` clears it. |
-| `categories`, `tags` | The **complete** new list, as existing terms by name, slug or ID (as in `create-draft`; `unknown_term` for the rest, naming every missing term, and the whole call changes nothing). `[]` removes them all; a post is then back in the default category. With Polylang the terms are taken in the language of this post. |
+| `categories`, `tags` | The **complete** new list, as existing terms by name, slug or ID (as in `create-draft`; `unknown_term` for the rest, naming every missing term, and the whole call changes nothing). `[]` removes them all; a post is then back in the default category, and `previous`, `current` and the change detection use that effective set (`[]` on a draft that has only the default category changes nothing). With Polylang the terms are taken in the language of this post. |
 | `featured_media` | An image attachment ID from `find-media` (`bad_media` otherwise); `0` removes the image. |
 | `dry_run` | Runs every check and writes nothing. |
 

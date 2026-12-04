@@ -2776,6 +2776,11 @@ final class Spoko_Content_MCP {
 					}
 					$old = self::post_term_ids( $post->ID, $taxonomy );
 					$new = $resolved[ $taxonomy ] ?? array();
+					if ( ! $new && 'category' === $taxonomy && (int) get_option( 'default_category' ) ) {
+						// A post cannot have no category: WordPress keeps the default one, so that is the set to compare
+						// and to report (tags stay a real empty list).
+						$new = array( (int) get_option( 'default_category' ) );
+					}
 					sort( $new );
 					$previous[ $field ] = $old;
 					$current[ $field ]  = $new;
