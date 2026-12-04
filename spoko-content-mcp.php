@@ -3041,11 +3041,11 @@ final class Spoko_Content_MCP {
 		}
 		// wp_insert_term() can answer with an older term of the same slug and parent (its duplicate check after the
 		// insert) as if it had made it. Only a term it fires create_term for is new, and only that one is this call's to
-		// pair or to delete.
-		$made   = 0;
+		// pair or to delete. Every ID is kept: another create_term callback may insert a term of its own first.
+		$made   = array();
 		$listen = static function ( $term_id, $tt_id = 0, $tax = '' ) use ( &$made, $taxonomy ) {
-			if ( ! $made && $tax === $taxonomy ) {
-				$made = (int) $term_id;
+			if ( $tax === $taxonomy ) {
+				$made[] = (int) $term_id;
 			}
 		};
 		add_action( 'create_term', $listen, 10, 3 );
@@ -3055,7 +3055,7 @@ final class Spoko_Content_MCP {
 		} finally {
 			remove_action( 'create_term', $listen, 10 );
 		}
-		if ( ! is_wp_error( $inserted ) && (int) $inserted['term_id'] !== $made ) {
+		if ( ! is_wp_error( $inserted ) && ! in_array( (int) $inserted['term_id'], $made, true ) ) {
 			$inserted = new WP_Error( 'term_exists', '', (int) $inserted['term_id'] );
 		}
 		if ( is_wp_error( $inserted ) ) {

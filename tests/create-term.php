@@ -403,6 +403,18 @@ $GLOBALS['insert_returns'] = 13;
 $deleted                   = count( $GLOBALS['deleted_terms'] );
 $r                         = create( array( 'name' => 'Raced by slug' ) );
 check( 'an older term wp_insert_term() hands back is the match, not a term this call made', false === $r['created'] && 13 === $r['term']['term_id'] && $deleted === count( $GLOBALS['deleted_terms'] ) );
+// Another create_term callback (registered earlier, so it runs first) inserts a helper term of the same taxonomy.
+$helper = function ( $id, $tt_id, $tax ) {
+	static $done = false;
+	if ( ! $done && 'post_tag' === $tax ) {
+		$done = true;
+		wp_insert_term( 'Helper tag', 'post_tag' );
+	}
+};
+add_action( 'create_term', $helper );
+$r = create( array( 'name' => 'Nested tag' ) );
+remove_action( 'create_term', $helper );
+check( 'a term another create_term callback inserts first does not hide the one this call made', true === $r['created'] && 'Nested tag' === $r['term']['name'] );
 
 // ---------------------------------------------------------------------------------------------------------
 // Polylang
