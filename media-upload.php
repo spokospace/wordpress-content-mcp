@@ -668,14 +668,16 @@ class Spoko_Content_MCP_Media_Upload {
 			require_once ABSPATH . 'wp-admin/includes/media.php';
 		}
 
-		$moved = wp_handle_sideload(
-			array(
-				'name'     => $file['name'],
-				'type'     => $file['type'],
-				'tmp_name' => $path,
-				'error'    => 0,
-				'size'     => (int) $ticket['bytes'],
-			),
+		// wp_handle_sideload() takes the file array by reference, so it needs a variable.
+		$sideload = array(
+			'name'     => $file['name'],
+			'type'     => $file['type'],
+			'tmp_name' => $path,
+			'error'    => 0,
+			'size'     => (int) $ticket['bytes'],
+		);
+		$moved    = wp_handle_sideload(
+			$sideload,
 			array(
 				'test_form' => false,
 				'test_size' => true,

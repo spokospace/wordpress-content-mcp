@@ -68,7 +68,8 @@ class WP_Post { public $ID; public $post_type = 'attachment'; public $post_mime_
 // Attachment layer for upload-media.
 $GLOBALS['attachments'] = array();
 $GLOBALS['postmeta']    = array();
-function wp_handle_sideload( $file, $overrides ) {
+// By reference, like core: passing an array literal is a fatal error on a real site.
+function wp_handle_sideload( &$file, $overrides ) {
 	$GLOBALS['sideload_args'] = $overrides;
 	$dir = $GLOBALS['uploads'] . '/2026/12';
 	wp_mkdir_p( $dir );
