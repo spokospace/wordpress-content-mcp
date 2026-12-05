@@ -225,8 +225,9 @@ the endpoint), the spec decides.
 
 ## WordPress plugin
 
-- **Versions.** WordPress 6.9 and PHP 8.1 stay the minimum; the code stays compatible with PHP 7.4 as the project
-  requires. Nothing here needs a newer WordPress.
+- **Versions.** WordPress 6.9 and PHP 8.1 stay the minimum. The project dropped PHP 7.4 compatibility on
+  2026-12-05 (the PHP rule in `AGENTS.md`), so Phases 2 to 4 may use PHP 8.0 and 8.1 syntax; Phase 1 was written
+  before that, to the old rule. Nothing here needs a newer WordPress.
 - **Stored data.** None added, none changed. The plugin has no activation, deactivation or uninstall step, and an
   update from the previous release needs nothing.
 - **Entry points.** No REST route, tool, hook or filter is added, removed or changed. Both page addresses and both
