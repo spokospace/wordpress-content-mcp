@@ -79,5 +79,5 @@ of one name under different parents (name → `ambiguous_term`, nothing inserted
 names of one term still resolve; case-insensitive name; every ambiguous name listed in both fields; with an unknown name
 (`unknown_term` carrying them); dry run; Polylang: a term and its translation are one, two matches in the draft language
 are ambiguous, one match in the draft language decides, unpaired twins without `lang` are ambiguous. They fail on the
-code before this change (15 and 4 checks). Not covered by the stubs, so checked once on real WordPress 6.9 with
+code before this change (15 and 4 checks). Not covered by the stubs, so checked once on real WordPress 7.1.5 with
 MariaDB: `get_terms()` by name and slug, `get_ancestors()`, the `path` and a slug core made (`turbo-test-silnik`).
