@@ -42,7 +42,8 @@ touch, or overwrite an edit someone made a minute ago. This plugin gives it smal
   adapter changes the API this plugin calls, `/wp-json/spoko/content` is not registered and the
   reason is written to the PHP error log; the tools stay listed on the adapter's default server.
 - A WordPress user for the agent (an application password). The tools run with that user's own
-  capabilities: `edit_post` for the post, `upload_files` for `find-media` and `find-media-usage`,
+  capabilities: `edit_post` for the post, `upload_files` for `find-media`, `find-media-usage`,
+  `prepare-media-upload` and `upload-media`,
   `upload_files` plus `delete_post` on each attachment for `delete-media`, `edit_posts` (or
   `edit_pages`, or a custom post type's own `create_posts`) for `create-draft`, the taxonomy's `edit_terms` (an Editor: `manage_categories`) for `create-term`. Give it the smallest role that works (Contributor to prepare
   drafts, Author for its own posts, Editor for everyone's), never an administrator account.
@@ -84,7 +85,7 @@ tools.
 `&tab=connection`; the address without a tab opens Settings). The screen has the plugin's own look, whose style
 rules are printed in the page on this screen and on Posts → Agent requests only.
 
-![Settings → Spoko Content Editor: the status tiles, the four tabs, and the Permissions card with drafts, categories and tags, publishing and holding edits to published posts](art/wporg/screenshot-6.png)
+![Settings → Spoko Content Editor: the status tiles, the four tabs, and the top of the Permissions card with the switches for drafts and for categories and tags](art/wporg/screenshot-6.png)
 
 - **Warnings**, under the title: a warning notice while the MCP Adapter is not active, publishing is in Direct
   mode, or an administrator account has an application password (the account is named and linked).
@@ -527,8 +528,9 @@ for another. An unknown value counts as `approval`.
 
 A request expires after 7 days (`spoko_content_mcp_review_ttl`, in seconds). `request-publish` takes
 a `draft`, `pending` or scheduled (`future`) post; `action: "unschedule"` asks to take a scheduled
-post back to draft. Posts already live are refused (`not_a_draft`): holding edits to them for
-approval is [#9](https://github.com/spokospace/wordpress-content-mcp/issues/9).
+post back to draft. Posts already live are refused (`not_a_draft`), with one exception: on a
+post with an [edit held for approval](#edits-to-published-posts), `request-publish` only adds its `note` for the
+person who reviews that edit.
 
 ### publish-post
 
@@ -769,7 +771,10 @@ direct publishing and scheduling (`publish-post`, opt-in), the link and image ch
 [Polylang](https://wordpress.org/plugins/polylang/) translations (`create-draft` with `translation_of`,
 `find-posts` by language), approving edits to published posts on the same review page (opt-in,
 [#9](https://github.com/spokospace/wordpress-content-mcp/issues/9)), creating categories and tags (`create-term`),
-and updating a draft's title, slug, excerpt, terms and featured image (`update-draft`).
+updating a draft's title, slug, excerpt, terms and featured image (`update-draft`),
+adding images to the media library (`prepare-media-upload` and `upload-media`, opt-in),
+and a settings screen and Agent requests page that can be read at a glance (tabs, status tiles, tools in groups;
+not released yet, see [Changelog](#changelog)).
 Moving posts to the trash stays with a person.
 
 ## Updates and releases
@@ -876,6 +881,10 @@ queue, the link and image check and `check-links` with stubbed HTTP responses (s
 `HEAD` → `GET`, private addresses, the per-host limit, the cache, the time budget).
 `settings.php` checks the settings: constant before saved option before default, filters last,
 the screen's sanitizer, the client configuration and the capabilities listed per account.
+`settings-status.php` renders the settings screen and each of its tabs: the warning notices, the status of what is
+in effect, the notices next to their fields, the Copy button and where its script is loaded.
+`agent-requests.php` renders Posts → Agent requests for each combination of publishing mode and holding edits: the
+explanation, the "nothing waiting" line and who gets the settings link.
 `updater.php` checks the updater against stubbed GitHub responses. `media-usage.php` covers
 `find-media-usage` and `delete-media` with a stub `$wpdb` that applies the plugin's `LIKE` filters to
 sample rows: every kind of place, revisions and longer names that must not count, and each skip
