@@ -19,7 +19,8 @@
       "php tests/create-draft.php \"${WP_ROOT:?set WP_ROOT to a WordPress checkout}\" spoko-content-mcp.php",
       "php tests/inner-content.php \"${WP_ROOT:?set WP_ROOT to a WordPress checkout}\" spoko-content-mcp.php",
       "php tests/publishing.php \"${WP_ROOT:?set WP_ROOT to a WordPress checkout}\" spoko-content-mcp.php",
-      "php tests/hold-live-edits.php \"${WP_ROOT:?set WP_ROOT to a WordPress checkout}\" spoko-content-mcp.php"
+      "php tests/hold-live-edits.php \"${WP_ROOT:?set WP_ROOT to a WordPress checkout}\" spoko-content-mcp.php",
+      "php tests/agent-requests.php"
     ]
   },
   "labels": {
