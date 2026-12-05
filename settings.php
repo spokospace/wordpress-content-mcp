@@ -140,7 +140,7 @@ final class Spoko_Content_MCP_Settings {
 	 */
 	public static function css(): string {
 		$css = <<<'CSS'
-.spoko-mcp { --text: #1d2327; --muted: #50575e; --line: #dcdcde; --line-soft: #f0f0f1; --bg: #f0f0f1; --surface: #fff; --subtle: #f6f7f7; --link: var(--wp-admin-theme-color, #2271b1); --link-hover: var(--wp-admin-theme-color-darker-20, #135e96); --info-soft: #f0f6fc; --accent: var(--wp-admin-theme-color, #3858e9); --accent-soft: color-mix(in srgb, var(--accent) 8%, #fff); --ok: #00a32a; --ok-text: #007017; --ok-soft: #edfaef; --warn: #dba617; --warn-icon: #996800; --warn-text: #755100; --warn-soft: #fcf9e8; --danger: #d63638; --danger-text: #b32d2e; --danger-soft: #fcf0f1; --mono: Consolas, Monaco, monospace; --radius: 8px; }
+.spoko-mcp { --text: #1d2327; --muted: #50575e; --line: #dcdcde; --line-soft: #f0f0f1; --bg: #f0f0f1; --surface: #fff; --subtle: #f6f7f7; --link: #2271b1; --link-hover: #135e96; --info-soft: #f0f6fc; --accent: var(--wp-admin-theme-color, #3858e9); --accent-soft: color-mix(in srgb, var(--accent) 8%, #fff); --ok: #00a32a; --ok-text: #007017; --ok-soft: #edfaef; --warn: #dba617; --warn-icon: #996800; --warn-text: #755100; --warn-soft: #fcf9e8; --danger: #d63638; --danger-text: #b32d2e; --danger-soft: #fcf0f1; --mono: Consolas, Monaco, monospace; --radius: 8px; }
 .spoko-mcp *, .spoko-mcp *::before, .spoko-mcp *::after { box-sizing: border-box; }
 .spoko-mcp h1, .spoko-mcp h2, .spoko-mcp h3, .spoko-mcp p { margin: 0; }
 .spoko-mcp h1 { font-size: 22px; font-weight: 600; line-height: 1.3; }
@@ -153,7 +153,7 @@ final class Spoko_Content_MCP_Settings {
 .spoko-mcp .muted { color: var(--muted); }
 /* Page header */
 .spoko-mcp .page-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px 24px; margin-bottom: 20px; }
-.spoko-mcp .page-head .lede { max-width: 44rem; margin-top: 4px; color: var(--muted); }
+.spoko-mcp .page-head .lede { max-width: 33rem; margin-top: 4px; color: var(--muted); }
 /* Badges: a state in words, on a tint */
 .spoko-mcp .badge { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 2px; background: var(--bg); color: var(--muted); font-size: 12px; font-weight: 600; line-height: 18px; white-space: nowrap; }
 .spoko-mcp .badge.ok { background: var(--ok-soft); color: var(--ok-text); }
@@ -167,20 +167,20 @@ final class Spoko_Content_MCP_Settings {
 .spoko-mcp .tile.info .dot { background: var(--link); }
 .spoko-mcp .head-badge { margin-top: 4px; padding: 5px 12px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); font-size: 13px; }
 /* Notices */
-.spoko-mcp .notice { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: 6px 12px; align-items: start; margin: 0 0 16px; box-shadow: none; padding: 12px 16px; border: 1px solid var(--line); border-left: 4px solid var(--muted); border-radius: 4px; background: var(--surface); }
-.spoko-mcp .notice > svg { margin-top: 1px; color: var(--muted); }
-.spoko-mcp .notice > p { max-width: 37rem; padding: 0; }
-.spoko-mcp .notice .lead-line { display: block; }
-.spoko-mcp .notice.ok { border-color: #b8e6bf; border-left-color: var(--ok); background: var(--ok-soft); }
-.spoko-mcp .notice.ok > svg { color: var(--ok-text); }
-.spoko-mcp .notice.warn { border-color: #f0dc9e; border-left-color: var(--warn); background: var(--warn-soft); }
-.spoko-mcp .notice.warn > svg { color: var(--warn-icon); }
-.spoko-mcp .notice.info { border-color: #c5d9ed; border-left-color: var(--link); background: var(--info-soft); }
-.spoko-mcp .notice.info > svg { color: var(--link); }
+.spoko-mcp .notice.inline { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: 6px 12px; align-items: start; margin: 0 0 16px; box-shadow: none; padding: 12px 16px; border: 1px solid var(--line); border-left: 4px solid var(--muted); border-radius: 4px; background: var(--surface); }
+.spoko-mcp .notice.inline > svg { margin-top: 1px; color: var(--muted); }
+.spoko-mcp .notice.inline > p { max-width: 33rem; padding: 0; }
+.spoko-mcp .notice.inline .lead-line { display: block; }
+.spoko-mcp .notice.inline.ok { border-color: #b8e6bf; border-left-color: var(--ok); background: var(--ok-soft); }
+.spoko-mcp .notice.inline.ok > svg { color: var(--ok-text); }
+.spoko-mcp .notice.inline.warn { border-color: #f0dc9e; border-left-color: var(--warn); background: var(--warn-soft); }
+.spoko-mcp .notice.inline.warn > svg { color: var(--warn-icon); }
+.spoko-mcp .notice.inline.info { border-color: #c5d9ed; border-left-color: var(--link); background: var(--info-soft); }
+.spoko-mcp .notice.inline.info > svg { color: var(--link); }
 .spoko-mcp .notice-action { align-self: center; font-weight: 600; white-space: nowrap; }
-.spoko-mcp .notice.inset { margin: 12px 0 0; padding: 10px 12px; font-size: 13px; }
+.spoko-mcp .notice.inline.inset { margin: 12px 0 0; padding: 10px 12px; font-size: 13px; }
 @media (max-width: 700px) {
-  .spoko-mcp .notice { grid-template-columns: 20px minmax(0, 1fr); }
+  .spoko-mcp .notice.inline { grid-template-columns: 20px minmax(0, 1fr); }
   .spoko-mcp .notice-action { grid-column: 2; }
 }
 /* Status: a row of tiles */
@@ -213,7 +213,7 @@ final class Spoko_Content_MCP_Settings {
 .spoko-mcp .tabs a[aria-current="page"] { color: var(--text); box-shadow: inset 0 -3px 0 var(--accent); }
 .spoko-mcp .tabs a:focus-visible { outline-offset: -2px; }
 .spoko-mcp .tabs .count { padding: 0 7px; border-radius: 2px; background: var(--line); color: var(--text); font-size: 12px; line-height: 18px; }
-.spoko-mcp .tabs a[aria-current="page"] .count { background: var(--accent-soft); color: var(--accent); }
+.spoko-mcp .tabs a[aria-current="page"] .count { background: var(--accent-soft); color: var(--text); }
 @media (max-width: 600px) {
   .spoko-mcp .tabs { gap: 0; justify-content: space-between; }
   .spoko-mcp .tabs a { gap: 5px; padding: 11px 6px 12px; font-size: 13px; }
@@ -226,10 +226,10 @@ final class Spoko_Content_MCP_Settings {
 .spoko-mcp .wp-header-end { display: none; }
 /* Cards */
 .spoko-mcp .panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
-.spoko-mcp .panel-head .lede { max-width: 37rem; margin-top: 4px; color: var(--muted); }
+.spoko-mcp .panel-head .lede { max-width: 33rem; margin-top: 4px; color: var(--muted); }
 .spoko-mcp .card { max-width: none; min-width: 0; margin-top: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); box-shadow: 0 1px 1px rgb(0 0 0 / 4%); }
 .spoko-mcp .card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 16px; padding: 14px 24px; border-bottom: 1px solid var(--line); }
-.spoko-mcp .card-head .lede { max-width: 37rem; margin-top: 4px; color: var(--muted); }
+.spoko-mcp .card-head .lede { max-width: 33rem; margin-top: 4px; color: var(--muted); }
 .spoko-mcp .card-body { padding: 20px 24px 24px; }
 /* Settings: one row per setting */
 .spoko-mcp .setting { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 8px 24px; padding: 20px 24px; border-top: 1px solid var(--line-soft); }
@@ -238,7 +238,7 @@ final class Spoko_Content_MCP_Settings {
 .spoko-mcp .check { display: flex; align-items: flex-start; gap: 10px; }
 .spoko-mcp .check input, .spoko-mcp .option input { flex: none; width: 18px; height: 18px; margin: 1.5px 0 0; accent-color: var(--accent); }
 .spoko-mcp .has-check > :not(.check) { margin-left: 28px; }
-.spoko-mcp .desc { max-width: 36rem; margin-top: 6px; color: var(--muted); }
+.spoko-mcp .desc { max-width: 33rem; margin-top: 6px; color: var(--muted); }
 .spoko-mcp .adds { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; color: var(--muted); font-size: 13px; }
 .spoko-mcp fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
 .spoko-mcp .options { border: 1px solid #c3c4c7; border-radius: 4px; overflow: hidden; }
@@ -324,7 +324,7 @@ final class Spoko_Content_MCP_Settings {
 .spoko-mcp .kinds { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .spoko-mcp .kind { display: flex; flex-direction: column; }
 .spoko-mcp .kind .card-body { display: flex; flex: 1; flex-direction: column; gap: 16px; }
-.spoko-mcp .kind .card-body > p { max-width: 37rem; }
+.spoko-mcp .kind .card-body > p { max-width: 33rem; }
 .spoko-mcp .kind .empty { margin-top: auto; }
 .spoko-mcp .kind.is-off { background: var(--subtle); box-shadow: none; }
 .spoko-mcp .kind.is-off p { color: var(--muted); }
@@ -337,6 +337,7 @@ final class Spoko_Content_MCP_Settings {
 .spoko-mcp .kind .table-wrap .table tbody tr:last-child td:last-child { border-bottom-right-radius: var(--radius); }
 .spoko-mcp .table a.user { font-weight: 600; }
 @media (max-width: 782px) { .spoko-mcp .kind .table-wrap { margin: 0 -16px -16px; } }
+.spoko-mcp .notice:not(.inline) { margin: 0 0 16px; }
 CSS;
 		return str_replace( '.spoko-mcp', '.wrap.spoko-mcp', $css );
 	}

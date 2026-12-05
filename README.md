@@ -79,30 +79,38 @@ tools.
 ### Settings
 
 **Settings → Spoko Content Editor** (also the "Settings" link on the Plugins screen, for users with
-`manage_options`) shows:
+`manage_options`) opens with its warnings and its status, and has four tabs under them: **Settings**, **Tools**,
+**Accounts** and **Connection**. Each tab is a page load of the same screen (`&tab=tools`, `&tab=accounts`,
+`&tab=connection`; the address without a tab opens Settings). The screen has the plugin's own look, whose style
+rules are printed in the page on this screen and on Posts → Agent requests only.
 
-![Settings → Spoko Content Editor: the endpoint and client configuration for this site, the create-draft switch, the publish mode and holding edits to published posts for approval](art/wporg/screenshot-6.png)
+![Settings → Spoko Content Editor: the status tiles, the four tabs, and the Permissions card with drafts, categories and tags, publishing and holding edits to published posts](art/wporg/screenshot-6.png)
 
-- **Warnings and status**, at the top: a warning notice while the MCP Adapter is not active, publishing is in
-  Direct mode, or an administrator account has an application password; and what is in effect now (the adapter,
-  the publishing mode, whether edits to published posts are held, the accounts with an application password, how
-  many tools are on), after `wp-config.php` and after code on the site.
-- **Connect an MCP client:** this site's endpoint and the configuration above with it filled in, with a Copy
-  button.
-- **Permissions:** create-draft and create-term on or off, the publish mode (`off`, `approval`, `direct`, see
-  [Publishing](#publishing)) and holding edits to published posts for approval (see
-  [Edits to published posts](#edits-to-published-posts)).
-- **Media:** whether agents may upload images (see [Media upload](#media-upload)) and the public media address
-  for headless sites (see [link-images](#link-images)).
-- **Tools**, after Save: every tool the plugin has, in six groups (Posts and pages, Blocks, Media, Categories
-  and tags, Links, Publishing and approval), each group with "n of m on", the access of each tool (reads, writes,
-  can replace or delete content) and the post types they work on. A tool that is not available now is listed as
-  **Off** with the setting that turns it on, and with `wp-config.php` or the filter when one of them decides.
-  Only this plugin's tools are listed, which are the ones its endpoint offers.
-- **Accounts with an application password:** each user's role and what it can also do through the
-  REST API with that password (change settings, save raw HTML, delete other people's posts,
-  publish, and, while edits to published posts are held, change published posts without approval),
-  since the password is not limited to these tools.
+- **Warnings**, under the title: a warning notice while the MCP Adapter is not active, publishing is in Direct
+  mode, or an administrator account has an application password (the account is named and linked).
+- **Status**, five tiles: the adapter and this site's endpoint, the publishing mode, whether edits to published
+  posts are held, how many accounts have an application password (and how many are administrators or can do more
+  than the tools need), and how many tools are on. They show what is in effect now, after `wp-config.php` and
+  after code on the site.
+- **Settings** tab, one form with one Save: **Permissions** (create-draft and create-term on or off, the publish
+  mode `off`, `approval` or `direct`, see [Publishing](#publishing), and holding edits to published posts for
+  approval, see [Edits to published posts](#edits-to-published-posts)) and **Media** (whether agents may upload
+  images, see [Media upload](#media-upload), and the public media address for headless sites, see
+  [link-images](#link-images)). Each switch says what it does and which tools it adds; the risk of Direct and the
+  limit of holding edits are notices next to their fields.
+- **Tools** tab: every tool the plugin has, in six groups (Posts and pages, Blocks, Media, Categories and tags,
+  Links, Publishing and approval), each group with "n of m on", the access of each tool (reads, writes, can
+  replace or delete) and the post types they work on. A tool that is not available now is listed as **Off** with
+  the setting that turns it on, and with `wp-config.php` or the filter when one of them decides. Only this
+  plugin's tools are listed, which are the ones its endpoint offers.
+- **Accounts** tab: each user with an application password, their role and what the account can also do through
+  the REST API with that password (change settings, save raw HTML, delete other people's posts, publish, and,
+  while edits to published posts are held, change published posts without approval), since the password is not
+  limited to these tools. An administrator's row is marked.
+- **Connection** tab: this site's endpoint, three steps (a separate user, an application password, the
+  configuration) and the client configuration with a Copy button.
+
+![The Tools tab: the six groups of tools with how many are on, what each tool reads or writes, and the setting that turns on a tool that is off](art/wporg/screenshot-7.png)
 
 A constant in `wp-config.php` wins over the screen and locks its field: `SPOKO_CONTENT_MCP_CREATE_DRAFTS`,
 `SPOKO_CONTENT_MCP_CREATE_TERMS`, `SPOKO_CONTENT_MCP_PUBLISH`, `SPOKO_CONTENT_MCP_HOLD_LIVE_EDITS`, `SPOKO_CONTENT_MCP_MEDIA_UPLOAD`, `SPOKO_CONTENT_MCP_MEDIA_BASE`. The filters
@@ -110,8 +118,6 @@ A constant in `wp-config.php` wins over the screen and locks its field: `SPOKO_C
 `spoko_content_mcp_media_upload`, `spoko_content_mcp_media_base`) run last, as before, and the screen notes when one is in use. The
 screen saves one option, `spoko_content_mcp_settings`. Raw HTML for the agent
 (`SPOKO_CONTENT_MCP_ALLOW_UNFILTERED_HTML`) is not on the screen: it stays a constant or a filter.
-
-![The end of the list of tools, the public media address, and the accounts with an application password with what each can also do through the REST API](art/wporg/screenshot-7.png)
 
 ## Tools
 
@@ -890,6 +896,14 @@ Passed on MariaDB 11.8 and MySQL 9.4 for 2.6.0. All exit 0 when everything passe
 
 ## Changelog
 
+- **Unreleased**: Settings → Spoko Content Editor and Posts → Agent requests get the plugin's own look. The settings
+  screen has four tabs under its status (**Settings**, **Tools**, **Accounts**, **Connection**; each tab is a page
+  load of the same screen, and the Permissions and Media fields stay in one form with one Save), the status is five
+  tiles, the switches and the tools are in cards, and the help texts are shorter. Posts → Agent requests shows its
+  two kinds of request as two cards with their own empty states. The style rules are printed inline on these two
+  screens only (no new file, no build step) and every rule starts with the plugin's own wrapper, so no other admin
+  page changes. Screenshots 6 and 7 on WordPress.org show the new screens. Nothing stored and nothing an agent may
+  do changed.
 - **Unreleased**: Posts → Agent requests and the Status of Settings → Spoko Content Editor no longer say more than
   is true. The "Off" texts and the notice for both kinds being off speak about the settings (not "no request can
   arrive"), mention the filter when code on the site decides per post, and the notice is left out while something is
