@@ -38,10 +38,12 @@ the plugin from GitHub releases; the WordPress.org build ships without it. Requi
 ## Conventions observed in the code
 
 - WordPress Coding Standards (tabs, `array()`, Yoda conditions, snake_case), not PSR-12. PHP 8.1
-  is the minimum: no 8.2+ features (readonly classes, DNF types, `json_validate()`). Existing code is not
-  rewritten to 8.x syntax, and new code stays PHP 7.4-compatible too: the GitHub updater reports the
-  installed version's `Requires PHP`, so a GitHub-build site on PHP 7.4 still running 2.7.x is offered
-  every later release, and PHP 8-only syntax would break it. Allowing PHP 8.x syntax is the owner's call.
+  is the minimum, and PHP 7.4 is no longer supported (owner's decision, 2026-12-05): new code may use PHP 8.0
+  and 8.1 syntax and functions, but no 8.2+ features (readonly classes, DNF types, `json_validate()`).
+  Existing code is not rewritten to 8.x syntax for its own sake. Known cost: the GitHub updater reports the
+  installed version's `Requires PHP`, so a GitHub-build site on PHP below 8.1 that still runs 2.7.x is offered
+  every later release, and the first release with PHP 8 syntax breaks it. The pull request that first uses
+  such syntax says so in the changelog (`README.md` and `readme.txt`).
 - Errors are returned as `WP_Error` with a stable code and a human sentence, never thrown.
 - Code comments and docs are in English.
 - `phpcs:ignore` comments carry the reason after `--`.
