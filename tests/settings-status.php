@@ -243,7 +243,7 @@ check( 'the publishing options have a group name that is read out', false !== st
 check( 'the old heading "Tools" does not head the switches', 1 === substr_count( $html, '>Tools</h2>' ) );
 preg_match_all( '/<h3>\s*([^<]+?)\s*<span class="description">\s*(\d+ of \d+ on)\s*<\/span>/s', $html, $groups, PREG_SET_ORDER );
 check( 'six group headings in order, each with "n of m on"', array( 'Posts and pages', 'Blocks', 'Media', 'Categories and tags', 'Links', 'Publishing and approval' ) === array_column( $groups, 1 ) && array( '3 of 3 on', '8 of 8 on', '6 of 8 on', '1 of 1 on', '1 of 1 on', '1 of 3 on' ) === array_column( $groups, 2 ) );
-check( 'all 24 tools are listed once, the other plugin\'s tool is not', 24 === preg_match_all( '/<td><code>[a-z-]+<\/code><\/td>/', $html ) && false === strpos( $html, 'posts-get' ) );
+check( 'all 24 tools are listed once, the other plugin\'s tool is not', 24 === preg_match_all( '/<td[^>]*><code>[a-z-]+<\/code><\/td>/', $html ) && false === strpos( $html, 'posts-get' ) );
 check( 'a tool that is off says "Off" in words, with its setting', false !== strpos( $html, '<strong>Off</strong>. Setting: Media → Upload.' ) && false !== strpos( $html, '<strong>Off</strong>. Setting: Permissions → Publishing (Direct).' ) && false !== strpos( $html, '<strong>Off</strong>. Setting: Permissions → Published posts.' ) );
 check( 'the status says how many tools are on, by kind of access', false !== strpos( status_of( $html ), '<strong>20 of 24 tools on</strong>. 7 read, 9 write, 4 can replace or delete content.' ) );
 

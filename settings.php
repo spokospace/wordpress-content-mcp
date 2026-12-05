@@ -995,7 +995,7 @@ JS;
 				<tbody>
 					<?php foreach ( $group['tools'] as $tool ) : ?>
 						<tr>
-							<td><code><?php echo esc_html( $tool['name'] ); ?></code></td>
+							<td style="white-space:nowrap"><code><?php echo esc_html( $tool['name'] ); ?></code></td>
 							<td><?php echo esc_html( $access[ $tool['access'] ] ); ?></td>
 							<td>
 								<?php if ( $tool['on'] ) : ?>
