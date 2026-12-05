@@ -904,6 +904,11 @@ Passed on MariaDB 11.8 and MySQL 9.4 for 2.6.0. All exit 0 when everything passe
 
 ## Changelog
 
+- **2.9.1**: On a site that filters `rest_url()` down to a path (`/wp-json/...`), `prepare-media-upload`
+  returned an `upload_url` without scheme and host, so the agent could not send the file to it, and the endpoint
+  on Settings → Spoko Content Editor (also in the configuration copied from the Connection tab) was a path as
+  well. Both are now always full addresses. Nothing stored and nothing an agent may do changed, so MCP clients
+  need no restart.
 - **2.9.0**: Settings → Spoko Content Editor and Posts → Agent requests can be read at a glance. The settings
   screen opens with its warnings and its status. A warning notice appears under the title for each of these while it
   is true, and cannot be dismissed: the MCP Adapter is not active, publishing is in Direct mode, an administrator
