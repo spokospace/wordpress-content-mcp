@@ -562,18 +562,28 @@ JS;
 	const ACCOUNTS_LIMIT = 100;
 
 	/**
-	 * Users of this site with at least one application password that match a user query.
+	 * Users of this site whose application-password row exists and who match a user query. The row can be empty
+	 * (the last password was revoked): with_password() drops those.
 	 *
-	 * @param array $query Arguments for get_users(), on top of "has an application password".
+	 * @param array $query Arguments for get_users(), on top of "has the application-password row".
 	 * @return WP_User[]
 	 */
 	private static function accounts_matching( array $query ): array {
-		$users = get_users(
+		return get_users(
 			$query + array(
 				'meta_key'     => WP_Application_Passwords::USERMETA_KEY_APPLICATION_PASSWORDS, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- admin screen only
 				'meta_compare' => 'EXISTS',
 			)
 		);
+	}
+
+	/**
+	 * The users among these that have at least one application password.
+	 *
+	 * @param WP_User[] $users Users.
+	 * @return WP_User[]
+	 */
+	private static function with_password( array $users ): array {
 		return array_values(
 			array_filter(
 				$users,
@@ -585,19 +595,36 @@ JS;
 	}
 
 	/**
-	 * Users of this site with at least one application password: the first ACCOUNTS_LIMIT of them, and every
-	 * administrator account among the rest. The administrators are asked for on their own, without a limit, so the
-	 * warning about them cannot miss one on a site with more accounts than the list shows.
+	 * Users of this site with at least one application password: those among the first ACCOUNTS_LIMIT matches, and
+	 * every administrator account among the rest. When the query was cut, the administrators are asked for on their
+	 * own, without a limit, so the warning about them cannot miss one on a site with more accounts than the list
+	 * shows. On a network the super administrators are always asked for as well: they can manage this site without
+	 * a role on it, so the site's own user query does not find them.
 	 *
-	 * @return array{users: WP_User[], more: bool} "more" when the site has accounts that are not in the list.
+	 * @return array{users: WP_User[], more: bool} "more" when the query was cut, so the site may have accounts that
+	 *                                             are not in the list.
 	 */
 	private static function agent_accounts(): array {
-		$users = self::accounts_matching( array( 'number' => self::ACCOUNTS_LIMIT + 1 ) );
-		$more  = count( $users ) > self::ACCOUNTS_LIMIT;
-		$users = array_slice( $users, 0, self::ACCOUNTS_LIMIT );
-		if ( $more ) {
+		$found = self::accounts_matching( array( 'number' => self::ACCOUNTS_LIMIT + 1 ) );
+		// Counted before the empty rows are dropped: a cut query stays a cut query whatever its rows hold.
+		$more  = count( $found ) > self::ACCOUNTS_LIMIT;
+		$users = self::with_password( array_slice( $found, 0, self::ACCOUNTS_LIMIT ) );
+
+		$admins = $more ? self::accounts_matching( array( 'capability' => 'manage_options' ) ) : array();
+		if ( is_multisite() && array() !== get_super_admins() ) {
+			$admins = array_merge(
+				$admins,
+				self::accounts_matching(
+					array(
+						'login__in' => get_super_admins(),
+						'blog_id'   => 0,
+					)
+				)
+			);
+		}
+		if ( array() !== $admins ) {
 			// Keyed by ID, so an administrator who is already among the first ones is not listed twice.
-			$admins = self::administrators( self::accounts_matching( array( 'capability' => 'manage_options' ) ) );
+			$admins = self::administrators( self::with_password( $admins ) );
 			$users  = array_values( array_column( $users, null, 'ID' ) + array_column( $admins, null, 'ID' ) );
 		}
 		return array(
@@ -1595,7 +1622,7 @@ JS;
 								echo esc_html(
 									sprintf(
 										/* translators: %d: number of accounts the list shows before the administrators */
-										__( 'This site has more accounts with an application password than are listed: the list shows the first %d and every administrator account.', 'spoko-content-mcp' ),
+										__( 'The list shows the first %d accounts with an application password and every administrator account. This site may have more.', 'spoko-content-mcp' ),
 										self::ACCOUNTS_LIMIT
 									)
 								);
