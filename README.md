@@ -834,6 +834,7 @@ php tests/update-draft.php /path/to/wordpress spoko-content-mcp.php
 php tests/publishing.php /path/to/wordpress spoko-content-mcp.php
 php tests/hold-live-edits.php /path/to/wordpress spoko-content-mcp.php
 php tests/settings.php
+php tests/agent-requests.php
 php tests/updater.php
 php tests/media-usage.php
 ```
@@ -880,6 +881,13 @@ Passed on MariaDB 11.8 and MySQL 9.4 for 2.6.0. All exit 0 when everything passe
 
 ## Changelog
 
+- **Unreleased**: Posts → Agent requests now says whose page it is and when requests arrive. Under its title it
+  names Spoko Content Editor for MCP, with a link to Settings → Spoko Content Editor for people who can open the
+  settings (everyone else reads that an administrator sets what agents may ask for). For each of the two kinds of
+  request, posts waiting to be published and edits to published posts, it says whether that kind is on, how a
+  request gets there and what the person can do with it, and has its own "nothing waiting" line. When both kinds are
+  off it says that no request can arrive with the current settings. The single "No open requests." line is gone.
+  Nothing stored and nothing an agent may do changed.
 - **Unreleased**: fixed: the tool table on Settings → Spoko Content Editor listed every ability in the
   `spoko-content` category, so tools of another plugin that uses the same category (SPOKO Enhanced WP REST API)
   appeared as this plugin's. It now lists exactly the tools this plugin's MCP server offers. What agents get did
