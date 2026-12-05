@@ -905,6 +905,13 @@ Passed on MariaDB 11.8 and MySQL 9.4 for 2.6.0. All exit 0 when everything passe
 
 ## Changelog
 
+- **Unreleased**: Settings → Spoko Content Editor on a site with more than 100 accounts that have an application
+  password. The warning about an administrator account no longer misses one that stands after the first 100: the
+  administrators are asked for on their own and are all named and listed. The status and the Accounts tab say that
+  the totals are a lower bound ("100 or more accounts", "at least") where they used to look exact, and the list says
+  that it shows the first 100 accounts and every administrator. On a multisite network, a super administrator
+  with an application password is warned about and listed as well, with or without a role on the site. Single sites
+  with up to 100 such accounts see no change.
 - **Unreleased**: Settings → Spoko Content Editor and Posts → Agent requests get the plugin's own look. The settings
   screen has four tabs under its status (**Settings**, **Tools**, **Accounts**, **Connection**; each tab is a page
   load of the same screen, and the Permissions and Media fields stay in one form with one Save), the status is five

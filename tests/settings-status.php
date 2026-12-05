@@ -20,12 +20,22 @@ if ( false !== getenv( 'SPOKO_TEST_CASE' ) ) {
 	$GLOBALS['enqueued'] = array();
 	$GLOBALS['posts']    = array();
 	$GLOBALS['users']    = array();
-	foreach ( $case['users'] as $i => $user ) {
+	$GLOBALS['super_admins'] = $case['super_admins'];
+	// Accounts that stand before the named ones in the user query, to fill the list past its limit.
+	$filler = array();
+	for ( $i = 0; $i < $case['filler']; $i++ ) {
+		$filler[] = array( 'login' => 'filler-' . $i, 'role' => 'author', 'caps' => array( 'publish_posts' ) );
+	}
+	foreach ( array_merge( $filler, $case['users'] ) as $i => $user ) {
 		$GLOBALS['users'][] = (object) array(
 			'ID'         => $i + 1,
 			'user_login' => $user['login'],
 			'roles'      => array( $user['role'] ),
 			'allcaps'    => $user['caps'],
+			// An empty application-password row (the last password was revoked), and an account of the network
+			// that has no role on this site.
+			'revoked'    => ! empty( $user['revoked'] ),
+			'member'     => ! isset( $user['member'] ) || $user['member'],
 		);
 	}
 	if ( $case['adapter'] ) {
@@ -35,7 +45,7 @@ if ( false !== getenv( 'SPOKO_TEST_CASE' ) ) {
 	}
 	class WP_Application_Passwords {
 		const USERMETA_KEY_APPLICATION_PASSWORDS = '_application_passwords';
-		public static function get_user_application_passwords( $id ) { return array( array( 'name' => 'agent' ) ); }
+		public static function get_user_application_passwords( $id ) { return $GLOBALS['users'][ $id - 1 ]->revoked ? array() : array( array( 'name' => 'agent' ) ); }
 	}
 	function apply_filters( $tag, $value, ...$args ) { return isset( $GLOBALS['filters'][ $tag ] ) ? $GLOBALS['filters'][ $tag ] : $value; }
 	function has_filter( $tag ) { return isset( $GLOBALS['filters'][ $tag ] ); }
@@ -74,8 +84,25 @@ if ( false !== getenv( 'SPOKO_TEST_CASE' ) ) {
 		}
 		return $found;
 	}
-	function user_can( $user, $cap ) { return in_array( $cap, $user->allcaps, true ); }
-	function get_users( $args ) { return $GLOBALS['users']; }
+	// A super administrator of a network can do everything, with or without a role on the site.
+	function user_can( $user, $cap ) { return in_array( $cap, $user->allcaps, true ) || in_array( $user->user_login, get_super_admins(), true ); }
+	function is_multisite() { return array() !== $GLOBALS['super_admins']; }
+	function get_super_admins() { return $GLOBALS['super_admins']; }
+	// As WP_User_Query: the users of this site (of the whole network with blog_id 0), "capability" keeps the users
+	// whose role or own capabilities have it, "login__in" the named ones, "number" cuts the list.
+	function get_users( $args ) {
+		$users = $GLOBALS['users'];
+		if ( ! isset( $args['blog_id'] ) || 0 !== $args['blog_id'] ) {
+			$users = array_values( array_filter( $users, function ( $user ) { return $user->member; } ) );
+		}
+		if ( isset( $args['login__in'] ) ) {
+			$users = array_values( array_filter( $users, function ( $user ) use ( $args ) { return in_array( $user->user_login, $args['login__in'], true ); } ) );
+		}
+		if ( isset( $args['capability'] ) ) {
+			$users = array_values( array_filter( $users, function ( $user ) use ( $args ) { return in_array( $args['capability'], $user->allcaps, true ); } ) );
+		}
+		return isset( $args['number'] ) ? array_slice( $users, 0, $args['number'] ) : $users;
+	}
 	function wp_roles() { return (object) array( 'role_names' => array( 'administrator' => 'Administrator', 'editor' => 'Editor' ) ); }
 	function translate_user_role( $name ) { return $name; }
 	function wp_json_encode( $d, $o = 0 ) { return json_encode( $d, $o ); }
@@ -146,6 +173,8 @@ function run_case( array $case ): string {
 		'constants' => array(),
 		'filters'   => array(),
 		'users'     => array(),
+		'filler'    => 0,
+		'super_admins' => array(),
 		'adapter'   => true,
 		'leftover'  => false,
 		'tab'       => '',
@@ -331,6 +360,33 @@ check( 'publishing fixed to Off in wp-config.php: both publishing tools say Off 
 $html = run_case( array( 'tab' => 'accounts', 'settings' => array( 'hold_live_edits' => true ), 'users' => array( $admin, $editor ) ) );
 check( 'accounts tab: the administrator row is marked in words, the other is not', 1 === substr_count( $html, 'Named in the warning above' ) && 1 === substr_count( $html, 'class="row-warn"' ) && false !== strpos( $html, '>Administrator</span>' ) );
 check( 'accounts tab: what each can also do is listed', false !== strpos( $html, '<li>publish</li>' ) && false !== strpos( $html, '<li>delete other people&#039;s posts</li>' ) && false !== strpos( $html, '<li>change published posts without approval</li>' ) );
+
+// More accounts than the list shows (#88): the administrator past the limit is still warned about and listed.
+$html = run_case( array( 'filler' => 101, 'users' => array( $admin ) ) );
+check( 'an administrator after 101 other accounts: the warning names it', 1 === substr_count( warnings_of( $html ), 'notice-warning' ) && false !== strpos( warnings_of( $html ), 'An administrator account has an application password: <a href="https://cms.example.com/wp-admin/user-edit.php?user_id=102">marta</a>.' ) );
+check( 'the status says the totals are a lower bound and counts the administrator exactly', false !== strpos( tile( $html, 'Accounts' ), '<p class="tile-value">101 or more accounts</p>' ) && false !== strpos( tile( $html, 'Accounts' ), 'Administrators: 1.' ) && false !== strpos( tile( $html, 'Accounts' ), 'Can do more than the tools need: at least 101.' ) );
+check( 'the Accounts tab count says there are more', false !== strpos( $html, '<span class="count">101+</span>' ) );
+$html = run_case( array( 'tab' => 'accounts', 'filler' => 101, 'users' => array( $admin ) ) );
+check( 'accounts tab: the first 100 accounts and the administrator are listed, and the page says the list is cut', 101 === substr_count( $html, '<a class="user"' ) && 1 === substr_count( $html, 'class="row-warn"' ) && false !== strpos( $html, '>marta</a>' ) && false === strpos( $html, '>filler-100</a>' ) && false !== strpos( $html, 'The list shows the first 100 accounts with an application password and every administrator account. This site may have more.' ) );
+$html = run_case( array( 'tab' => 'accounts', 'filler' => 100, 'users' => array( $admin, $other_admin ) ) );
+check( 'two administrators past the limit: both listed once, both in the warning', 102 === substr_count( $html, '<a class="user"' ) && 2 === substr_count( $html, 'class="row-warn"' ) && false !== strpos( warnings_of( $html ), '>marta</a>, <a' ) && false !== strpos( warnings_of( $html ), '>piotr</a>' ) );
+$html = run_case( array( 'tab' => 'accounts', 'filler' => 99, 'users' => array( $admin ) ) );
+check( 'exactly 100 accounts: exact totals, no "or more", no note about a cut list', false !== strpos( tile( $html, 'Accounts' ), '<p class="tile-value">100 accounts</p>' ) && false !== strpos( tile( $html, 'Accounts' ), 'Can do more than the tools need: 100.' ) && false !== strpos( $html, '<span class="count">100</span>' ) && false === strpos( $html, 'This site may have more.' ) && 100 === substr_count( $html, '<a class="user"' ) );
+$revoked = array( 'login' => 'old-agent', 'role' => 'author', 'caps' => array( 'publish_posts' ), 'revoked' => true );
+$html    = run_case( array( 'tab' => 'accounts', 'filler' => 99, 'users' => array( $revoked, $author, $admin ) ) );
+check( 'an empty password row among the first 101 matches does not hide that the query was cut: the administrator after them is warned about and listed', false !== strpos( warnings_of( $html ), '>marta</a>' ) && 1 === substr_count( $html, 'class="row-warn"' ) && false === strpos( $html, '>old-agent</a>' ) && false !== strpos( tile( $html, 'Accounts' ), 'or more accounts' ) && false !== strpos( $html, 'This site may have more.' ) );
+// On a network: a super administrator can manage the site without a role on it.
+$network_admin = array( 'login' => 'root', 'role' => 'none', 'caps' => array(), 'member' => false );
+$site_editor   = array( 'login' => 'ewa', 'role' => 'editor', 'caps' => array( 'publish_posts' ) );
+$html          = run_case( array( 'tab' => 'accounts', 'users' => array( $author, $network_admin ), 'super_admins' => array( 'root', 'ewa' ) ) );
+check( 'network, few accounts: a super administrator without a role on the site is warned about and listed', false !== strpos( warnings_of( $html ), '>root</a>' ) && 1 === substr_count( $html, 'class="row-warn"' ) && false !== strpos( tile( $html, 'Accounts' ), '<p class="tile-value">2 accounts</p>' ) && false !== strpos( tile( $html, 'Accounts' ), 'Administrators: 1.' ) );
+$html = run_case( array( 'tab' => 'accounts', 'filler' => 101, 'users' => array( $site_editor, $network_admin ), 'super_admins' => array( 'root', 'ewa' ) ) );
+check( 'network, more than 100 accounts: super administrators after the limit, with a smaller role on the site or with none, are both warned about and listed', false !== strpos( warnings_of( $html ), '>ewa</a>' ) && false !== strpos( warnings_of( $html ), '>root</a>' ) && 2 === substr_count( $html, 'class="row-warn"' ) && false !== strpos( tile( $html, 'Accounts' ), 'Administrators: 2.' ) );
+$html = run_case( array( 'users' => array( $author, array( 'login' => 'root', 'role' => 'none', 'caps' => array(), 'member' => false, 'revoked' => true ) ), 'super_admins' => array( 'root' ) ) );
+check( 'network: a super administrator whose application password was revoked is not warned about', 0 === substr_count( warnings_of( $html ), 'notice-warning' ) && false !== strpos( tile( $html, 'Accounts' ), '<p class="tile-value">1 account</p>' ) );
+$html = run_case( array( 'filler' => 101 ) );
+check( 'more than 100 accounts and no administrator: no warning', 0 === substr_count( warnings_of( $html ), 'notice-warning' ) && false !== strpos( tile( $html, 'Accounts' ), 'Administrators: 0.' ) );
+
 $html = run_case( array( 'tab' => 'accounts' ) );
 check( 'accounts tab, no account: an empty state that points to Connection', false !== strpos( $html, '<h3>No accounts yet</h3>' ) && false !== strpos( $html, 'tab=connection' ) && false === strpos( $html, '<table' ) );
 

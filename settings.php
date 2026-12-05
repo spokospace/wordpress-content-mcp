@@ -556,18 +556,34 @@ JS;
 	}
 
 	/**
-	 * Users of this site with at least one application password.
+	 * How many accounts with an application password the screen lists. Administrator accounts are listed on top of
+	 * it, however many there are.
+	 */
+	const ACCOUNTS_LIMIT = 100;
+
+	/**
+	 * Users of this site whose application-password row exists and who match a user query. The row can be empty
+	 * (the last password was revoked): with_password() drops those.
 	 *
+	 * @param array $query Arguments for get_users(), on top of "has the application-password row".
 	 * @return WP_User[]
 	 */
-	private static function agent_accounts(): array {
-		$users = get_users(
-			array(
-				'meta_key'     => WP_Application_Passwords::USERMETA_KEY_APPLICATION_PASSWORDS, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- admin screen, one query
+	private static function accounts_matching( array $query ): array {
+		return get_users(
+			$query + array(
+				'meta_key'     => WP_Application_Passwords::USERMETA_KEY_APPLICATION_PASSWORDS, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- admin screen only
 				'meta_compare' => 'EXISTS',
-				'number'       => 100,
 			)
 		);
+	}
+
+	/**
+	 * The users among these that have at least one application password.
+	 *
+	 * @param WP_User[] $users Users.
+	 * @return WP_User[]
+	 */
+	private static function with_password( array $users ): array {
 		return array_values(
 			array_filter(
 				$users,
@@ -575,6 +591,45 @@ JS;
 					return array() !== WP_Application_Passwords::get_user_application_passwords( $user->ID );
 				}
 			)
+		);
+	}
+
+	/**
+	 * Users of this site with at least one application password: those among the first ACCOUNTS_LIMIT matches, and
+	 * every administrator account among the rest. When the query was cut, the administrators are asked for on their
+	 * own, without a limit, so the warning about them cannot miss one on a site with more accounts than the list
+	 * shows. On a network the super administrators are always asked for as well: they can manage this site without
+	 * a role on it, so the site's own user query does not find them.
+	 *
+	 * @return array{users: WP_User[], more: bool} "more" when the query was cut, so the site may have accounts that
+	 *                                             are not in the list.
+	 */
+	private static function agent_accounts(): array {
+		$found = self::accounts_matching( array( 'number' => self::ACCOUNTS_LIMIT + 1 ) );
+		// Counted before the empty rows are dropped: a cut query stays a cut query whatever its rows hold.
+		$more  = count( $found ) > self::ACCOUNTS_LIMIT;
+		$users = self::with_password( array_slice( $found, 0, self::ACCOUNTS_LIMIT ) );
+
+		$admins = $more ? self::accounts_matching( array( 'capability' => 'manage_options' ) ) : array();
+		if ( is_multisite() && array() !== get_super_admins() ) {
+			$admins = array_merge(
+				$admins,
+				self::accounts_matching(
+					array(
+						'login__in' => get_super_admins(),
+						'blog_id'   => 0,
+					)
+				)
+			);
+		}
+		if ( array() !== $admins ) {
+			// Keyed by ID, so an administrator who is already among the first ones is not listed twice.
+			$admins = self::administrators( self::with_password( $admins ) );
+			$users  = array_values( array_column( $users, null, 'ID' ) + array_column( $admins, null, 'ID' ) );
+		}
+		return array(
+			'users' => $users,
+			'more'  => $more,
 		);
 	}
 
@@ -664,7 +719,9 @@ JS;
 			return;
 		}
 		$endpoint = rest_url( Spoko_Content_MCP::REST_NAMESPACE . '/' . Spoko_Content_MCP::REST_ROUTE );
-		$users    = self::agent_accounts();
+		$accounts = self::agent_accounts();
+		$users    = $accounts['users'];
+		$more     = $accounts['more'];
 		$tab      = self::current_tab();
 		$active   = self::adapter_active();
 		?>
@@ -679,14 +736,14 @@ JS;
 			<?php // WordPress puts the notices of saving after this line (common.js), as on every Settings page, not inside the header. ?>
 			<hr class="wp-header-end">
 			<?php self::render_warnings( $users ); ?>
-			<?php self::render_status( $users, $endpoint ); ?>
-			<?php self::render_tabs( $users ); ?>
+			<?php self::render_status( $users, $endpoint, $more ); ?>
+			<?php self::render_tabs( $users, $more ); ?>
 
 			<?php
 			if ( 'tools' === $tab ) {
 				self::render_tools();
 			} elseif ( 'accounts' === $tab ) {
-				self::render_accounts( $users );
+				self::render_accounts( $users, $more );
 			} elseif ( 'connection' === $tab ) {
 				self::render_connection( $endpoint );
 			} else {
@@ -702,8 +759,9 @@ JS;
 	 * count.
 	 *
 	 * @param WP_User[] $users The accounts with an application password (agent_accounts()).
+	 * @param bool      $more  Whether the site has accounts that are not in the list.
 	 */
-	private static function render_tabs( array $users ): void {
+	private static function render_tabs( array $users, bool $more ): void {
 		$totals = self::tool_totals();
 		$labels = array(
 			'settings'   => __( 'Settings', 'spoko-content-mcp' ),
@@ -721,7 +779,7 @@ JS;
 				$long = sprintf( __( '%1$d of %2$d on', 'spoko-content-mcp' ), $totals['on'], $totals['total'] );
 				echo ' <span class="count"><span aria-hidden="true">' . esc_html( $short ) . '</span><span class="screen-reader-text">' . esc_html( $long ) . '</span></span>';
 			} elseif ( 'accounts' === $name ) {
-				echo ' <span class="count">' . esc_html( (string) count( $users ) ) . '</span>';
+				echo ' <span class="count">' . esc_html( count( $users ) . ( $more ? '+' : '' ) ) . '</span>';
 			}
 			echo '</a>';
 		}
@@ -1152,8 +1210,10 @@ JS;
 	 *
 	 * @param WP_User[] $users    The accounts with an application password (agent_accounts()).
 	 * @param string    $endpoint This site's MCP endpoint.
+	 * @param bool      $more     Whether the site has accounts that are not in the list: the totals are then a
+	 *                            lower bound and say so (the number of administrators is always exact).
 	 */
-	public static function render_status( array $users, string $endpoint ): void {
+	public static function render_status( array $users, string $endpoint, bool $more = false ): void {
 		$mode = Spoko_Content_MCP_Publishing::mode();
 		$held = Spoko_Content_MCP_Held::enabled();
 
@@ -1222,7 +1282,7 @@ JS;
 				'note'   => '',
 			);
 		} else {
-			$more     = count(
+			$can_more = count(
 				array_filter(
 					$users,
 					function ( $user ) {
@@ -1234,15 +1294,23 @@ JS;
 			$tiles[]  = array(
 				'state'  => $admins > 0 ? 'warn' : '',
 				'label'  => __( 'Accounts', 'spoko-content-mcp' ),
-				/* translators: %d: number of accounts that have an application password */
-				'value'  => sprintf( _n( '%d account', '%d accounts', count( $users ), 'spoko-content-mcp' ), count( $users ) ),
+				'value'  => $more
+					/* translators: %d: number of accounts that have an application password; the site has more than that */
+					? sprintf( __( '%d or more accounts', 'spoko-content-mcp' ), count( $users ) )
+					/* translators: %d: number of accounts that have an application password */
+					: sprintf( _n( '%d account', '%d accounts', count( $users ), 'spoko-content-mcp' ), count( $users ) ),
 				'detail' => esc_html__( 'Have an application password.', 'spoko-content-mcp' ) . ' '
 					. ( $admins > 0 ? '<span class="flag">' : '' )
 					/* translators: %d: number of administrator accounts */
 					. esc_html( sprintf( __( 'Administrators: %d.', 'spoko-content-mcp' ), $admins ) )
 					. ( $admins > 0 ? '</span>' : '' ) . ' '
-					/* translators: %d: number of accounts that can do more than the tools need */
-					. esc_html( sprintf( __( 'Can do more than the tools need: %d.', 'spoko-content-mcp' ), $more ) ),
+					. esc_html(
+						$more
+							/* translators: %d: number of accounts that can do more than the tools need; the site has accounts that were not counted */
+							? sprintf( __( 'Can do more than the tools need: at least %d.', 'spoko-content-mcp' ), $can_more )
+							/* translators: %d: number of accounts that can do more than the tools need */
+							: sprintf( __( 'Can do more than the tools need: %d.', 'spoko-content-mcp' ), $can_more )
+					),
 				'note'   => '',
 			);
 		}
@@ -1536,8 +1604,9 @@ JS;
 	 * The Accounts tab: the accounts with an application password, an administrator's row marked in words.
 	 *
 	 * @param WP_User[] $users The accounts with an application password (agent_accounts()).
+	 * @param bool      $more  Whether the site has accounts that are not in the list.
 	 */
-	private static function render_accounts( array $users ): void {
+	private static function render_accounts( array $users, bool $more ): void {
 		?>
 		<section class="panel" aria-labelledby="spoko-content-mcp-accounts">
 			<div class="card">
@@ -1546,6 +1615,19 @@ JS;
 						<h2 id="spoko-content-mcp-accounts"><?php esc_html_e( 'Accounts with an application password', 'spoko-content-mcp' ); ?></h2>
 						<?php if ( array() !== $users ) : ?>
 							<p class="lede"><?php esc_html_e( 'An application password works for the whole REST API with the user\'s role, not only for these tools. If one of these accounts is used by an agent, check that it cannot do more than you want an agent to do.', 'spoko-content-mcp' ); ?></p>
+						<?php endif; ?>
+						<?php if ( $more ) : ?>
+							<p class="lede">
+								<?php
+								echo esc_html(
+									sprintf(
+										/* translators: %d: number of accounts the list shows before the administrators */
+										__( 'The list shows the first %d accounts with an application password and every administrator account. This site may have more.', 'spoko-content-mcp' ),
+										self::ACCOUNTS_LIMIT
+									)
+								);
+								?>
+							</p>
 						<?php endif; ?>
 					</div>
 				</div>
