@@ -1,0 +1,24 @@
+{
+ "focusSelector": null,
+ "mask": null,
+ "signedIn": true,
+ "pages": {
+  "http://127.0.0.1:8889/wp-admin/options-general.php?page=spoko-content-mcp": {
+   "slug": "wp-admin_options-general_php-hbcfd8d37",
+   "widths": {
+    "375": {
+     "height": 900,
+     "focus": null
+    },
+    "768": {
+     "height": 900,
+     "focus": null
+    },
+    "1440": {
+     "height": 900,
+     "focus": null
+    }
+   }
+  }
+ }
+}
