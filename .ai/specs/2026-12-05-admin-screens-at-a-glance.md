@@ -226,7 +226,8 @@ the endpoint), the spec decides.
 - **Admin screens.** Only WordPress's own admin styles and components (notices, form tables, list tables, the tab
   strip, buttons) in Phases 1 to 3. Phase 4 adds the plugin's own style rules for the accepted look (D15; about
   230 lines in the mockup): printed in a `<style>` element on these two screens only, and every rule limited to
-  the plugin's own wrapper on the page, so that nothing else in wp-admin changes. No external asset. Every new text is translatable and every printed value escaped. The settings
+  the plugin's own wrapper on the page, so that nothing else in wp-admin changes. No external asset. Every new
+  text is translatable and every printed value escaped. The settings
   form keeps WordPress's own nonce; the copy button sends nothing to the server.
 - **Distribution.** No new file in either release archive. A changelog entry in README and readme.txt for each
   phase. Screenshots 6 and 7 of the WordPress.org listing show the settings screen and are retaken, with their
@@ -291,8 +292,9 @@ screenshots at the three widths attached to the pull request.
   the clipboard, the text says that copying failed and does not begin with "Copied"; with JavaScript off the text
   can still be selected by hand.
 - AC11: The screen is arranged in the groups Permissions, Media, Tools, Accounts and Connection and matches the
-  mockup named in this spec's header in arrangement and look; every group can be reached from the tabs with
-  the keyboard; no line of help text is longer than 100 characters at 1440 px; the plugin's style rules are
+  mockup named in this spec's header in arrangement and look; the Agent requests page, with its two cards and
+  their empty states, matches `agent-requests.html` of the same mockup revision in look; every group can be
+  reached from the tabs with the keyboard; no line of help text is longer than 100 characters at 1440 px; the plugin's style rules are
   printed on the settings screen and on Agent requests and on no other admin page.
 - AC12: The Agent requests list names Spoko Content Editor for MCP under its title, with a link to the settings
   that is shown only to people who can open them.
@@ -311,7 +313,8 @@ screenshots at the three widths attached to the pull request.
 ## Phases
 
 AC6, AC14 and AC15 hold for every phase; each phase names them because each can break them. Phase 1 touches only
-Agent requests and can go before, after or beside the others.
+Agent requests and can go before, after or beside Phases 2 and 3. Phase 4 comes last: it gives both screens the
+accepted look (D15), so everything the earlier phases put on them has to be there.
 
 ### Phase 1: Agent requests says whose it is and when requests arrive
 
@@ -345,9 +348,10 @@ Agent requests and can go before, after or beside the others.
 ### Phase 4: The final arrangement, shorter help texts, documents and screenshots
 
 - User-visible: yes
-- Depends on: Phase 3
+- Depends on: Phase 1, Phase 3
 - Covers: AC11, AC16, AC6, AC14, AC15
-- Done when: the screen matches the accepted mockup (tabs, D3; look, D15) at 375, 768 and 1440 px on a real site,
+- Done when: the settings screen matches the accepted mockup (tabs, D3; look, D15) and the Agent requests page,
+  cards and empty states included, matches its mockup in look, both at 375, 768 and 1440 px on a real site,
   every tab is reachable by keyboard, another admin page (the posts list) carries none of the plugin's style
   rules, README and readme.txt describe it, and screenshots 6 and 7 are retaken.
 
