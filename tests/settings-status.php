@@ -61,7 +61,21 @@ if ( false !== getenv( 'SPOKO_TEST_CASE' ) ) {
 	function wp_roles() { return (object) array( 'role_names' => array( 'administrator' => 'Administrator', 'editor' => 'Editor' ) ); }
 	function translate_user_role( $name ) { return $name; }
 	function wp_json_encode( $d, $o = 0 ) { return json_encode( $d, $o ); }
-	function wp_get_abilities() { return array(); }
+	// What WordPress holds: this plugin's registered tools (as register_abilities() leaves them) and another plugin's
+	// tool in the same category (SPOKO Enhanced WP REST API names its abilities spoko/…).
+	class Fake_Ability {
+		private $name;
+		public function __construct( $name ) { $this->name = $name; }
+		public function get_name() { return $this->name; }
+	}
+	function wp_get_abilities() {
+		$abilities = array();
+		foreach ( Spoko_Content_MCP::tool_names() as $name ) {
+			$abilities[] = new Fake_Ability( $name );
+		}
+		$abilities[] = new Fake_Ability( 'spoko/posts-get' );
+		return $abilities;
+	}
 	function wp_get_upload_dir() { return array( 'baseurl' => 'https://cms.example.com/wp-content/uploads' ); }
 	function settings_fields( $group ) {}
 	function submit_button() { echo '<input type="submit" class="button button-primary" value="Save Changes">'; }
@@ -120,7 +134,7 @@ function warnings_of( string $html ): string {
 // The status table.
 function status_of( string $html ): string {
 	$start = strpos( $html, '<h2>Status</h2>' );
-	$end   = strpos( $html, '<h2 id="spoko-content-mcp-connect">' );
+	$end   = strpos( $html, '<h2>Permissions</h2>' );
 	return false === $start || false === $end ? '' : substr( $html, $start, $end - $start );
 }
 
@@ -196,6 +210,48 @@ check( 'the risk of Direct is a notice', false !== strpos( $html, '<div class="n
 check( 'the limit of holding edits is a notice', false !== strpos( $html, '<div class="notice notice-info inline"><p>This holds the plugin&#039;s tools.' ) );
 check( 'neither is description text any more', 0 === preg_match( '/class="description">(Direct mode means|This holds the plugin)/', $html ) );
 check( 'the risk of Direct stands inside the Publishing row, after its options', strpos( $html, 'value="direct"' ) < strpos( $html, 'Direct mode means' ) && strpos( $html, 'Direct mode means' ) < strpos( $html, 'Published posts</th>', strpos( $html, 'value="direct"' ) ) );
+
+// The arrangement: one form with all six fields and Save, nothing but fields between the first field and Save, the
+// tool list after Save under "Tools", the switches under "Permissions".
+$html  = run_case( array() );
+$form  = strpos( $html, '<form' );
+$close = strpos( $html, '</form>' );
+check( 'one form on the screen', 1 === substr_count( $html, '<form' ) && 1 === substr_count( $html, '</form>' ) && false !== $form && $form < $close );
+$keys = array( 'create_drafts' => 1, 'create_terms' => 1, 'publish_mode' => 3, 'hold_live_edits' => 1, 'media_upload' => 1, 'media_base' => 1 );
+$all_inside = true;
+foreach ( $keys as $key => $times ) {
+	$all_inside = $all_inside && $times === substr_count( $html, 'name="spoko_content_mcp_settings[' . $key . ']"' );
+	$offset     = 0;
+	while ( false !== ( $at = strpos( $html, 'name="spoko_content_mcp_settings[' . $key . ']"', $offset ) ) ) {
+		$all_inside = $all_inside && $at > $form && $at < $close;
+		$offset     = $at + 1;
+	}
+}
+check( 'each of the six fields is in the form: one box or field each, the three publishing options for the mode', $all_inside );
+$save = strpos( $html, 'type="submit"' );
+check( 'Save is in the form, once', 1 === substr_count( $html, 'type="submit"' ) && $save > $form && $save < $close );
+$first = strpos( $html, 'name="spoko_content_mcp_settings[create_drafts]"' );
+$last  = strpos( $html, 'name="spoko_content_mcp_settings[media_base]"' );
+check( 'the media address is the last field and Save follows it', $last > $first && $last < $save && ! preg_match( '/name="spoko_content_mcp_settings\[/', substr( $html, $save ) ) );
+$between = substr( $html, $first, $save - $first );
+check( 'no tool or account table between the first field and Save', false === strpos( $between, 'widefat' ) && false === strpos( $between, '<code>find-posts</code>' ) && false === strpos( $between, 'application password' ) );
+check( 'Permissions heading before the first field, Media after the publishing fields', strpos( $html, '<h2>Permissions</h2>' ) < $first && strpos( $html, '<h2>Media</h2>' ) > strpos( $html, 'name="spoko_content_mcp_settings[hold_live_edits]"' ) && strpos( $html, '<h2>Media</h2>' ) < $last );
+$tools = strpos( $html, '<h2 id="spoko-content-mcp-tools">Tools</h2>' );
+check( 'the Tools list follows Save, then the accounts, then Connection', false !== $tools && $tools > $close && $tools < strpos( $html, '<h2 id="spoko-content-mcp-accounts">' ) && strpos( $html, '<h2 id="spoko-content-mcp-accounts">' ) < strpos( $html, '<h2 id="spoko-content-mcp-connect">' ) );
+check( 'no tool name stands before Save', false === strpos( substr( $html, 0, $save ), '<code>get-blocks</code>' ) );
+check( 'the publishing options have a group name that is read out', false !== strpos( $html, '<fieldset><legend class="screen-reader-text">Publishing</legend>' ) );
+check( 'the old heading "Tools" does not head the switches', 1 === substr_count( $html, '>Tools</h2>' ) );
+preg_match_all( '/<h3>\s*([^<]+?)\s*<span class="description">\s*(\d+ of \d+ on)\s*<\/span>/s', $html, $groups, PREG_SET_ORDER );
+check( 'six group headings in order, each with "n of m on"', array( 'Posts and pages', 'Blocks', 'Media', 'Categories and tags', 'Links', 'Publishing and approval' ) === array_column( $groups, 1 ) && array( '3 of 3 on', '8 of 8 on', '6 of 8 on', '1 of 1 on', '1 of 1 on', '1 of 3 on' ) === array_column( $groups, 2 ) );
+check( 'all 24 tools are listed once, the other plugin\'s tool is not', 24 === preg_match_all( '/<td[^>]*><code>[a-z-]+<\/code><\/td>/', $html ) && false === strpos( $html, 'posts-get' ) );
+check( 'a tool that is off says "Off" in words, with its setting', false !== strpos( $html, '<strong>Off</strong>. Setting: Media → Upload.' ) && false !== strpos( $html, '<strong>Off</strong>. Setting: Permissions → Publishing (Direct).' ) && false !== strpos( $html, '<strong>Off</strong>. Setting: Permissions → Published posts.' ) );
+check( 'the status says how many tools are on, by kind of access', false !== strpos( status_of( $html ), '<strong>20 of 24 tools on</strong>. 7 read, 9 write, 4 can replace or delete content.' ) );
+
+$html = run_case( array( 'settings' => array( 'publish_mode' => 'direct', 'hold_live_edits' => true, 'media_upload' => true ) ) );
+check( 'everything on: no tool says Off, the status says 24 of 24', false === strpos( $html, '<strong>Off</strong>' ) && false !== strpos( status_of( $html ), '<strong>24 of 24 tools on</strong>. 7 read, 11 write, 6 can replace or delete content.' ) );
+$html = run_case( array( 'constants' => array( 'SPOKO_CONTENT_MCP_PUBLISH' => 'off' ) ) );
+$listed = substr( $html, strpos( $html, '<h2 id="spoko-content-mcp-tools">' ) );
+check( 'publishing fixed to Off in wp-config.php: both publishing tools say Off and name the constant', 2 === substr_count( $listed, 'Fixed in wp-config.php (SPOKO_CONTENT_MCP_PUBLISH).' ) );
 
 // Copy.
 preg_match( '/data-clipboard-text="([^"]*)"/', $html, $copied );

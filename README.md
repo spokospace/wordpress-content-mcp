@@ -85,16 +85,20 @@ tools.
 
 - **Warnings and status**, at the top: a warning notice while the MCP Adapter is not active, publishing is in
   Direct mode, or an administrator account has an application password; and what is in effect now (the adapter,
-  the publishing mode, whether edits to published posts are held, the accounts with an application password),
-  after `wp-config.php` and after code on the site.
+  the publishing mode, whether edits to published posts are held, the accounts with an application password, how
+  many tools are on), after `wp-config.php` and after code on the site.
 - **Connect an MCP client:** this site's endpoint and the configuration above with it filled in, with a Copy
   button.
-- **Tools:** create-draft and create-term on or off, the publish mode (`off`, `approval`, `direct`, see
-  [Publishing](#publishing)), holding edits to published posts for approval (see
-  [Edits to published posts](#edits-to-published-posts)), the list of tools an agent gets now, read
-  or write, and the post types they work on.
+- **Permissions:** create-draft and create-term on or off, the publish mode (`off`, `approval`, `direct`, see
+  [Publishing](#publishing)) and holding edits to published posts for approval (see
+  [Edits to published posts](#edits-to-published-posts)).
 - **Media:** whether agents may upload images (see [Media upload](#media-upload)) and the public media address
   for headless sites (see [link-images](#link-images)).
+- **Tools**, after Save: every tool the plugin has, in six groups (Posts and pages, Blocks, Media, Categories
+  and tags, Links, Publishing and approval), each group with "n of m on", the access of each tool (reads, writes,
+  can replace or delete content) and the post types they work on. A tool that is not available now is listed as
+  **Off** with the setting that turns it on, and with `wp-config.php` or the filter when one of them decides.
+  Only this plugin's tools are listed, which are the ones its endpoint offers.
 - **Accounts with an application password:** each user's role and what it can also do through the
   REST API with that password (change settings, save raw HTML, delete other people's posts,
   publish, and, while edits to published posts are held, change published posts without approval),
@@ -886,6 +890,15 @@ Passed on MariaDB 11.8 and MySQL 9.4 for 2.6.0. All exit 0 when everything passe
 
 ## Changelog
 
+- **Unreleased**: Settings → Spoko Content Editor, the switches and the tools. The switches (Drafts, Categories and
+  tags, Publishing, Published posts, Upload, the public media address) stand together under **Permissions** and
+  **Media**, with Save right after the last one; nothing but the fields stands between them and Save. The list of
+  tools follows Save, in six groups (Posts and pages, Blocks, Media, Categories and tags, Links, Publishing and
+  approval) with "n of m on" for each. A tool that is not available now is shown as **Off**, with the setting that
+  turns it on (and `wp-config.php` or the filter when one of them decides), where it used to be missing from the
+  list. The Status table has a new line with the number of tools on and how many of them read, write, and can
+  replace or delete content. The accounts and the connection instructions come after the tools, and the three
+  publishing options are announced as a group by screen readers. Nothing stored and nothing an agent may do changed.
 - **Unreleased**: Settings → Spoko Content Editor opens with its warnings and its status. Under the title, a
   warning notice appears for each of these while it is true: the MCP Adapter is not active, publishing is in Direct
   mode, an administrator account has an application password (the account is named and linked to its profile). A new

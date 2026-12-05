@@ -14,6 +14,7 @@ $GLOBALS['options'] = array();
 $GLOBALS['errors']  = array();
 function apply_filters( $tag, $value, ...$args ) { return isset( $GLOBALS['filters'][ $tag ] ) ? $GLOBALS['filters'][ $tag ]( $value, ...$args ) : $value; }
 function add_action() {}
+function has_filter( $tag ) { return isset( $GLOBALS['filters'][ $tag ] ); }
 function add_filter() {}
 function plugin_basename( $f ) { return 'spoko-content-mcp/spoko-content-mcp.php'; }
 function get_option( $name, $default = false ) { return $GLOBALS['options'][ $name ] ?? $default; }
@@ -62,11 +63,27 @@ function check( $name, $ok ) {
 
 $opt = Spoko_Content_MCP::SETTINGS_OPTION;
 
+// The screen's tool list, flattened: name => group key, access, on, reason.
+function tool_map(): array {
+	$map = array();
+	foreach ( Spoko_Content_MCP_Settings::tool_groups() as $group ) {
+		foreach ( $group['tools'] as $tool ) {
+			$map[ $tool['name'] ] = $tool + array( 'group' => $group['key'] );
+		}
+	}
+	return $map;
+}
+function off_tools(): array {
+	return array_keys( array_filter( tool_map(), function ( $tool ) { return ! $tool['on']; } ) );
+}
+
 if ( 'drafts_off' === $constant ) {
 	$GLOBALS['options'][ $opt ] = array( 'create_drafts' => true );
 	check( 'the constant beats a saved option', false === Spoko_Content_MCP::setting( 'create_drafts' ) );
 	$out = Spoko_Content_MCP_Settings::sanitize( array( 'media_base' => '' ) );
 	check( 'a locked field keeps what was saved, though the disabled checkbox is not posted', true === $out['create_drafts'] );
+	register_all_abilities();
+	check( 'the tool list says create-draft is off and that wp-config.php decides', in_array( 'create-draft', off_tools(), true ) && false !== strpos( tool_map()['create-draft']['reason'], 'Fixed in wp-config.php (SPOKO_CONTENT_MCP_CREATE_DRAFTS).' ) && false !== strpos( tool_map()['create-draft']['reason'], 'Permissions → Drafts' ) );
 	echo "\n$pass passed, $fail failed\n";
 	exit( $fail ? 1 : 0 );
 }
@@ -75,6 +92,8 @@ if ( 'terms_off' === $constant ) {
 	check( 'the create-term constant beats a saved option', false === Spoko_Content_MCP::setting( 'create_terms' ) );
 	$out = Spoko_Content_MCP_Settings::sanitize( array( 'media_base' => '' ) );
 	check( 'a locked create-term keeps what was saved', true === $out['create_terms'] );
+	register_all_abilities();
+	check( 'the tool list says create-term is off and that wp-config.php decides', array( 'create-term' ) === array_values( array_intersect( off_tools(), array( 'create-term' ) ) ) && false !== strpos( tool_map()['create-term']['reason'], 'Fixed in wp-config.php (SPOKO_CONTENT_MCP_CREATE_TERMS).' ) );
 	echo "\n$pass passed, $fail failed\n";
 	exit( $fail ? 1 : 0 );
 }
@@ -83,6 +102,8 @@ if ( 'publish' === $constant ) {
 	check( 'the publish constant beats a saved option', 'off' === Spoko_Content_MCP_Publishing::mode() );
 	$out = Spoko_Content_MCP_Settings::sanitize( array( 'publish_mode' => 'approval' ) );
 	check( 'a locked publish mode keeps what was saved', 'direct' === $out['publish_mode'] );
+	register_all_abilities();
+	check( 'the tool list says both publishing tools are off and that wp-config.php decides', array( 'request-publish', 'publish-post' ) === array_values( array_intersect( off_tools(), array( 'request-publish', 'publish-post' ) ) ) && false !== strpos( tool_map()['publish-post']['reason'], 'Fixed in wp-config.php (SPOKO_CONTENT_MCP_PUBLISH).' ) && false !== strpos( tool_map()['request-publish']['reason'], 'Fixed in wp-config.php (SPOKO_CONTENT_MCP_PUBLISH).' ) );
 	echo "
 $pass passed, $fail failed
 ";
@@ -263,6 +284,132 @@ $GLOBALS['options'][ $opt ] = array( 'create_drafts' => false );
 register_all_abilities();
 check( 'a tool that a setting turns off leaves the table and the server together', ! in_array( 'spoko-content/create-draft', table_tools(), true ) && server_tools() === table_tools() );
 $GLOBALS['options'][ $opt ] = array();
+
+// ---------------------------------------------------------------------------------------------------------
+// The tool list on the screen: six groups, what is on and off, why
+// ---------------------------------------------------------------------------------------------------------
+
+// Every switch that adds or removes a tool, in every combination: what the screen calls on is exactly what the MCP
+// server is created with, another plugin's tool is in neither, and every tool is on or off (never missing).
+function set_switches( bool $drafts, bool $terms, string $mode, bool $hold, bool $upload ): void {
+	$GLOBALS['options'][ $GLOBALS['opt'] ] = array(
+		'create_drafts'   => $drafts,
+		'create_terms'    => $terms,
+		'publish_mode'    => $mode,
+		'hold_live_edits' => $hold,
+		'media_upload'    => $upload,
+	);
+	register_all_abilities();
+}
+$GLOBALS['opt'] = $opt;
+$all_ok         = true;
+$off_has_reason = true;
+$combinations   = 0;
+foreach ( array( true, false ) as $drafts ) {
+	foreach ( array( true, false ) as $terms ) {
+		foreach ( array( 'off', 'approval', 'direct' ) as $mode ) {
+			foreach ( array( true, false ) as $hold ) {
+				foreach ( array( true, false ) as $upload ) {
+					set_switches( $drafts, $terms, $mode, $hold, $upload );
+					++$combinations;
+					$map     = tool_map();
+					$on      = array_map( function ( $name ) { return 'spoko-content/' . $name; }, array_keys( array_filter( $map, function ( $tool ) { return $tool['on']; } ) ) );
+					$served  = server_tools();
+					sort( $on );
+					sort( $served );
+					$all_ok  = $all_ok && $on === $served && ! in_array( 'spoko/posts-get', $on, true ) && 24 === count( $map );
+					foreach ( off_tools() as $name ) {
+						$off_has_reason = $off_has_reason && '' !== $map[ $name ]['reason'];
+					}
+				}
+			}
+		}
+	}
+}
+check( "for all $combinations combinations of the switches the screen's tools on are exactly the tools the server is created with", $all_ok );
+check( 'every tool that is off says why', $off_has_reason );
+check( "another plugin's tool in the same category is in no group", ! array_key_exists( 'posts-get', tool_map() ) && ! array_key_exists( 'spoko/posts-get', tool_map() ) );
+
+// The screen's list equals what the plugin registers, with every switch on: names and access.
+set_switches( true, true, 'direct', true, true );
+$all_names = array_map( function ( $name ) { return str_replace( 'spoko-content/', '', $name ); }, Spoko_Content_MCP::tool_names() );
+$listed    = array_keys( Spoko_Content_MCP_Settings::TOOLS );
+sort( $all_names );
+sort( $listed );
+check( 'the screen lists every tool the plugin can register, and no other', 24 === count( $listed ) && $all_names === $listed );
+$definitions = ( new ReflectionMethod( 'Spoko_Content_MCP', 'abilities' ) )->invoke( null );
+$access_ok = true;
+foreach ( Spoko_Content_MCP_Settings::TOOLS as $name => $spec ) {
+	$hints  = $definitions[ 'spoko-content/' . $name ]['meta']['annotations'];
+	$actual = ! empty( $hints['readonly'] ) ? 'read' : ( ! empty( $hints['destructive'] ) ? 'replace' : 'write' );
+	$access_ok = $access_ok && $actual === $spec['access'];
+}
+check( "each tool's access on the screen is what its annotations say", $access_ok );
+$in_group = array();
+foreach ( Spoko_Content_MCP_Settings::tool_groups() as $group ) {
+	$in_group[ $group['key'] ] = array_column( $group['tools'], 'name' );
+}
+check( 'six groups in the order of the spec', array( 'posts', 'blocks', 'media', 'terms', 'links', 'publishing' ) === array_keys( $in_group ) );
+check( 'Posts and pages: find-posts, create-draft, update-draft', array( 'find-posts', 'create-draft', 'update-draft' ) === $in_group['posts'] );
+check( 'Blocks: eight tools', array( 'get-outline', 'get-blocks', 'validate-post', 'insert-blocks', 'move-blocks', 'replace-block', 'delete-block', 'unwrap-block' ) === $in_group['blocks'] );
+check( 'Media: eight tools', array( 'find-media', 'find-media-usage', 'link-images', 'replace-media', 'set-featured-image', 'delete-media', 'prepare-media-upload', 'upload-media' ) === $in_group['media'] );
+check( 'Categories and tags, Links and Publishing and approval', array( 'create-term' ) === $in_group['terms'] && array( 'check-links' ) === $in_group['links'] && array( 'request-publish', 'publish-post', 'discard-held-edit' ) === $in_group['publishing'] );
+check( 'no tool is in two groups', 24 === count( array_unique( array_merge( ...array_values( $in_group ) ) ) ) );
+
+// Each switch, turned off from everything on, takes exactly its tools off.
+$off_cases = array(
+	'drafts off'            => array( array( false, true, 'direct', true, true ), array( 'create-draft' ) ),
+	'categories and tags off' => array( array( true, false, 'direct', true, true ), array( 'create-term' ) ),
+	'publishing Approval'   => array( array( true, true, 'approval', true, true ), array( 'publish-post' ) ),
+	'publishing Off'        => array( array( true, true, 'off', true, true ), array( 'request-publish', 'publish-post' ) ),
+	'published posts off'   => array( array( true, true, 'direct', false, true ), array( 'discard-held-edit' ) ),
+	'media upload off'      => array( array( true, true, 'direct', true, false ), array( 'prepare-media-upload', 'upload-media' ) ),
+);
+set_switches( true, true, 'direct', true, true );
+check( 'with everything on, no tool is off', array() === off_tools() );
+foreach ( $off_cases as $label => $case ) {
+	set_switches( ...$case[0] );
+	$off = off_tools();
+	sort( $off );
+	$expected = $case[1];
+	sort( $expected );
+	check( "$label: exactly " . implode( ', ', $case[1] ) . ' go off', $off === $expected );
+	check( "$label: each says which setting turns it on", array() === array_filter( $expected, function ( $name ) { return 0 !== strpos( tool_map()[ $name ]['reason'], 'Setting: ' ); } ) );
+	set_switches( true, true, 'direct', true, true );
+	check( "$label: turned on again, nothing is off", array() === off_tools() );
+}
+set_switches( true, true, 'approval', true, true );
+check( 'the reason names the place on the screen', 'Setting: Permissions → Publishing (Direct).' === tool_map()['publish-post']['reason'] );
+set_switches( true, true, 'off', true, true );
+check( 'publishing Off: request-publish names Approval or Direct', 'Setting: Permissions → Publishing (Approval or Direct).' === tool_map()['request-publish']['reason'] );
+set_switches( true, true, 'direct', false, false );
+check( 'the media and held-edit reasons name their settings', 'Setting: Media → Upload.' === tool_map()['upload-media']['reason'] && 'Setting: Permissions → Published posts.' === tool_map()['discard-held-edit']['reason'] );
+
+// Group counts and totals for a known combination: the defaults (drafts and terms on, Approval, nothing held, no upload).
+$GLOBALS['options'][ $opt ] = array();
+register_all_abilities();
+$counts = array();
+foreach ( Spoko_Content_MCP_Settings::tool_groups() as $group ) {
+	$counts[ $group['key'] ] = $group['on'] . '/' . $group['total'];
+}
+check( 'group counts for the defaults', array( 'posts' => '3/3', 'blocks' => '8/8', 'media' => '6/8', 'terms' => '1/1', 'links' => '1/1', 'publishing' => '1/3' ) === $counts );
+check( 'totals for the defaults: 20 of 24, 7 read, 9 write, 4 can replace or delete', array( 'on' => 20, 'total' => 24, 'read' => 7, 'write' => 9, 'replace' => 4 ) === Spoko_Content_MCP_Settings::tool_totals() );
+set_switches( true, true, 'direct', true, true );
+check( 'totals with everything on: 24 of 24, 7 read, 11 write, 6 can replace or delete', array( 'on' => 24, 'total' => 24, 'read' => 7, 'write' => 11, 'replace' => 6 ) === Spoko_Content_MCP_Settings::tool_totals() );
+set_switches( true, true, 'approval', true, true );
+check( 'totals on the owner\'s site (only publish-post off): 23 of 24, 7 read, 11 write, 5 can replace or delete', array( 'on' => 23, 'total' => 24, 'read' => 7, 'write' => 11, 'replace' => 5 ) === Spoko_Content_MCP_Settings::tool_totals() );
+
+// Code on the site decides: the reason says so.
+set_switches( true, true, 'direct', true, false );
+$GLOBALS['filters']['spoko_content_mcp_media_upload'] = function () { return false; };
+register_all_abilities();
+check( 'a filter that turns upload off: the reason names the filter', in_array( 'upload-media', off_tools(), true ) && false !== strpos( tool_map()['upload-media']['reason'], 'the filter spoko_content_mcp_media_upload' ) );
+$GLOBALS['options'][ $opt ] = array( 'media_upload' => true );
+register_all_abilities();
+check( 'a filter that turns off what the saved setting turned on: off, and the reason says it is code, not the setting', in_array( 'upload-media', off_tools(), true ) && false !== strpos( tool_map()['upload-media']['reason'], 'Set by code on this site (the filter spoko_content_mcp_media_upload), not by the saved setting.' ) );
+unset( $GLOBALS['filters']['spoko_content_mcp_media_upload'] );
+$GLOBALS['options'][ $opt ] = array();
+register_all_abilities();
 
 // The constants, each in its own process.
 foreach ( array( 'drafts_off', 'media', 'publish', 'terms_off' ) as $case ) {
