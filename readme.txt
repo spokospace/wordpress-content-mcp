@@ -5,7 +5,7 @@ Requires at least: 6.9
 Tested up to: 7.1
 Requires PHP: 8.1
 Requires Plugins: mcp-adapter
-Stable tag: 2.8.0
+Stable tag: 2.9.0
 License: MIT
 License URI: https://opensource.org/license/mit
 
@@ -138,7 +138,7 @@ It checks the block structure: a save that would break the block tree is refused
 
 = Does it work when the MCP Adapter is installed with Composer? =
 
-The plugin needs the MCP Adapter installed as a plugin in `wp-content/plugins/mcp-adapter`; WordPress checks the `Requires Plugins` header against that directory. It was tested with MCP Adapter 0.5.0. If a later version changes the API, the `/wp-json/spoko/content` server is not registered and the reason is written to the PHP error log.
+The plugin needs the MCP Adapter installed as a plugin in `wp-content/plugins/mcp-adapter`; WordPress checks the `Requires Plugins` header against that directory. It was tested with MCP Adapter 0.7.2. If a later version changes the API, the `/wp-json/spoko/content` server is not registered and the reason is written to the PHP error log.
 
 = How does it compare to Block MCP? =
 
@@ -160,12 +160,15 @@ The tools work on block content. Classic (freeform) content is reported as such 
 
 == Changelog ==
 
-= Unreleased =
-* Fixed: Settings > Spoko Content Editor on a site with more than 100 accounts that have an application password: the warning about an administrator account no longer misses one that stands after the first 100, the status and the Accounts tab say that the totals are a lower bound, and the list says that it shows the first 100 accounts and every administrator. On a multisite network, a super administrator with an application password is warned about and listed as well, with or without a role on the site.
-* Changed: Settings > Spoko Content Editor and Posts > Agent requests get the plugin's own look. The settings screen has four tabs under its status (Settings, Tools, Accounts, Connection; each tab is a page load of the same screen, and Permissions and Media stay in one form with one Save), the status is five tiles, the switches and the tools are in cards, and the help texts are shorter. Agent requests shows its two kinds of request as two cards with their own empty states. The style rules are printed inline on these two screens only, with no new file, and every rule starts with the plugin's own wrapper, so no other admin page changes. Nothing stored and nothing an agent may do changed.
-* Changed: Posts > Agent requests and the Status on Settings > Spoko Content Editor no longer say more than is true. The Off texts and the notice for both kinds being off speak about the settings instead of saying that no request can arrive, mention the filter when code on the site decides per post, and the notice is left out while something is listed. For edits to published posts that were held before the switch was turned off, the page and the Status say that further edits to those posts keep going into the held edit until someone decides. Nothing stored and nothing an agent may do changed.
-* Changed: Settings > Spoko Content Editor: the switches stand together under Permissions and Media with Save right after the last one, and the list of tools follows Save. The tools are in six groups (Posts and pages, Blocks, Media, Categories and tags, Links, Publishing and approval), each with how many are on. A tool that is not available now is listed as Off with the setting that turns it on, where it used to be missing. The Status table shows how many tools are on and how many of them read, write, and can replace or delete content. Nothing stored and nothing an agent may do changed.
-* Changed: Settings > Spoko Content Editor opens with its warnings and its status. A warning notice appears under the title for each of these while it is true: the MCP Adapter is not active, publishing is in Direct mode, an administrator account has an application password (named and linked to its profile). A Status table shows what is in effect now: the adapter and this site's endpoint, the publishing mode, whether edits to published posts wait for approval, and how many accounts have an application password, how many are administrators and how many can do more than the tools need. A value that wp-config.php fixes or code on the site changes is shown as it really is, with the constant or the filter named. The risk of Direct mode and the limit of holding edits are notices next to their fields, and the client configuration has a Copy button. Nothing stored and nothing an agent may do changed.
+= 2.9.0 =
+* Changed: Settings > Spoko Content Editor opens with its warnings and its status. A warning notice appears under the title for each of these while it is true, and cannot be dismissed: the MCP Adapter is not active, publishing is in Direct mode, an administrator account has an application password (named and linked to its profile). Five status tiles show what is in effect now: the adapter and this site's endpoint, the publishing mode, whether edits to published posts wait for approval, the accounts with an application password, and how many tools are on. A value that wp-config.php fixes or code on the site changes is shown as it really is, with the constant or the filter named.
+* Changed: the settings screen has four tabs under its status (Settings, Tools, Accounts, Connection; each tab is a page load of the same screen). The switches stand together under Permissions and Media in one form, with Save right after the last field. The help texts are shorter, and the risk of Direct mode and the limit of holding edits are notices next to their fields.
+* Changed: the Tools tab lists all 24 tools in six groups (Posts and pages, Blocks, Media, Categories and tags, Links, Publishing and approval), each with how many are on. A tool that is not available now is shown as Off with the setting that turns it on, where it used to be missing from the list.
+* New: Copy the configuration on the Connection tab puts the MCP client configuration on the clipboard. Without JavaScript the configuration is selected by hand, as before.
+* Changed: Posts > Agent requests shows its two kinds of request as two cards with their own empty states. Its texts and the status on the settings screen no longer say more than is true: for a kind that is switched off they speak about the setting instead of saying that no request can arrive, name the filter when code on the site decides per post, and say that edits held before the switch was turned off still wait for a decision.
+* Changed: both screens have the plugin's own look. Its style rules are printed inline on these two screens only, so no other admin page changes.
+* Fixed: on a site with more than 100 accounts that have an application password, the warning about an administrator account no longer misses one that stands after the first 100, and the totals say that they are a lower bound. On a multisite network, a super administrator with an application password is warned about and listed as well, with or without a role on the site.
+* Nothing stored and nothing an agent may do changed, so MCP clients need no restart.
 
 = 2.8.0 =
 * Changed: Posts > Agent requests names Spoko Content Editor for MCP under its title and links to the plugin settings for people who can open them. For posts waiting to be published and for edits to published posts it says whether each kind is on, how a request arrives and what you can do with it, and shows its own "nothing waiting" line. When both are off it says that no request can arrive with the current settings. Nothing stored and nothing an agent may do changed.
@@ -249,6 +252,9 @@ The tools work on block content. Classic (freeform) content is reported as such 
 * First public release.
 
 == Upgrade Notice ==
+
+= 2.9.0 =
+The settings screen and Posts > Agent requests are redesigned: warnings and status at the top, four tabs, tools in groups with the ones that are off shown. Nothing stored and nothing an agent may do changed.
 
 = 2.8.0 =
 New: update-draft, create-term and opt-in media upload. An ambiguous category or tag name is refused (ambiguous_term). Requires PHP 8.1. Restart the MCP client to see the new tools.

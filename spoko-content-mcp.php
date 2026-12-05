@@ -3,7 +3,7 @@
  * Plugin Name:       Spoko Content Editor for MCP
  * Plugin URI:        https://spoko.space/wordpress-content-editor-mcp/
  * Description:       Lets AI agents read and edit posts and their Gutenberg blocks safely, through the WordPress MCP Adapter.
- * Version:           2.8.0
+ * Version:           2.9.0
  * Requires at least: 6.9
  * Requires PHP:      8.1
  * Requires Plugins:  mcp-adapter
@@ -29,7 +29,7 @@ final class Spoko_Content_MCP {
 	/**
 	 * Must match the Version header (bin/release.sh refuses to build when they differ).
 	 */
-	const VERSION = '2.8.0';
+	const VERSION = '2.9.0';
 
 	/**
 	 * Option name prefix of the write lock rows: the post ID follows, or "src_" and a hash of the source key for
@@ -188,7 +188,7 @@ final class Spoko_Content_MCP {
 	 * Registers a dedicated MCP server so every ability is a direct tool with its own schema.
 	 * Endpoint: /wp-json/spoko/content
 	 *
-	 * An adapter whose API differs from 0.5.0 is logged (log_adapter_error()) instead of causing a fatal error;
+	 * An adapter whose API differs from the tested one (0.7.2) is logged (log_adapter_error()) instead of causing a fatal error;
 	 * the abilities stay listed on the adapter's default server.
 	 *
 	 * @param object $adapter The MCP adapter instance.
@@ -237,7 +237,7 @@ final class Spoko_Content_MCP {
 	 */
 	private static function log_adapter_error( string $reason ): void {
 		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- a site admin needs the reason, and this runs in REST requests where no admin notice is shown.
-		error_log( 'Spoko Content Editor for MCP: the MCP server /wp-json/' . self::REST_NAMESPACE . '/' . self::REST_ROUTE . ' was not registered (tested with MCP Adapter 0.5.0): ' . $reason );
+		error_log( 'Spoko Content Editor for MCP: the MCP server /wp-json/' . self::REST_NAMESPACE . '/' . self::REST_ROUTE . ' was not registered (tested with MCP Adapter 0.7.2): ' . $reason );
 	}
 
 	/**
