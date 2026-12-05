@@ -5,7 +5,7 @@ Requires at least: 6.9
 Tested up to: 7.1
 Requires PHP: 8.1
 Requires Plugins: mcp-adapter
-Stable tag: 2.9.0
+Stable tag: 2.9.1
 License: MIT
 License URI: https://opensource.org/license/mit
 
@@ -160,6 +160,11 @@ The tools work on block content. Classic (freeform) content is reported as such 
 
 == Changelog ==
 
+= 2.9.1 =
+* Fixed: on a site that filters `rest_url()` down to a path (`/wp-json/...`), `prepare-media-upload` returned an `upload_url` without scheme and host, so the agent could not send the file to it. The URL is now always a full address.
+* Fixed: on such a site the endpoint on Settings > Spoko Content Editor, and in the configuration copied from the Connection tab, was a path as well. It is now a full address.
+* Nothing stored and nothing an agent may do changed, so MCP clients need no restart.
+
 = 2.9.0 =
 * Changed: Settings > Spoko Content Editor opens with its warnings and its status. A warning notice appears under the title for each of these while it is true, and cannot be dismissed: the MCP Adapter is not active, publishing is in Direct mode, an administrator account has an application password (named and linked to its profile). Five status tiles show what is in effect now: the adapter and this site's endpoint, the publishing mode, whether edits to published posts wait for approval, the accounts with an application password, and how many tools are on. A value that wp-config.php fixes or code on the site changes is shown as it really is, with the constant or the filter named.
 * Changed: the settings screen has four tabs under its status (Settings, Tools, Accounts, Connection; each tab is a page load of the same screen). The switches stand together under Permissions and Media in one form, with Save right after the last field. The help texts are shorter, and the risk of Direct mode and the limit of holding edits are notices next to their fields.
@@ -252,6 +257,9 @@ The tools work on block content. Classic (freeform) content is reported as such 
 * First public release.
 
 == Upgrade Notice ==
+
+= 2.9.1 =
+Fixes the upload URL of prepare-media-upload and the endpoint on the settings screen on sites where rest_url() returns a path without scheme and host.
 
 = 2.9.0 =
 The settings screen and Posts > Agent requests are redesigned: warnings and status at the top, four tabs, tools in groups with the ones that are off shown. Nothing stored and nothing an agent may do changed.
