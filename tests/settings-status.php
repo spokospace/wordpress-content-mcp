@@ -20,7 +20,12 @@ if ( false !== getenv( 'SPOKO_TEST_CASE' ) ) {
 	$GLOBALS['enqueued'] = array();
 	$GLOBALS['posts']    = array();
 	$GLOBALS['users']    = array();
-	foreach ( $case['users'] as $i => $user ) {
+	// Accounts that stand before the named ones in the user query, to fill the list past its limit.
+	$filler = array();
+	for ( $i = 0; $i < $case['filler']; $i++ ) {
+		$filler[] = array( 'login' => 'filler-' . $i, 'role' => 'author', 'caps' => array( 'publish_posts' ) );
+	}
+	foreach ( array_merge( $filler, $case['users'] ) as $i => $user ) {
 		$GLOBALS['users'][] = (object) array(
 			'ID'         => $i + 1,
 			'user_login' => $user['login'],
@@ -75,7 +80,14 @@ if ( false !== getenv( 'SPOKO_TEST_CASE' ) ) {
 		return $found;
 	}
 	function user_can( $user, $cap ) { return in_array( $cap, $user->allcaps, true ); }
-	function get_users( $args ) { return $GLOBALS['users']; }
+	// As WP_User_Query: "capability" keeps the users who have it, "number" cuts the list.
+	function get_users( $args ) {
+		$users = $GLOBALS['users'];
+		if ( isset( $args['capability'] ) ) {
+			$users = array_values( array_filter( $users, function ( $user ) use ( $args ) { return in_array( $args['capability'], $user->allcaps, true ); } ) );
+		}
+		return isset( $args['number'] ) ? array_slice( $users, 0, $args['number'] ) : $users;
+	}
 	function wp_roles() { return (object) array( 'role_names' => array( 'administrator' => 'Administrator', 'editor' => 'Editor' ) ); }
 	function translate_user_role( $name ) { return $name; }
 	function wp_json_encode( $d, $o = 0 ) { return json_encode( $d, $o ); }
@@ -146,6 +158,7 @@ function run_case( array $case ): string {
 		'constants' => array(),
 		'filters'   => array(),
 		'users'     => array(),
+		'filler'    => 0,
 		'adapter'   => true,
 		'leftover'  => false,
 		'tab'       => '',
@@ -331,6 +344,21 @@ check( 'publishing fixed to Off in wp-config.php: both publishing tools say Off 
 $html = run_case( array( 'tab' => 'accounts', 'settings' => array( 'hold_live_edits' => true ), 'users' => array( $admin, $editor ) ) );
 check( 'accounts tab: the administrator row is marked in words, the other is not', 1 === substr_count( $html, 'Named in the warning above' ) && 1 === substr_count( $html, 'class="row-warn"' ) && false !== strpos( $html, '>Administrator</span>' ) );
 check( 'accounts tab: what each can also do is listed', false !== strpos( $html, '<li>publish</li>' ) && false !== strpos( $html, '<li>delete other people&#039;s posts</li>' ) && false !== strpos( $html, '<li>change published posts without approval</li>' ) );
+
+// More accounts than the list shows (#88): the administrator past the limit is still warned about and listed.
+$html = run_case( array( 'filler' => 101, 'users' => array( $admin ) ) );
+check( 'an administrator after 101 other accounts: the warning names it', 1 === substr_count( warnings_of( $html ), 'notice-warning' ) && false !== strpos( warnings_of( $html ), 'An administrator account has an application password: <a href="https://cms.example.com/wp-admin/user-edit.php?user_id=102">marta</a>.' ) );
+check( 'the status says the totals are a lower bound and counts the administrator exactly', false !== strpos( tile( $html, 'Accounts' ), '<p class="tile-value">101 or more accounts</p>' ) && false !== strpos( tile( $html, 'Accounts' ), 'Administrators: 1.' ) && false !== strpos( tile( $html, 'Accounts' ), 'Can do more than the tools need: at least 101.' ) );
+check( 'the Accounts tab count says there are more', false !== strpos( $html, '<span class="count">101+</span>' ) );
+$html = run_case( array( 'tab' => 'accounts', 'filler' => 101, 'users' => array( $admin ) ) );
+check( 'accounts tab: the first 100 accounts and the administrator are listed, and the page says the list is cut', 101 === substr_count( $html, '<a class="user"' ) && 1 === substr_count( $html, 'class="row-warn"' ) && false !== strpos( $html, '>marta</a>' ) && false === strpos( $html, '>filler-100</a>' ) && false !== strpos( $html, 'the list shows the first 100 and every administrator account.' ) );
+$html = run_case( array( 'tab' => 'accounts', 'filler' => 100, 'users' => array( $admin, $other_admin ) ) );
+check( 'two administrators past the limit: both listed once, both in the warning', 102 === substr_count( $html, '<a class="user"' ) && 2 === substr_count( $html, 'class="row-warn"' ) && false !== strpos( warnings_of( $html ), '>marta</a>, <a' ) && false !== strpos( warnings_of( $html ), '>piotr</a>' ) );
+$html = run_case( array( 'tab' => 'accounts', 'filler' => 99, 'users' => array( $admin ) ) );
+check( 'exactly 100 accounts: exact totals, no "or more", no note about a cut list', false !== strpos( tile( $html, 'Accounts' ), '<p class="tile-value">100 accounts</p>' ) && false !== strpos( tile( $html, 'Accounts' ), 'Can do more than the tools need: 100.' ) && false !== strpos( $html, '<span class="count">100</span>' ) && false === strpos( $html, 'more accounts with an application password than are listed' ) && 100 === substr_count( $html, '<a class="user"' ) );
+$html = run_case( array( 'filler' => 101 ) );
+check( 'more than 100 accounts and no administrator: no warning', 0 === substr_count( warnings_of( $html ), 'notice-warning' ) && false !== strpos( tile( $html, 'Accounts' ), 'Administrators: 0.' ) );
+
 $html = run_case( array( 'tab' => 'accounts' ) );
 check( 'accounts tab, no account: an empty state that points to Connection', false !== strpos( $html, '<h3>No accounts yet</h3>' ) && false !== strpos( $html, 'tab=connection' ) && false === strpos( $html, '<table' ) );
 
