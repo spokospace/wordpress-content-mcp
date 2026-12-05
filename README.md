@@ -342,7 +342,7 @@ does for `insert-blocks`, and maps the front matter to the fields:
 | `post_type` | | `post` (default), `page` or a [custom post type](#post-types). |
 | `slug` | `slug` | A warning (`slug_taken`) when another post already uses it. |
 | `excerpt` | `excerpt`, `description` | Plain text. |
-| `categories`, `tags` | `categories`, `tags` | Existing terms by name, slug or ID. Unknown ones refuse the call (`unknown_term`); this tool does not create terms, [`create-term`](#create-term) does. |
+| `categories`, `tags` | `categories`, `tags` | Existing terms by name, slug or ID. Unknown ones refuse the call (`unknown_term`); this tool does not create terms, [`create-term`](#create-term) does. A name that fits **more than one** term (the same name under two parents, or two untranslated Polylang terms of one name when `lang` is not sent) refuses the call too, with `ambiguous_term`: the answer lists the candidates (`term_id`, `name`, `slug`, `parent`, `path` such as `Silnik > Turbo`, `lang` on a Polylang site), every ambiguous name of the call at once, and nothing is saved. Send the term ID or the slug of the one you mean. An ID or a slug always names one term; a term and its Polylang translations count as one. |
 | `featured_media` | `image`, `cover` | An image attachment ID from `find-media` (`bad_media` otherwise). |
 | `lang` | `lang` | Polylang language slug; ignored with a warning without Polylang (`polylang_inactive`) or for a post type Polylang does not translate (`polylang_untranslated_type`). |
 | `translation_of` | `translation_of` | Polylang: the ID of the post this draft translates (from `find-posts`). Needs `lang` and `edit_post` on the original, which must be the same post type and in another language. The draft joins the original's translation group; the original is not changed. `translation_exists` (with the translation's `post_id` when you may edit it) when the group already has `lang`; `bad_translation` for the other refusals; ignored with the same warnings as `lang`. The response has `translation_of` and `translations`. |
@@ -385,7 +385,7 @@ sent.
 | `title` | Plain text, not empty (`no_title`). |
 | `slug` | Sanitized (`bad_slug` when nothing usable is left); `""` removes it, WordPress then makes one from the title on publish. Warning `slug_taken` when another post uses it. |
 | `excerpt` | Plain text; `""` clears it. |
-| `categories`, `tags` | The **complete** new list, as existing terms by name, slug or ID (as in `create-draft`; `unknown_term` for the rest, naming every missing term, and the whole call changes nothing). `[]` removes them all; a post is then back in the default category, and `previous`, `current` and the change detection use that effective set (`[]` on a draft that has only the default category changes nothing). With Polylang the terms are taken in the language of this post. |
+| `categories`, `tags` | The **complete** new list, as existing terms by name, slug or ID (as in `create-draft`; `unknown_term` for the rest, naming every missing term, `ambiguous_term` for a name that fits more than one term, listing the candidates, and the whole call changes nothing). `[]` removes them all; a post is then back in the default category, and `previous`, `current` and the change detection use that effective set (`[]` on a draft that has only the default category changes nothing). With Polylang the terms are taken in the language of this post. |
 | `featured_media` | An image attachment ID from `find-media` (`bad_media` otherwise); `0` removes the image. |
 | `dry_run` | Runs every check and writes nothing. |
 
@@ -410,7 +410,8 @@ categories and tags, so an Editor; the check wp-admin makes when you add a term)
 account is refused and a person creates the term. (Core's REST API lets even a Contributor create tags with
 `assign_terms`; this tool is stricter on purpose, since new terms change the structure of the site.) Typical flow: `create-draft` answers `unknown_term` with the
 names, the agent calls `create-term` for each (after asking, if the person wants to approve new tags) and repeats
-`create-draft`.
+`create-draft`. A category can have the same name as another one under a different parent; `create-draft` and
+`update-draft` then refuse that name (`ambiguous_term`) and want the ID or the slug, which `create-term` returns.
 
 | Field | Notes |
 |---|---|
@@ -884,6 +885,13 @@ Passed on MariaDB 11.8 and MySQL 9.4 for 2.6.0. All exit 0 when everything passe
   not offer the update to sites on older PHP. The GitHub updater reports the requirement of the
   installed version, so a GitHub-build site on older PHP that runs 2.7.x or earlier can still be
   offered this and later releases; once it runs this release, later ones are held back.
+- **Unreleased**: `create-draft` and `update-draft` no longer pick the first term when a name fits more than one
+  (the same category name under two parents): the call is refused with the new error code `ambiguous_term`, nothing is
+  saved, and the answer lists the candidates (`term_id`, `name`, `slug`, `parent`, `path`, `lang`) of every ambiguous
+  name. Send the term ID or the slug of the one meant (they work as before, as does a name that fits one term; a term
+  and its Polylang translations are one term). This changes only calls that were ambiguous already, which until now
+  were saved with whichever term was found first; a name sent without `lang` that fits unpaired terms of two Polylang
+  languages is ambiguous now too. Design: `.ai/specs/2026-12-05-ambiguous-term.md`.
 - **Unreleased**: new tool `update-draft`: an agent changes the title, slug, excerpt, categories, tags or featured
   image of a draft, after `create-draft` (design: `.ai/specs/2026-12-04-update-draft.md`). Drafts only
   (`not_a_draft` for pending and published posts, `held_edit` for a post with a held edit); only the fields sent
