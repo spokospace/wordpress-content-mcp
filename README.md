@@ -881,48 +881,29 @@ Passed on MariaDB 11.8 and MySQL 9.4 for 2.6.0. All exit 0 when everything passe
 
 ## Changelog
 
-- **Unreleased**: Posts → Agent requests now says whose page it is and when requests arrive. Under its title it
-  names Spoko Content Editor for MCP, with a link to Settings → Spoko Content Editor for people who can open the
-  settings (everyone else reads that an administrator sets what agents may ask for). For each of the two kinds of
-  request, posts waiting to be published and edits to published posts, it says whether that kind is on, how a
-  request gets there and what the person can do with it, and has its own "nothing waiting" line. When both kinds are
-  off it says that no request can arrive with the current settings. The single "No open requests." line is gone.
-  Nothing stored and nothing an agent may do changed.
-- **Unreleased**: fixed: the tool table on Settings → Spoko Content Editor listed every ability in the
-  `spoko-content` category, so tools of another plugin that uses the same category (SPOKO Enhanced WP REST API)
-  appeared as this plugin's. It now lists exactly the tools this plugin's MCP server offers. What agents get did
-  not change: the server never offered the other plugin's tools.
-- **Unreleased**: the minimum PHP version is now **8.1** (was 7.4; PHP 7.4 has been out of support
-  since November 2022). The code itself is unchanged and still runs on older PHP. WordPress.org does
-  not offer the update to sites on older PHP. The GitHub updater reports the requirement of the
-  installed version, so a GitHub-build site on older PHP that runs 2.7.x or earlier can still be
-  offered this and later releases; once it runs this release, later ones are held back.
-- **Unreleased**: `create-draft` and `update-draft` no longer pick the first term when a name fits more than one
-  (the same category name under two parents): the call is refused with the new error code `ambiguous_term`, nothing is
-  saved, and the answer lists the candidates (`term_id`, `name`, `slug`, `parent`, `path`, `lang`) of every ambiguous
-  name. Send the term ID or the slug of the one meant (they work as before, as does a name that fits one term; a term
-  and its Polylang translations are one term). This changes only calls that were ambiguous already, which until now
-  were saved with whichever term was found first; a name sent without `lang` that fits unpaired terms of two Polylang
-  languages is ambiguous now too. Design: `.ai/specs/2026-12-05-ambiguous-term.md`.
-- **Unreleased**: new tool `update-draft`: an agent changes the title, slug, excerpt, categories, tags or featured
-  image of a draft, after `create-draft` (design: `.ai/specs/2026-12-04-update-draft.md`). Drafts only
-  (`not_a_draft` for pending and published posts, `held_edit` for a post with a held edit); only the fields sent
-  change; categories and tags are the complete new list of existing terms (`unknown_term` otherwise, nothing is
-  created); the answer has the previous and the current value of each field, and `expected_hash` guards the content
-  only. Needs `edit_post` on the post and `assign_terms`. Always registered, not behind the create-drafts switch.
-- **Unreleased**: new tool `create-term`: an agent creates a category or tag when `create-draft` refuses one as
-  unknown (`unknown_term`). It needs the taxonomy's `edit_terms` (an Editor), returns the existing term instead of a
-  duplicate (`created: false`), takes `parent`, `description`, `dry_run` and Polylang `lang` / `translation_of`. On by
-  default; turn it off on the settings screen, with `SPOKO_CONTENT_MCP_CREATE_TERMS` or the filter
-  `spoko_content_mcp_create_terms`; `spoko_content_mcp_term_taxonomies` adds other taxonomies. The same name in a
-  second Polylang language gets the slug `<slug>-<lang>`; the term name is returned decoded (`Fish & Chips`); the
-  tool is marked idempotent. A `slug` that WordPress had to change comes back as a `slug_changed` warning, and
-  `create-draft` with `lang` now finds a term of that language by name or slug even without a translation pair.
-- **Unreleased**: media upload, off by default. `prepare-media-upload` returns a one-time PUT URL (10
-  minutes, single use, token stored hashed) and `upload-media` turns the file sent there into a
-  media-library attachment, so an agent can add a photo without it passing through the model. Images
-  only (no SVG), 20 MB by default. Turn it on with the new setting `media_upload` (settings screen,
-  `SPOKO_CONTENT_MCP_MEDIA_UPLOAD`, filter `spoko_content_mcp_media_upload`).
+- **2.8.0**: editing draft metadata, creating terms, media upload; PHP 8.1. New `update-draft`
+  changes the title, slug, excerpt, categories, tags or featured image of a draft (drafts only:
+  `not_a_draft`, `held_edit`; only the fields sent change; the answer has the previous and the
+  current value of each field; `expected_hash` guards the content only). New `create-term` creates a
+  category or tag (the taxonomy's `edit_terms`, an Editor; an existing term is returned with
+  `created: false`; `parent`, `description`, `dry_run`, Polylang `lang` / `translation_of`; a second
+  language gets the slug `<slug>-<lang>`; a real call holds a lock on the taxonomy; on by default,
+  `SPOKO_CONTENT_MCP_CREATE_TERMS`, `spoko_content_mcp_create_terms`,
+  `spoko_content_mcp_term_taxonomies`). `create-draft` and `update-draft` refuse a category or tag
+  name that fits more than one term with the new `ambiguous_term`, listing the candidates (`term_id`,
+  `name`, `slug`, `parent`, `path`, `lang`). An entry that is exactly a term's slug always means that
+  term, even when other terms have it as their name; IDs and names of one term work as before, and
+  with `lang` a term of that language is found by name or slug even without a translation pair.
+  Media upload, off by default: `prepare-media-upload` returns a one-time PUT URL and `upload-media`
+  turns the file into an attachment (images only, 20 MB; `media_upload` setting,
+  `SPOKO_CONTENT_MCP_MEDIA_UPLOAD`, `spoko_content_mcp_media_upload`). Posts → Agent requests says
+  whose page it is, whether each kind of request is on and how requests arrive. Fixed: the tool table
+  on the settings screen listed tools of another plugin in the same ability category. The minimum
+  PHP version is now **8.1** (was 7.4). WordPress.org does not offer this update to sites on older
+  PHP. The GitHub updater checks the `Requires PHP` of the installed version, so a GitHub-build site on
+  older PHP that runs 2.7.x is still offered this release (and later ones while it stays on 2.7.x);
+  once it installs a release that requires PHP 8.1, later releases are held back. Restart the MCP
+  client to see the new tools.
 - **2.7.2**: GitHub build only: the **View details** popup on the Plugins screen shows the
   plugin's WordPress.org page (banner, description, FAQ, screenshots, ratings) with the GitHub
   release's version and package. The WordPress.org build has no self-updater and does not change.

@@ -5,7 +5,7 @@ Requires at least: 6.9
 Tested up to: 7.1
 Requires PHP: 8.1
 Requires Plugins: mcp-adapter
-Stable tag: 2.7.2
+Stable tag: 2.8.0
 License: MIT
 License URI: https://opensource.org/license/mit
 
@@ -160,12 +160,12 @@ The tools work on block content. Classic (freeform) content is reported as such 
 
 == Changelog ==
 
-= Unreleased =
+= 2.8.0 =
 * Changed: Posts > Agent requests names Spoko Content Editor for MCP under its title and links to the plugin settings for people who can open them. For posts waiting to be published and for edits to published posts it says whether each kind is on, how a request arrives and what you can do with it, and shows its own "nothing waiting" line. When both are off it says that no request can arrive with the current settings. Nothing stored and nothing an agent may do changed.
 * Fixed: the tool table on Settings → Spoko Content Editor also listed tools of another plugin that uses the same ability category. It now lists exactly the tools this plugin's MCP server offers. What agents get did not change.
-* Changed: `create-draft` and `update-draft` no longer pick the first term when a category or tag name fits more than one (for example the same category name under two parents). The call is refused with the error `ambiguous_term`, nothing is saved, and the answer lists the candidates (ID, slug, parent, path) so the agent can send the ID or the slug of the one it means. IDs, slugs and names that fit one term work as before; a term and its Polylang translations count as one.
+* Changed: `create-draft` and `update-draft` no longer pick the first term when a category or tag name fits more than one (for example the same category name under two parents). The call is refused with the error `ambiguous_term`, nothing is saved, and the answer lists the candidates (ID, slug, parent, path) so the agent can send the ID or the slug of the one it means. An entry that is exactly a term's slug always means that term, even when other terms have it as their name; IDs and names that fit one term work as before; a term and its Polylang translations count as one.
 * New tool `update-draft`: an agent changes the title, slug, excerpt, categories, tags or featured image of a draft after `create-draft`. Drafts only (pending and published posts are refused), only the fields sent change, categories and tags are the complete new list of existing terms (nothing is created), and the answer has the previous and the new value of each field. It needs `edit_post` on the post and the right to assign terms. The content hash guards the content only.
-* Changed: the minimum PHP version is now 8.1 (was 7.4; PHP 7.4 has been out of support since November 2022). Sites on older PHP keep the version they have and are not offered this update.
+* Changed: the minimum PHP version is now 8.1 (was 7.4; PHP 7.4 has been out of support since November 2022). WordPress.org does not offer this update to sites on older PHP. The GitHub build checks the requirement of the installed version, so a site on older PHP that runs 2.7.x is still offered it; after installing it, later releases are held back until the site runs PHP 8.1.
 * New tool `create-term`: an agent creates a category or tag when `create-draft` refuses one as unknown. It needs the taxonomy's `edit_terms` capability (an Editor), returns the existing term instead of a duplicate, and supports `parent`, `description`, `dry_run` and Polylang `lang` / `translation_of`. On by default; turn it off in Settings > Spoko Content Editor, with `SPOKO_CONTENT_MCP_CREATE_TERMS` or the `spoko_content_mcp_create_terms` filter. The `spoko_content_mcp_term_taxonomies` filter adds other taxonomies. The same name in a second Polylang language gets the slug `<slug>-<lang>`, and the term name is returned as sent (`Fish & Chips`). A slug WordPress had to change comes back as a `slug_changed` warning. `create-draft` with `lang` finds a term of that language by name or slug even when it has no translation pair.
 * New, off by default: media upload. `prepare-media-upload` returns a one-time PUT URL (10 minutes, single use, token stored hashed) and `upload-media` turns the file sent there into a media-library attachment, so an agent can add a photo without it passing through the model. Images only (JPEG, PNG, GIF, WebP, AVIF; no SVG), 20 MB by default. Turn it on with Settings > Spoko Content Editor, `SPOKO_CONTENT_MCP_MEDIA_UPLOAD` or the `spoko_content_mcp_media_upload` filter.
 
@@ -242,6 +242,9 @@ The tools work on block content. Classic (freeform) content is reported as such 
 * First public release.
 
 == Upgrade Notice ==
+
+= 2.8.0 =
+New: update-draft, create-term and opt-in media upload. An ambiguous category or tag name is refused (ambiguous_term). Requires PHP 8.1. Restart the MCP client to see the new tools.
 
 = 2.7.2 =
 The "View details" popup of the GitHub build shows the full plugin page. No change for the WordPress.org build.
