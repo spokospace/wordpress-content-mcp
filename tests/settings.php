@@ -177,6 +177,24 @@ check( 'hold_live_edits: a ticked box is stored as true', true === $out['hold_li
 check( 'media_upload is off by default', false === Spoko_Content_MCP::setting( 'media_upload' ) && false === Spoko_Content_MCP::media_upload_enabled() );
 $out = Spoko_Content_MCP_Settings::sanitize( array( 'media_upload' => '1' ) );
 check( 'media_upload: a ticked box is stored as true', true === $out['media_upload'] );
+
+// Two forms: each saves only its own keys (FORMS), the rest keeps what was saved.
+$in_forms = array_merge( ...array_values( Spoko_Content_MCP_Settings::FORMS ) );
+$all_keys = array_keys( Spoko_Content_MCP::SETTINGS );
+sort( $in_forms );
+sort( $all_keys );
+check( 'every setting belongs to exactly one form', $in_forms === $all_keys );
+$GLOBALS['errors']          = array();
+$saved                      = array( 'create_drafts' => true, 'create_terms' => true, 'media_base' => 'https://old.example.com', 'publish_mode' => 'direct', 'hold_live_edits' => true, 'media_upload' => true );
+$GLOBALS['options'][ $opt ] = $saved;
+$out = Spoko_Content_MCP_Settings::sanitize( array( '_form' => 'connection', 'media_base' => 'https://cdn.example.com/' ) );
+check( 'the Connection form saves the media address and keeps every switch on', array_merge( $saved, array( 'media_base' => 'https://cdn.example.com' ) ) == $out && array() === $GLOBALS['errors'] );
+$out = Spoko_Content_MCP_Settings::sanitize( array( '_form' => 'settings', 'create_drafts' => '1' ) );
+check( 'the Settings form keeps the media address and reads its unticked boxes as off', 'https://old.example.com' === $out['media_base'] && true === $out['create_drafts'] && false === $out['create_terms'] && false === $out['hold_live_edits'] && false === $out['media_upload'] );
+check( '"_form" is never stored', ! array_key_exists( '_form', $out ) );
+$out = Spoko_Content_MCP_Settings::sanitize( array( '_form' => 'nonsense' ) );
+check( 'an unknown form name covers every key, as a save without one', false === $out['create_drafts'] && '' === $out['media_base'] );
+$GLOBALS['options'][ $opt ] = array();
 $GLOBALS['options'][ $opt ] = array( 'media_upload' => true );
 check( 'media_upload: the saved option turns it on', true === Spoko_Content_MCP::media_upload_enabled() );
 $GLOBALS['filters']['spoko_content_mcp_media_upload'] = function ( $on ) { return false; };

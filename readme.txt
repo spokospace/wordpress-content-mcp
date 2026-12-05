@@ -95,7 +95,7 @@ or with the `spoko_content_mcp_allow_unfiltered_html` filter (`$allow`, `$post`)
 
 = Headless sites =
 
-If your frontend serves the uploads under its own address, `link-images` can link there instead of to WordPress. Set the address under Settings > Spoko Content Editor, or in `wp-config.php`:
+If your frontend serves the uploads under its own address, `link-images` can link there instead of to WordPress. Set the address under Settings > Spoko Content Editor > Connection > Headless site, or in `wp-config.php`:
 
 `define( 'SPOKO_CONTENT_MCP_MEDIA_BASE', 'https://example.com/images' );`
 

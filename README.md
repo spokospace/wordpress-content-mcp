@@ -96,8 +96,7 @@ rules are printed in the page on this screen and on Posts → Agent requests onl
 - **Settings** tab, one form with one Save: **Permissions** (create-draft and create-term on or off, the publish
   mode `off`, `approval` or `direct`, see [Publishing](#publishing), and holding edits to published posts for
   approval, see [Edits to published posts](#edits-to-published-posts)) and **Media** (whether agents may upload
-  images, see [Media upload](#media-upload), and the public media address for headless sites, see
-  [link-images](#link-images)). Each switch says what it does and which tools it adds; the risk of Direct and the
+  images, see [Media upload](#media-upload)). Each switch says what it does and which tools it adds; the risk of Direct and the
   limit of holding edits are notices next to their fields.
 - **Tools** tab: every tool the plugin has, in six groups (Posts and pages, Blocks, Media, Categories and tags,
   Links, Publishing and approval), each group with "n of m on", the access of each tool (reads, writes, can
@@ -109,7 +108,9 @@ rules are printed in the page on this screen and on Posts → Agent requests onl
   while edits to published posts are held, change published posts without approval), since the password is not
   limited to these tools. An administrator's row is marked.
 - **Connection** tab: this site's endpoint, three steps (a separate user, an application password, the
-  configuration) and the client configuration with a Copy button.
+  configuration) and the client configuration with a Copy button, then **Headless site**: the public media address
+  for sites whose frontend serves the uploads under its own address, see [link-images](#link-images), in a form with
+  its own Save that changes nothing else.
 
 ![The Tools tab: the six groups of tools with how many are on, what each tool reads or writes, and the setting that turns on a tool that is off](art/wporg/screenshot-7.png)
 
