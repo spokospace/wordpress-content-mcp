@@ -160,6 +160,9 @@ The tools work on block content. Classic (freeform) content is reported as such 
 
 == Changelog ==
 
+= Unreleased =
+* Changed: Settings > Spoko Content Editor opens with its warnings and its status. A warning notice appears under the title for each of these while it is true: the MCP Adapter is not active, publishing is in Direct mode, an administrator account has an application password (named and linked to its profile). A Status table shows what is in effect now: the adapter and this site's endpoint, the publishing mode, whether edits to published posts wait for approval, and how many accounts have an application password, how many are administrators and how many can do more than the tools need. A value that wp-config.php fixes or code on the site changes is shown as it really is, with the constant or the filter named. The risk of Direct mode and the limit of holding edits are notices next to their fields, and the client configuration has a Copy button. Nothing stored and nothing an agent may do changed.
+
 = 2.8.0 =
 * Changed: Posts > Agent requests names Spoko Content Editor for MCP under its title and links to the plugin settings for people who can open them. For posts waiting to be published and for edits to published posts it says whether each kind is on, how a request arrives and what you can do with it, and shows its own "nothing waiting" line. When both are off it says that no request can arrive with the current settings. Nothing stored and nothing an agent may do changed.
 * Fixed: the tool table on Settings → Spoko Content Editor also listed tools of another plugin that uses the same ability category. It now lists exactly the tools this plugin's MCP server offers. What agents get did not change.

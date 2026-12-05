@@ -229,6 +229,7 @@ Every PR passes the full validation gate before review sign-off, in this order:
 - `php tests/updater.php`
 - `php tests/media-upload.php`
 - `php tests/settings.php`
+- `php tests/settings-status.php`
 - `php tests/create-term.php`
 - `php tests/update-draft.php "${WP_ROOT:?set WP_ROOT to a WordPress checkout}" spoko-content-mcp.php`
 - `php tests/agent-requests.php`
