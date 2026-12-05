@@ -31,6 +31,41 @@ final class Spoko_Content_MCP_Settings {
 	);
 
 	/**
+	 * The plugin's tools as the screen lists them (names without the "spoko-content/" prefix), in the order of the
+	 * groups: the group, the access (read, write, or replace for a tool that can replace or delete content) and,
+	 * where a setting decides, that setting (a key of Spoko_Content_MCP::SETTINGS) and the values of it that switch the
+	 * tool on (true, or the publish modes). Whether a tool is on now is never worked out from this: it is asked of
+	 * WordPress (tools()). tests/settings.php keeps this list equal to what the plugin registers, so a new tool is
+	 * also added here.
+	 */
+	const TOOLS = array(
+		'find-posts'           => array( 'group' => 'posts', 'access' => 'read' ),
+		'create-draft'         => array( 'group' => 'posts', 'access' => 'write', 'setting' => 'create_drafts', 'when' => true ),
+		'update-draft'         => array( 'group' => 'posts', 'access' => 'write' ),
+		'get-outline'          => array( 'group' => 'blocks', 'access' => 'read' ),
+		'get-blocks'           => array( 'group' => 'blocks', 'access' => 'read' ),
+		'validate-post'        => array( 'group' => 'blocks', 'access' => 'read' ),
+		'insert-blocks'        => array( 'group' => 'blocks', 'access' => 'write' ),
+		'move-blocks'          => array( 'group' => 'blocks', 'access' => 'write' ),
+		'replace-block'        => array( 'group' => 'blocks', 'access' => 'replace' ),
+		'delete-block'         => array( 'group' => 'blocks', 'access' => 'replace' ),
+		'unwrap-block'         => array( 'group' => 'blocks', 'access' => 'replace' ),
+		'find-media'           => array( 'group' => 'media', 'access' => 'read' ),
+		'find-media-usage'     => array( 'group' => 'media', 'access' => 'read' ),
+		'link-images'          => array( 'group' => 'media', 'access' => 'write' ),
+		'replace-media'        => array( 'group' => 'media', 'access' => 'write' ),
+		'set-featured-image'   => array( 'group' => 'media', 'access' => 'write' ),
+		'delete-media'         => array( 'group' => 'media', 'access' => 'replace' ),
+		'prepare-media-upload' => array( 'group' => 'media', 'access' => 'write', 'setting' => 'media_upload', 'when' => true ),
+		'upload-media'         => array( 'group' => 'media', 'access' => 'write', 'setting' => 'media_upload', 'when' => true ),
+		'create-term'          => array( 'group' => 'terms', 'access' => 'write', 'setting' => 'create_terms', 'when' => true ),
+		'check-links'          => array( 'group' => 'links', 'access' => 'read' ),
+		'request-publish'      => array( 'group' => 'publishing', 'access' => 'write', 'setting' => 'publish_mode', 'when' => array( 'approval', 'direct' ) ),
+		'publish-post'         => array( 'group' => 'publishing', 'access' => 'replace', 'setting' => 'publish_mode', 'when' => array( 'direct' ) ),
+		'discard-held-edit'    => array( 'group' => 'publishing', 'access' => 'replace', 'setting' => 'hold_live_edits', 'when' => true ),
+	);
+
+	/**
 	 * Main plugin file, for the link on the Plugins screen.
 	 *
 	 * @var string
@@ -348,33 +383,10 @@ JS;
 			<h2><?php esc_html_e( 'Status', 'spoko-content-mcp' ); ?></h2>
 			<?php self::render_status( $users, $endpoint ); ?>
 
-			<h2 id="spoko-content-mcp-connect"><?php esc_html_e( 'Connect an MCP client', 'spoko-content-mcp' ); ?></h2>
-			<p>
-				<?php esc_html_e( 'Endpoint:', 'spoko-content-mcp' ); ?>
-				<code><?php echo esc_html( $endpoint ); ?></code>
-			</p>
-			<p>
-				<?php
-				printf(
-					/* translators: %s: link to the user profile */
-					esc_html__( 'Create a separate WordPress user for the agent with the smallest role that works (Contributor to prepare drafts, Author for its own posts, Editor for everyone\'s), never an administrator, and give it an application password in its %s. Then add this to your MCP client:', 'spoko-content-mcp' ),
-					'<a href="' . esc_url( admin_url( 'users.php' ) ) . '">' . esc_html__( 'user profile', 'spoko-content-mcp' ) . '</a>'
-				);
-				?>
-			</p>
-			<?php $config = self::client_config( $endpoint ); ?>
-			<pre style="max-width:48rem;overflow:auto;padding:12px;background:#fff;border:1px solid #c3c4c7"><code style="background:none;padding:0"><?php echo esc_html( $config ); ?></code></pre>
-			<p>
-				<?php // Hidden until the script runs (display, not the hidden attribute: WordPress's .button rule would show it): without JavaScript the configuration above is selected by hand. ?>
-				<button type="button" class="button spoko-content-mcp-copy" style="display:none" data-clipboard-text="<?php echo esc_attr( $config ); ?>" data-status="spoko-content-mcp-copy-status" data-copied="<?php echo esc_attr__( 'Copied.', 'spoko-content-mcp' ); ?>" data-failed="<?php echo esc_attr__( 'Copying failed. Select the configuration and copy it by hand.', 'spoko-content-mcp' ); ?>"><?php esc_html_e( 'Copy the configuration', 'spoko-content-mcp' ); ?></button>
-				<span id="spoko-content-mcp-copy-status" role="status"></span>
-			</p>
-			<p class="description"><?php esc_html_e( 'Most clients read the tool list once, when they start. Restart the client after changing a setting that adds or removes a tool.', 'spoko-content-mcp' ); ?></p>
-
 			<form method="post" action="options.php">
 				<?php settings_fields( self::GROUP ); ?>
 
-				<h2><?php esc_html_e( 'Tools', 'spoko-content-mcp' ); ?></h2>
+				<h2><?php esc_html_e( 'Permissions', 'spoko-content-mcp' ); ?></h2>
 				<table class="form-table" role="presentation">
 					<tr>
 						<th scope="row"><?php esc_html_e( 'Drafts', 'spoko-content-mcp' ); ?></th>
@@ -416,7 +428,6 @@ JS;
 						</td>
 					</tr>
 				</table>
-				<?php self::render_tools(); ?>
 
 				<h2><?php esc_html_e( 'Media', 'spoko-content-mcp' ); ?></h2>
 				<table class="form-table" role="presentation">
@@ -452,8 +463,33 @@ JS;
 				<?php submit_button(); ?>
 			</form>
 
+			<?php self::render_tools(); ?>
+
 			<h2 id="spoko-content-mcp-accounts"><?php esc_html_e( 'Accounts with an application password', 'spoko-content-mcp' ); ?></h2>
 			<?php self::render_accounts( $users ); ?>
+
+			<h2 id="spoko-content-mcp-connect"><?php esc_html_e( 'Connect an MCP client', 'spoko-content-mcp' ); ?></h2>
+			<p>
+				<?php esc_html_e( 'Endpoint:', 'spoko-content-mcp' ); ?>
+				<code><?php echo esc_html( $endpoint ); ?></code>
+			</p>
+			<p>
+				<?php
+				printf(
+					/* translators: %s: link to the user profile */
+					esc_html__( 'Create a separate WordPress user for the agent with the smallest role that works (Contributor to prepare drafts, Author for its own posts, Editor for everyone\'s), never an administrator, and give it an application password in its %s. Then add this to your MCP client:', 'spoko-content-mcp' ),
+					'<a href="' . esc_url( admin_url( 'users.php' ) ) . '">' . esc_html__( 'user profile', 'spoko-content-mcp' ) . '</a>'
+				);
+				?>
+			</p>
+			<?php $config = self::client_config( $endpoint ); ?>
+			<pre style="max-width:48rem;overflow:auto;padding:12px;background:#fff;border:1px solid #c3c4c7"><code style="background:none;padding:0"><?php echo esc_html( $config ); ?></code></pre>
+			<p>
+				<?php // Hidden until the script runs (display, not the hidden attribute: WordPress's .button rule would show it): without JavaScript the configuration above is selected by hand. ?>
+				<button type="button" class="button spoko-content-mcp-copy" style="display:none" data-clipboard-text="<?php echo esc_attr( $config ); ?>" data-status="spoko-content-mcp-copy-status" data-copied="<?php echo esc_attr__( 'Copied.', 'spoko-content-mcp' ); ?>" data-failed="<?php echo esc_attr__( 'Copying failed. Select the configuration and copy it by hand.', 'spoko-content-mcp' ); ?>"><?php esc_html_e( 'Copy the configuration', 'spoko-content-mcp' ); ?></button>
+				<span id="spoko-content-mcp-copy-status" role="status"></span>
+			</p>
+			<p class="description"><?php esc_html_e( 'Most clients read the tool list once, when they start. Restart the client after changing a setting that adds or removes a tool.', 'spoko-content-mcp' ); ?></p>
 		</div>
 		<?php
 	}
@@ -466,7 +502,7 @@ JS;
 			'approval' => __( 'Approval (default): the agent asks with request-publish and gets a review link; a person approves on Posts > Agent requests, which publishes or schedules the post under that person\'s account.', 'spoko-content-mcp' ),
 			'direct'   => __( 'Direct: also publish-post, which publishes and schedules without anyone\'s click.', 'spoko-content-mcp' ),
 		);
-		echo '<fieldset>';
+		echo '<fieldset><legend class="screen-reader-text">' . esc_html__( 'Publishing', 'spoko-content-mcp' ) . '</legend>';
 		foreach ( $modes as $mode => $label ) {
 			printf(
 				'<label style="display:block;margin-bottom:6px"><input type="radio" name="%s[publish_mode]" value="%s" %s %s> %s</label>',
@@ -622,7 +658,7 @@ JS;
 
 	/**
 	 * The status: what is in effect now, after wp-config.php and after code on the site, so what an agent can do
-	 * today. (The fields below show the saved value; the line on tools arrives with the tool list.)
+	 * today. (The fields below show the saved value.)
 	 *
 	 * @param WP_User[] $users    The accounts with an application password (agent_accounts()).
 	 * @param string    $endpoint This site's MCP endpoint.
@@ -704,6 +740,28 @@ JS;
 				. ' <a href="#spoko-content-mcp-accounts" style="text-decoration:underline">' . esc_html__( 'Review the accounts', 'spoko-content-mcp' ) . '</a>';
 		}
 		$rows[] = array( __( 'Accounts', 'spoko-content-mcp' ), $accounts, '' );
+
+		$totals = self::tool_totals();
+		$rows[] = array(
+			__( 'Tools', 'spoko-content-mcp' ),
+			'<strong>' . esc_html(
+				sprintf(
+					/* translators: 1: number of tools that are on, 2: number of tools the plugin has */
+					__( '%1$d of %2$d tools on', 'spoko-content-mcp' ),
+					$totals['on'],
+					$totals['total']
+				)
+			) . '</strong>. ' . esc_html(
+				sprintf(
+					/* translators: 1: number of tools that only read, 2: number that write, 3: number that can replace or delete content (the tools that are on) */
+					__( '%1$d read, %2$d write, %3$d can replace or delete content.', 'spoko-content-mcp' ),
+					$totals['read'],
+					$totals['write'],
+					$totals['replace']
+				)
+			) . ' <a href="#spoko-content-mcp-tools" style="text-decoration:underline">' . esc_html__( 'See the tools', 'spoko-content-mcp' ) . '</a>',
+			'',
+		);
 		?>
 		<table class="widefat striped" style="max-width:48rem">
 			<tbody>
@@ -741,39 +799,216 @@ JS;
 		return $tools;
 	}
 
-	private static function render_tools(): void {
-		$tools = self::tools();
-		if ( array() === $tools ) {
-			return;
+	/**
+	 * The names of the plugin's tools (without the prefix) that WordPress has registered now.
+	 *
+	 * @return string[]
+	 */
+	private static function tools_on(): array {
+		$prefix = Spoko_Content_MCP::CATEGORY . '/';
+		$on     = array();
+		foreach ( self::tools() as $ability ) {
+			$on[] = str_replace( $prefix, '', $ability->get_name() );
 		}
+		return $on;
+	}
+
+	/**
+	 * The names of the six groups, in the order they are listed.
+	 *
+	 * @return array<string, string>
+	 */
+	private static function group_labels(): array {
+		return array(
+			'posts'      => __( 'Posts and pages', 'spoko-content-mcp' ),
+			'blocks'     => __( 'Blocks', 'spoko-content-mcp' ),
+			'media'      => __( 'Media', 'spoko-content-mcp' ),
+			'terms'      => __( 'Categories and tags', 'spoko-content-mcp' ),
+			'links'      => __( 'Links', 'spoko-content-mcp' ),
+			'publishing' => __( 'Publishing and approval', 'spoko-content-mcp' ),
+		);
+	}
+
+	/**
+	 * Where the setting that decides a tool stands on the screen.
+	 *
+	 * @param string $name A key of TOOLS.
+	 */
+	private static function setting_label( string $name ): string {
+		switch ( $name ) {
+			case 'create-draft':
+				return __( 'Permissions → Drafts', 'spoko-content-mcp' );
+			case 'create-term':
+				return __( 'Permissions → Categories and tags', 'spoko-content-mcp' );
+			case 'request-publish':
+				return __( 'Permissions → Publishing (Approval or Direct)', 'spoko-content-mcp' );
+			case 'publish-post':
+				return __( 'Permissions → Publishing (Direct)', 'spoko-content-mcp' );
+			case 'discard-held-edit':
+				return __( 'Permissions → Published posts', 'spoko-content-mcp' );
+			default:
+				return __( 'Media → Upload', 'spoko-content-mcp' );
+		}
+	}
+
+	/**
+	 * The value in effect of a setting that decides a tool: after its constant and its filter, as the plugin reads it
+	 * when it registers the tools.
+	 *
+	 * @param string $key A key of SETTINGS.
+	 * @return bool|string
+	 */
+	private static function effective( string $key ) {
+		switch ( $key ) {
+			case 'publish_mode':
+				return Spoko_Content_MCP_Publishing::mode();
+			case 'hold_live_edits':
+				return Spoko_Content_MCP_Held::enabled();
+			case 'media_upload':
+				return Spoko_Content_MCP::media_upload_enabled();
+			default:
+				return (bool) apply_filters( Spoko_Content_MCP::SETTINGS[ $key ]['filter'], Spoko_Content_MCP::setting( $key ) );
+		}
+	}
+
+	/**
+	 * Why a tool that is not registered now is off: the setting that decides it (and, when wp-config.php or code on
+	 * the site decides, which of the two), or, when its setting is on, what else the site lacks.
+	 *
+	 * @param string $name A key of TOOLS.
+	 */
+	private static function off_reason( string $name ): string {
+		$spec = self::TOOLS[ $name ];
+		if ( isset( $spec['setting'] ) ) {
+			$effective = self::effective( $spec['setting'] );
+			$on        = true === $spec['when'] ? true === $effective : in_array( $effective, $spec['when'], true );
+			if ( ! $on ) {
+				$reason = sprintf(
+					/* translators: %s: where the setting is on this screen, e.g. "Media → Upload" */
+					__( 'Setting: %s.', 'spoko-content-mcp' ),
+					self::setting_label( $name )
+				);
+				$note   = self::source_note( $spec['setting'], $effective );
+				return '' === $note ? $reason : $reason . ' ' . $note;
+			}
+		}
+		if ( in_array( $name, array( 'create-draft', 'update-draft' ), true ) ) {
+			return __( 'This site has no post type the tools can work on.', 'spoko-content-mcp' );
+		}
+		if ( 'create-term' === $name ) {
+			return __( 'This site has none of the taxonomies the tool works in.', 'spoko-content-mcp' );
+		}
+		return __( 'Not registered on this site.', 'spoko-content-mcp' );
+	}
+
+	/**
+	 * The tools in their six groups, each tool with its access, whether it is on now and, when it is not, why.
+	 *
+	 * @return array<int, array{key: string, label: string, on: int, total: int, tools: array<int, array{name: string, access: string, on: bool, reason: string}>}>
+	 */
+	public static function tool_groups(): array {
+		$on     = self::tools_on();
+		$groups = array();
+		foreach ( self::group_labels() as $key => $label ) {
+			$groups[ $key ] = array(
+				'key'   => $key,
+				'label' => $label,
+				'on'    => 0,
+				'total' => 0,
+				'tools' => array(),
+			);
+		}
+		foreach ( self::TOOLS as $name => $spec ) {
+			$is_on                                = in_array( $name, $on, true );
+			$groups[ $spec['group'] ]['tools'][] = array(
+				'name'   => $name,
+				'access' => $spec['access'],
+				'on'     => $is_on,
+				'reason' => $is_on ? '' : self::off_reason( $name ),
+			);
+			++$groups[ $spec['group'] ]['total'];
+			if ( $is_on ) {
+				++$groups[ $spec['group'] ]['on'];
+			}
+		}
+		return array_values( $groups );
+	}
+
+	/**
+	 * How many tools are on of how many the plugin has, and how many of those on read, write, and can replace or
+	 * delete content.
+	 *
+	 * @return array{on: int, total: int, read: int, write: int, replace: int}
+	 */
+	public static function tool_totals(): array {
+		$totals = array(
+			'on'      => 0,
+			'total'   => count( self::TOOLS ),
+			'read'    => 0,
+			'write'   => 0,
+			'replace' => 0,
+		);
+		foreach ( self::tool_groups() as $group ) {
+			foreach ( $group['tools'] as $tool ) {
+				if ( $tool['on'] ) {
+					++$totals['on'];
+					++$totals[ $tool['access'] ];
+				}
+			}
+		}
+		return $totals;
+	}
+
+	private static function render_tools(): void {
+		$access = array(
+			'read'    => __( 'reads', 'spoko-content-mcp' ),
+			'write'   => __( 'writes', 'spoko-content-mcp' ),
+			'replace' => __( 'can replace or delete content', 'spoko-content-mcp' ),
+		);
 		?>
-		<p><?php esc_html_e( 'What an agent gets now. Every tool still runs with the agent account\'s own capabilities.', 'spoko-content-mcp' ); ?></p>
-		<table class="widefat striped" style="max-width:48rem">
-			<thead>
-				<tr>
-					<th scope="col"><?php esc_html_e( 'Tool', 'spoko-content-mcp' ); ?></th>
-					<th scope="col"><?php esc_html_e( 'Access', 'spoko-content-mcp' ); ?></th>
-				</tr>
-			</thead>
-			<tbody>
-				<?php
-				foreach ( $tools as $ability ) :
-					$hints = (array) $ability->get_meta_item( 'annotations', array() );
-					if ( ! empty( $hints['readonly'] ) ) {
-						$access = __( 'reads', 'spoko-content-mcp' );
-					} elseif ( ! empty( $hints['destructive'] ) ) {
-						$access = __( 'writes, replaces content (clients may ask first)', 'spoko-content-mcp' );
-					} else {
-						$access = __( 'writes', 'spoko-content-mcp' );
-					}
+		<h2 id="spoko-content-mcp-tools"><?php esc_html_e( 'Tools', 'spoko-content-mcp' ); ?></h2>
+		<p><?php esc_html_e( 'What an agent gets now through this site\'s endpoint. A tool that is off is named with the setting that turns it on. Every tool still runs with the agent account\'s own capabilities.', 'spoko-content-mcp' ); ?></p>
+		<?php foreach ( self::tool_groups() as $group ) : ?>
+			<h3>
+				<?php echo esc_html( $group['label'] ); ?>
+				<span class="description">
+					<?php
+					echo esc_html(
+						sprintf(
+							/* translators: 1: number of tools of the group that are on, 2: number of tools in the group */
+							__( '%1$d of %2$d on', 'spoko-content-mcp' ),
+							$group['on'],
+							$group['total']
+						)
+					);
 					?>
+				</span>
+			</h3>
+			<table class="widefat striped" style="max-width:48rem">
+				<thead>
 					<tr>
-						<td><code><?php echo esc_html( str_replace( Spoko_Content_MCP::CATEGORY . '/', '', $ability->get_name() ) ); ?></code></td>
-						<td><?php echo esc_html( $access ); ?></td>
+						<th scope="col"><?php esc_html_e( 'Tool', 'spoko-content-mcp' ); ?></th>
+						<th scope="col"><?php esc_html_e( 'Access', 'spoko-content-mcp' ); ?></th>
+						<th scope="col"><?php esc_html_e( 'State', 'spoko-content-mcp' ); ?></th>
 					</tr>
-				<?php endforeach; ?>
-			</tbody>
-		</table>
+				</thead>
+				<tbody>
+					<?php foreach ( $group['tools'] as $tool ) : ?>
+						<tr>
+							<td><code><?php echo esc_html( $tool['name'] ); ?></code></td>
+							<td><?php echo esc_html( $access[ $tool['access'] ] ); ?></td>
+							<td>
+								<?php if ( $tool['on'] ) : ?>
+									<?php esc_html_e( 'On', 'spoko-content-mcp' ); ?>
+								<?php else : ?>
+									<strong><?php esc_html_e( 'Off', 'spoko-content-mcp' ); ?></strong>. <?php echo esc_html( $tool['reason'] ); ?>
+								<?php endif; ?>
+							</td>
+						</tr>
+					<?php endforeach; ?>
+				</tbody>
+			</table>
+		<?php endforeach; ?>
 		<p>
 			<?php
 			echo esc_html(
