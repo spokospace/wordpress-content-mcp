@@ -138,7 +138,7 @@ It checks the block structure: a save that would break the block tree is refused
 
 = Does it work when the MCP Adapter is installed with Composer? =
 
-The plugin needs the MCP Adapter installed as a plugin in `wp-content/plugins/mcp-adapter`; WordPress checks the `Requires Plugins` header against that directory. It was tested with MCP Adapter 0.5.0. If a later version changes the API, the `/wp-json/spoko/content` server is not registered and the reason is written to the PHP error log.
+The plugin needs the MCP Adapter installed as a plugin in `wp-content/plugins/mcp-adapter`; WordPress checks the `Requires Plugins` header against that directory. It was tested with MCP Adapter 0.7.2. If a later version changes the API, the `/wp-json/spoko/content` server is not registered and the reason is written to the PHP error log.
 
 = How does it compare to Block MCP? =
 

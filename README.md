@@ -34,7 +34,7 @@ touch, or overwrite an edit someone made a minute ago. This plugin gives it smal
 ## Requirements
 
 - WordPress 6.9+ (Abilities API in core), PHP 8.1+
-- The [MCP Adapter](https://github.com/WordPress/mcp-adapter) plugin, tested with 0.5.0. The
+- The [MCP Adapter](https://github.com/WordPress/mcp-adapter) plugin, tested with 0.7.2. The
   plugin header says `Requires Plugins: mcp-adapter`, which WordPress checks only against a plugin
   installed in `wp-content/plugins/mcp-adapter`. If the adapter is loaded another way (as a
   Composer package inside a theme or another plugin), WordPress does not see it and refuses to

@@ -188,7 +188,7 @@ final class Spoko_Content_MCP {
 	 * Registers a dedicated MCP server so every ability is a direct tool with its own schema.
 	 * Endpoint: /wp-json/spoko/content
 	 *
-	 * An adapter whose API differs from 0.5.0 is logged (log_adapter_error()) instead of causing a fatal error;
+	 * An adapter whose API differs from the tested one (0.7.2) is logged (log_adapter_error()) instead of causing a fatal error;
 	 * the abilities stay listed on the adapter's default server.
 	 *
 	 * @param object $adapter The MCP adapter instance.
@@ -237,7 +237,7 @@ final class Spoko_Content_MCP {
 	 */
 	private static function log_adapter_error( string $reason ): void {
 		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- a site admin needs the reason, and this runs in REST requests where no admin notice is shown.
-		error_log( 'Spoko Content Editor for MCP: the MCP server /wp-json/' . self::REST_NAMESPACE . '/' . self::REST_ROUTE . ' was not registered (tested with MCP Adapter 0.5.0): ' . $reason );
+		error_log( 'Spoko Content Editor for MCP: the MCP server /wp-json/' . self::REST_NAMESPACE . '/' . self::REST_ROUTE . ' was not registered (tested with MCP Adapter 0.7.2): ' . $reason );
 	}
 
 	/**
