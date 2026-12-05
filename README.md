@@ -773,8 +773,7 @@ direct publishing and scheduling (`publish-post`, opt-in), the link and image ch
 [#9](https://github.com/spokospace/wordpress-content-mcp/issues/9)), creating categories and tags (`create-term`),
 updating a draft's title, slug, excerpt, terms and featured image (`update-draft`),
 adding images to the media library (`prepare-media-upload` and `upload-media`, opt-in),
-and a settings screen and Agent requests page that can be read at a glance (tabs, status tiles, tools in groups;
-not released yet, see [Changelog](#changelog)).
+and a settings screen and Agent requests page that can be read at a glance (tabs, status tiles, tools in groups).
 Moving posts to the trash stays with a person.
 
 ## Updates and releases
@@ -905,47 +904,35 @@ Passed on MariaDB 11.8 and MySQL 9.4 for 2.6.0. All exit 0 when everything passe
 
 ## Changelog
 
-- **Unreleased**: Settings → Spoko Content Editor on a site with more than 100 accounts that have an application
-  password. The warning about an administrator account no longer misses one that stands after the first 100: the
-  administrators are asked for on their own and are all named and listed. The status and the Accounts tab say that
-  the totals are a lower bound ("100 or more accounts", "at least") where they used to look exact, and the list says
-  that it shows the first 100 accounts and every administrator. On a multisite network, a super administrator
-  with an application password is warned about and listed as well, with or without a role on the site. Single sites
-  with up to 100 such accounts see no change.
-- **Unreleased**: Settings → Spoko Content Editor and Posts → Agent requests get the plugin's own look. The settings
-  screen has four tabs under its status (**Settings**, **Tools**, **Accounts**, **Connection**; each tab is a page
-  load of the same screen, and the Permissions and Media fields stay in one form with one Save), the status is five
-  tiles, the switches and the tools are in cards, and the help texts are shorter. Posts → Agent requests shows its
-  two kinds of request as two cards with their own empty states. The style rules are printed inline on these two
-  screens only (no new file, no build step) and every rule starts with the plugin's own wrapper, so no other admin
-  page changes. Screenshots 6 and 7 on WordPress.org show the new screens. Nothing stored and nothing an agent may
-  do changed.
-- **Unreleased**: Posts → Agent requests and the Status of Settings → Spoko Content Editor no longer say more than
-  is true. The "Off" texts and the notice for both kinds being off speak about the settings (not "no request can
-  arrive"), mention the filter when code on the site decides per post, and the notice is left out while something is
-  listed. For edits to published posts that were held before the switch was turned off, the page and the Status say
-  that further edits to those posts keep going into the held edit until someone decides. Nothing stored and nothing an
-  agent may do changed.
-- **Unreleased**: Settings → Spoko Content Editor, the switches and the tools. The switches (Drafts, Categories and
-  tags, Publishing, Published posts, Upload, the public media address) stand together under **Permissions** and
-  **Media**, with Save right after the last one; nothing but the fields stands between them and Save. The list of
-  tools follows Save, in six groups (Posts and pages, Blocks, Media, Categories and tags, Links, Publishing and
-  approval) with "n of m on" for each. A tool that is not available now is shown as **Off**, with the setting that
-  turns it on (and `wp-config.php` or the filter when one of them decides), where it used to be missing from the
-  list. The Status table has a new line with the number of tools on and how many of them read, write, and can
-  replace or delete content. The accounts and the connection instructions come after the tools, and the three
-  publishing options are announced as a group by screen readers. Nothing stored and nothing an agent may do changed.
-- **Unreleased**: Settings → Spoko Content Editor opens with its warnings and its status. Under the title, a
-  warning notice appears for each of these while it is true: the MCP Adapter is not active, publishing is in Direct
-  mode, an administrator account has an application password (the account is named and linked to its profile). A new
-  Status table shows what is in effect now: the adapter and this site's endpoint, the publishing mode, whether edits
-  to published posts wait for approval, and how many accounts have an application password, how many of them are
-  administrators and how many can do more than the tools need. A value that `wp-config.php` fixes or code on the site
-  changes is shown as it really is, with the constant or the filter named; the fields below still show the saved
-  value. The risk of Direct mode and the limit of holding edits are notices next to their fields, and the client
-  configuration has a **Copy the configuration** button (the clipboard script WordPress ships, loaded on this screen
-  only; without JavaScript the button is not shown and the configuration can still be selected by hand). Nothing
-  stored and nothing an agent may do changed.
+- **2.9.0**: Settings → Spoko Content Editor and Posts → Agent requests can be read at a glance. The settings
+  screen opens with its warnings and its status. A warning notice appears under the title for each of these while it
+  is true, and cannot be dismissed: the MCP Adapter is not active, publishing is in Direct mode, an administrator
+  account has an application password (the account is named and linked to its profile). Five status tiles show what
+  is in effect now: the adapter and this site's endpoint, the publishing mode, whether edits to published posts wait
+  for approval, the accounts with an application password (how many, how many administrators, how many can do more
+  than the tools need) and the tools (how many are on, and how many of them read, write, and can replace or delete
+  content). A value that `wp-config.php` fixes or code on the site changes is shown as it really is, with the
+  constant or the filter named; the fields still show the saved value. Under the status the screen has four tabs
+  (each a page load of the same screen): **Settings** with the switches under **Permissions** and **Media** in one
+  form and Save right after the last field; **Tools** with all 24 tools in six groups (Posts and pages, Blocks,
+  Media, Categories and tags, Links, Publishing and approval), "n of m on" for each group, and a tool that is not
+  available now shown as **Off** with the setting that turns it on (and the constant or the filter when one of them
+  decides), where it used to be missing from the list; **Accounts**; and **Connection**, where **Copy the
+  configuration** puts the client configuration on the clipboard (without JavaScript it is selected by hand, as
+  before). The help texts are shorter, the risk of Direct mode and the limit of holding edits are notices next to
+  their fields, and the three publishing options are announced as a group by screen readers. Posts → Agent requests
+  shows its two kinds of request as two cards with their own empty states, and its texts no longer say more than is
+  true: for a kind that is switched off they speak about the setting (not "no request can arrive"), name the filter
+  when code on the site decides per post, and say that edits held before the switch was turned off still wait and
+  that further edits to those posts go into them; the status tile says the same. Both screens have the plugin's own
+  look; its style rules are printed inline on these two screens only (no new file, no build step) and every rule
+  starts with the plugin's wrapper, so no other admin page changes. Fixed: on a site with more than 100 accounts
+  that have an application password, the warning about an administrator account no longer misses one that stands
+  after the first 100 (the administrators are asked for on their own and are all named and listed), the status and
+  the Accounts tab say that the totals are a lower bound where they used to look exact, and on a multisite network
+  a super administrator with an application password is warned about and listed, with or without a role on the
+  site. Screenshots 6 and 7 on WordPress.org show the new screen. Nothing stored and nothing an agent may do
+  changed, so MCP clients need no restart.
 - **2.8.0**: editing draft metadata, creating terms, media upload; PHP 8.1. New `update-draft`
   changes the title, slug, excerpt, categories, tags or featured image of a draft (drafts only:
   `not_a_draft`, `held_edit`; only the fields sent change; the answer has the previous and the
