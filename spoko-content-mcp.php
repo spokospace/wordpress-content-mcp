@@ -691,8 +691,8 @@ final class Spoko_Content_MCP {
 							'type'      => 'string',
 							'maxLength' => 1000,
 						),
-						'categories'     => array_merge( $terms, array( 'description' => 'Existing categories by name, slug or ID. Only for post types with categories.' ) ),
-						'tags'           => array_merge( $terms, array( 'description' => 'Existing tags by name, slug or ID. Only for post types with tags.' ) ),
+						'categories'     => array_merge( $terms, array( 'description' => 'Existing categories by name, slug or ID. A name that fits more than one category (the same name under two parents) is refused with ambiguous_term and the candidates: send the ID or the slug of the one you mean. Only for post types with categories.' ) ),
+						'tags'           => array_merge( $terms, array( 'description' => 'Existing tags by name, slug or ID. A name that fits more than one tag is refused with ambiguous_term and the candidates: send the ID or the slug of the one you mean. Only for post types with tags.' ) ),
 						'featured_media' => array(
 							'type'        => 'integer',
 							'description' => 'Attachment ID of an image from the media library.',
@@ -734,7 +734,7 @@ final class Spoko_Content_MCP {
 		if ( $post_types ) {
 			$abilities['spoko-content/update-draft'] = array(
 				'label'               => 'Update a draft',
-				'description'         => 'Change the title, slug, excerpt, categories, tags or featured image of a DRAFT (a post, page or custom post type entry with status draft). Send only the fields to change; the others stay as they are. Categories and tags are the complete new list, as existing terms by name, slug or ID (unknown_term otherwise; create-term makes new ones when it is on): [] removes them all (a post is then back in the default category). featured_media is an attachment ID from find-media, 0 removes the image; slug "" lets WordPress make it from the title when the draft is published. The content is not touched: use the block tools for it. expected_hash is the content_hash of your latest read and guards the content only, so a change made to the title or terms in the meantime is overwritten; the response has previous and current values of every field sent, so a change can be undone with another call (the content revision is in revision_id). Published, pending, scheduled and private posts are refused (not_a_draft), and so is a post with an edit held for approval. Run with dry_run first.',
+				'description'         => 'Change the title, slug, excerpt, categories, tags or featured image of a DRAFT (a post, page or custom post type entry with status draft). Send only the fields to change; the others stay as they are. Categories and tags are the complete new list, as existing terms by name, slug or ID (unknown_term otherwise; create-term makes new ones when it is on; a name that fits more than one term is refused with ambiguous_term and the candidates, so send the ID or the slug of the one you mean): [] removes them all (a post is then back in the default category). featured_media is an attachment ID from find-media, 0 removes the image; slug "" lets WordPress make it from the title when the draft is published. The content is not touched: use the block tools for it. expected_hash is the content_hash of your latest read and guards the content only, so a change made to the title or terms in the meantime is overwritten; the response has previous and current values of every field sent, so a change can be undone with another call (the content revision is in revision_id). Published, pending, scheduled and private posts are refused (not_a_draft), and so is a post with an edit held for approval. Run with dry_run first.',
 				'input_schema'        => array(
 					'type'                 => 'object',
 					'properties'           => array(
@@ -757,8 +757,8 @@ final class Spoko_Content_MCP {
 							'type'      => 'string',
 							'maxLength' => 1000,
 						),
-						'categories'     => array_merge( $terms, array( 'description' => 'The complete list of categories (replaces the current one): existing categories by name, slug or ID. [] removes them all.' ) ),
-						'tags'           => array_merge( $terms, array( 'description' => 'The complete list of tags (replaces the current one): existing tags by name, slug or ID. [] removes them all.' ) ),
+						'categories'     => array_merge( $terms, array( 'description' => 'The complete list of categories (replaces the current one): existing categories by name, slug or ID (a name that fits more than one category is refused with ambiguous_term and the candidates: send the ID or the slug). [] removes them all.' ) ),
+						'tags'           => array_merge( $terms, array( 'description' => 'The complete list of tags (replaces the current one): existing tags by name, slug or ID (a name that fits more than one tag is refused with ambiguous_term and the candidates: send the ID or the slug). [] removes them all.' ) ),
 						'featured_media' => array(
 							'type'        => 'integer',
 							'description' => 'Attachment ID of an image from the media library, or 0 to remove the featured image.',
@@ -2764,7 +2764,7 @@ final class Spoko_Content_MCP {
 						$clear[ $field ] = true;
 					}
 				}
-				// All the fields at once, so unknown_term names every term that is missing.
+				// All the fields at once, so unknown_term and ambiguous_term name every term that is missing or ambiguous.
 				$resolved = $sent ? self::resolve_draft_terms( $type, $sent, $lang ) : array();
 				if ( is_wp_error( $resolved ) ) {
 					return $resolved;
@@ -3032,14 +3032,16 @@ final class Spoko_Content_MCP {
 	}
 
 	/**
-	 * Resolves create-draft's categories and tags to the IDs of existing terms. Terms are never created here. With
-	 * Polylang and a lang, a translated term counts only through its translation in that language.
+	 * Resolves create-draft's and update-draft's categories and tags to the IDs of existing terms. Terms are never
+	 * created here. With Polylang and a lang, a translated term counts only through its translation in that language.
+	 * A name that fits more than one term is refused (ambiguous_term), never resolved to the first of them.
 	 *
-	 * @return array<string, int[]>|WP_Error Term IDs per taxonomy, or unknown_term / cannot_assign_terms.
+	 * @return array<string, int[]>|WP_Error Term IDs per taxonomy, or unknown_term / ambiguous_term / cannot_assign_terms.
 	 */
 	private static function resolve_draft_terms( string $type, array $input, string $lang = '' ) {
-		$resolved = array();
-		$unknown  = array();
+		$resolved  = array();
+		$unknown   = array();
+		$ambiguous = array();
 		foreach ( array(
 			'categories' => 'category',
 			'tags'       => 'post_tag',
@@ -3057,9 +3059,19 @@ final class Spoko_Content_MCP {
 				return new WP_Error( 'cannot_assign_terms', sprintf( 'You are not allowed to assign %s.', $field ) );
 			}
 			foreach ( $input[ $field ] as $entry ) {
-				$term_id = self::find_term_id( $entry, $taxonomy, $lang );
-				if ( $term_id ) {
-					$resolved[ $taxonomy ][ $term_id ] = $term_id;
+				$term_ids = self::find_term_ids( $entry, $taxonomy, $lang );
+				if ( 1 === count( $term_ids ) ) {
+					$resolved[ $taxonomy ][ $term_ids[0] ] = $term_ids[0];
+				} elseif ( $term_ids ) {
+					$ambiguous[ $field ][] = array(
+						'name'       => (string) $entry,
+						'candidates' => array_map(
+							static function ( $term_id ) use ( $taxonomy ) {
+								return self::term_candidate( (int) $term_id, $taxonomy );
+							},
+							$term_ids
+						),
+					);
 				} else {
 					$unknown[ $field ][] = (string) $entry;
 				}
@@ -3072,78 +3084,147 @@ final class Spoko_Content_MCP {
 			}
 			// create-term is the way to make them, when the site has it on (the account still needs the right to use it).
 			$hint = self::create_terms_enabled() && self::term_taxonomies() ? ' create-term creates them, for an account allowed to create terms; otherwise ask a person.' : '';
-			return new WP_Error( 'unknown_term', 'These terms do not exist, and this tool does not create terms. ' . implode( '; ', $list ) . '.' . $hint, array( 'unknown' => $unknown ) );
+			$data = array( 'unknown' => $unknown );
+			if ( $ambiguous ) {
+				// One answer for the whole call: the unknown terms first (the code the call always got), the ambiguous ones with them.
+				$data['ambiguous'] = $ambiguous;
+				$hint             .= ' ' . self::ambiguous_message( $ambiguous );
+			}
+			return new WP_Error( 'unknown_term', 'These terms do not exist, and this tool does not create terms. ' . implode( '; ', $list ) . '.' . $hint, $data );
+		}
+		if ( $ambiguous ) {
+			return new WP_Error( 'ambiguous_term', self::ambiguous_message( $ambiguous ), array( 'ambiguous' => $ambiguous ) );
 		}
 		return array_map( 'array_values', $resolved );
 	}
 
 	/**
-	 * An existing term: by ID for an integer; by slug, then name, then ID for a string (a tag may be called "2024").
-	 * With Polylang and a lang, the terms of that language are searched first (slug, then name), so a term that has
-	 * no pair in another language is found. Only then comes a match in any language, used through its translation in
-	 * the language, or not at all, never a term of another language.
+	 * The sentence of ambiguous_term: every name that fits more than one term, with its candidates.
+	 *
+	 * @param array $ambiguous Field => list of array( name, candidates ).
+	 */
+	private static function ambiguous_message( array $ambiguous ): string {
+		$list = array();
+		foreach ( $ambiguous as $field => $entries ) {
+			foreach ( $entries as $entry ) {
+				$parts = array();
+				foreach ( $entry['candidates'] as $candidate ) {
+					$parts[] = sprintf( '%s (term_id %d, slug %s)', $candidate['path'], $candidate['term_id'], $candidate['slug'] );
+				}
+				$list[] = sprintf( '%s: "%s" fits %s', $field, $entry['name'], implode( ' and ', $parts ) );
+			}
+		}
+		return 'These names fit more than one term, so nothing was saved: send the term ID or the slug of the one you mean. ' . implode( '; ', $list ) . '.';
+	}
+
+	/**
+	 * What an agent needs to pick one of several terms: ID, name, slug, parent, the names from the root down, and the
+	 * language on a Polylang site.
+	 *
+	 * @param int    $term_id  Term ID.
+	 * @param string $taxonomy Taxonomy.
+	 * @return array{term_id: int, name: string, slug: string, parent: int, path: string, lang?: string}
+	 */
+	private static function term_candidate( int $term_id, string $taxonomy ): array {
+		$term = get_term( $term_id, $taxonomy );
+		if ( ! is_object( $term ) || is_wp_error( $term ) ) {
+			return array(
+				'term_id' => $term_id,
+				'name'    => '',
+				'slug'    => '',
+				'parent'  => 0,
+				'path'    => (string) $term_id,
+			);
+		}
+		$names = array( self::term_name( $term ) );
+		if ( is_taxonomy_hierarchical( $taxonomy ) ) {
+			// get_ancestors() lists the parent first, the root last.
+			foreach ( get_ancestors( $term_id, $taxonomy, 'taxonomy' ) as $ancestor_id ) {
+				$ancestor = get_term( (int) $ancestor_id, $taxonomy );
+				if ( is_object( $ancestor ) && ! is_wp_error( $ancestor ) ) {
+					array_unshift( $names, self::term_name( $ancestor ) );
+				}
+			}
+		}
+		$item = array(
+			'term_id' => $term_id,
+			'name'    => self::term_name( $term ),
+			'slug'    => (string) $term->slug,
+			'parent'  => (int) $term->parent,
+			'path'    => implode( ' > ', $names ),
+		);
+		if ( function_exists( 'pll_get_term_language' ) ) {
+			$term_lang = pll_get_term_language( $term_id );
+			if ( $term_lang ) {
+				$item['lang'] = (string) $term_lang;
+			}
+		}
+		return $item;
+	}
+
+	/**
+	 * The existing terms an entry stands for: by ID for an integer; for a string a slug, a name, or an ID (a tag may
+	 * be called "2024", so a name beats an ID). More than one ID means the entry is ambiguous.
+	 *
+	 * With Polylang and a lang, the terms of that language are searched first, so a term that has no pair in another
+	 * language is found, and they alone decide (a draft-language term beats a translation of another language's, even
+	 * when that other language has a twin of the same name). Only then come the terms of any language, each used
+	 * through its translation in the language, or not at all, never a term of another language. A term and its
+	 * translations are one term, not an ambiguity.
 	 *
 	 * @param int|string $entry    Term ID, slug or name.
 	 * @param string     $taxonomy Taxonomy.
 	 * @param string     $lang     Language slug of the draft, or ''.
-	 * @return int Term ID, or 0.
+	 * @return int[] Term IDs: none (unknown), one, or several (ambiguous); the slug match first, then by ID.
 	 */
-	private static function find_term_id( $entry, string $taxonomy, string $lang = '' ): int {
+	private static function find_term_ids( $entry, string $taxonomy, string $lang = '' ): array {
 		$entry = is_int( $entry ) ? $entry : trim( (string) $entry );
-		if ( is_string( $entry ) && '' !== $entry ) {
-			$own = self::find_term_in_language( $entry, $taxonomy, $lang );
-			if ( $own ) {
-				return $own;
+		if ( '' === $entry ) {
+			return array();
+		}
+		$ids = array();
+		if ( is_string( $entry ) ) {
+			if ( '' !== $lang && function_exists( 'pll_get_term_language' ) && ( ! function_exists( 'pll_is_translated_taxonomy' ) || pll_is_translated_taxonomy( $taxonomy ) ) ) {
+				$own = self::match_terms( $entry, $taxonomy, $lang );
+				if ( $own ) {
+					return $own;
+				}
 			}
+			$ids = self::match_terms( $entry, $taxonomy, '' );
 		}
-		$term_id = 0;
-		if ( is_string( $entry ) && false !== strpos( $entry, '\\' ) ) {
-			// term_exists() strips the backslash from a name ("A\B" is looked up as "AB" and finds that term): look the
-			// name up slashed first.
-			$ids     = get_terms(
-				array(
-					'taxonomy'   => $taxonomy,
-					'name'       => wp_slash( $entry ),
-					'hide_empty' => false,
-					'fields'     => 'ids',
-					'number'     => 1,
-					'orderby'    => 'term_id',
-					'order'      => 'ASC',
-					'lang'       => '', // Polylang: every language, as term_exists().
-				)
-			);
-			$term_id = is_array( $ids ) && $ids ? (int) reset( $ids ) : 0;
+		if ( ! $ids && ( is_int( $entry ) || ctype_digit( $entry ) ) ) {
+			$term = term_exists( (int) $entry, $taxonomy );
+			$ids  = $term ? array( (int) $term['term_id'] ) : array();
 		}
-		if ( ! $term_id && '' !== $entry ) {
-			$term    = term_exists( $entry, $taxonomy );
-			$term_id = $term ? (int) $term['term_id'] : 0;
-		}
-		if ( ! $term_id && is_string( $entry ) && ctype_digit( $entry ) ) {
-			$term    = term_exists( (int) $entry, $taxonomy );
-			$term_id = $term ? (int) $term['term_id'] : 0;
-		}
-		if ( $term_id && '' !== $lang && function_exists( 'pll_get_term' ) && pll_get_term_language( $term_id ) ) {
+		if ( $ids && '' !== $lang && function_exists( 'pll_get_term' ) ) {
 			// A translated term: use its translation in the draft's language, or none, never another language's.
-			$term_id = (int) pll_get_term( $term_id, $lang );
+			$mapped = array();
+			foreach ( $ids as $term_id ) {
+				$in_lang = pll_get_term_language( $term_id ) ? (int) pll_get_term( $term_id, $lang ) : $term_id;
+				if ( $in_lang ) {
+					$mapped[ $in_lang ] = $in_lang;
+				}
+			}
+			return array_values( $mapped );
 		}
-		return $term_id;
+		return self::one_per_translation_group( $ids );
 	}
 
 	/**
-	 * A term of the given language whose slug (as sanitized) or name is the entry. Polylang only; 0 otherwise.
+	 * The terms whose slug (as sanitized from the entry) or name is the entry, the slug match first, then by ID. An entry that already is
+	 * a slug ("turbo-test") and fits a term's slug means that term only: the slug is the exact way to say it. Any
+	 * other entry fits the term with that slug and every term with that name, so two terms of one name are both found.
 	 *
 	 * @param string $entry    Slug or name.
 	 * @param string $taxonomy Taxonomy.
-	 * @param string $lang     Language slug, or ''.
-	 * @return int Term ID, or 0.
+	 * @param string $lang     Language slug (Polylang: only terms of it), or '' for every language.
+	 * @return int[] Term IDs.
 	 */
-	private static function find_term_in_language( string $entry, string $taxonomy, string $lang ): int {
-		if ( '' === $lang || ! function_exists( 'pll_get_term_language' ) || ( function_exists( 'pll_is_translated_taxonomy' ) && ! pll_is_translated_taxonomy( $taxonomy ) ) ) {
-			return 0;
-		}
-		$by_slug = sanitize_title( $entry );
+	private static function match_terms( string $entry, string $taxonomy, string $lang ): array {
+		$slug  = sanitize_title( $entry );
+		$found = array();
 		foreach ( array(
-			'slug' => $by_slug,
+			'slug' => $slug,
 			'name' => wp_slash( $entry ), // get_terms() strips slashes from a name: keep a backslash in it.
 		) as $field => $value ) {
 			if ( '' === $value ) {
@@ -3152,21 +3233,53 @@ final class Spoko_Content_MCP {
 			// get_terms() encodes a name as it is stored (Fish &amp; Chips) and Polylang narrows the result to lang.
 			$ids = get_terms(
 				array(
-					'taxonomy'   => $taxonomy,
-					$field       => $value,
-					'lang'       => $lang,
-					'hide_empty' => false,
-					'fields'     => 'ids',
+					'taxonomy'               => $taxonomy,
+					$field                   => $value,
+					'lang'                   => $lang,
+					'hide_empty'             => false,
+					'fields'                 => 'ids',
+					'orderby'                => 'term_id',
+					'order'                  => 'ASC',
+					'update_term_meta_cache' => false,
 				)
 			);
 			foreach ( is_array( $ids ) ? $ids : array() as $id ) {
 				// Whatever the query did with lang, only a term of this language counts.
-				if ( (string) pll_get_term_language( (int) $id ) === $lang ) {
-					return (int) $id;
+				if ( '' !== $lang && (string) pll_get_term_language( (int) $id ) !== $lang ) {
+					continue;
 				}
+				$found[ $field ][ (int) $id ] = (int) $id;
+			}
+			if ( 'slug' === $field && ! empty( $found['slug'] ) && $entry === $slug ) {
+				return array_values( $found['slug'] );
 			}
 		}
-		return 0;
+		$all = ( $found['slug'] ?? array() ) + ( $found['name'] ?? array() );
+		return array_values( $all );
+	}
+
+	/**
+	 * Keeps the first of the terms that are translations of each other (Polylang), so a term and its twin in another
+	 * language are one term.
+	 *
+	 * @param int[] $ids Term IDs.
+	 * @return int[]
+	 */
+	private static function one_per_translation_group( array $ids ): array {
+		if ( count( $ids ) < 2 || ! function_exists( 'pll_get_term' ) || ! function_exists( 'pll_languages_list' ) ) {
+			return $ids;
+		}
+		$kept = array();
+		foreach ( $ids as $id ) {
+			$group = array( $id );
+			foreach ( (array) pll_languages_list( array( 'fields' => 'slug' ) ) as $language ) {
+				$group[] = (int) pll_get_term( $id, (string) $language );
+			}
+			if ( ! array_intersect( $group, $kept ) ) {
+				$kept[] = $id;
+			}
+		}
+		return $kept;
 	}
 
 	/**

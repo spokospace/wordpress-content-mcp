@@ -131,6 +131,41 @@ function term_exists( $term, $taxonomy ) {
 	return null;
 }
 
+// Term queries, as core's get_terms( slug | name, lang, fields ids ): a name is compared as stored (& as &amp;),
+// case-insensitively; lang '' is every language (and Polylang is not there before it is declared). A category row can
+// carry a fourth value, the ID of its parent.
+function is_taxonomy_hierarchical( $taxonomy ) { return 'category' === $taxonomy; }
+function get_terms( $args ) {
+	$GLOBALS['get_terms_calls'][] = $args;
+	$ids = array();
+	foreach ( $GLOBALS['terms'][ $args['taxonomy'] ] as $row ) {
+		// A name has its slashes stripped (a backslash survives only when the caller slashed it).
+		$hit  = isset( $args['slug'] ) ? $row[2] === $args['slug'] : 0 === strcasecmp( $row[1], preg_replace( '/&(?!#?\w+;)/', '&amp;', stripslashes( $args['name'] ) ) );
+		$lang = $args['lang'] ?? '';
+		if ( $hit && ( '' === $lang || ( function_exists( 'pll_get_term_language' ) && pll_get_term_language( $row[0] ) === $lang ) ) ) {
+			$ids[] = $row[0];
+		}
+	}
+	return $ids;
+}
+function get_term( $id, $taxonomy ) {
+	foreach ( $GLOBALS['terms'][ $taxonomy ] as $row ) {
+		if ( $row[0] === $id ) {
+			return (object) array( 'term_id' => $row[0], 'name' => $row[1], 'slug' => $row[2], 'parent' => $row[3] ?? 0 );
+		}
+	}
+	return null;
+}
+function get_ancestors( $id, $taxonomy, $type ) {
+	$up   = array();
+	$term = get_term( $id, $taxonomy );
+	while ( $term && $term->parent ) {
+		$up[] = $term->parent;
+		$term = get_term( $term->parent, $taxonomy );
+	}
+	return $up;
+}
+
 // Posts: an in-memory table. wp_insert_post() records what it got; $GLOBALS['insert'] = 'error' makes it fail and
 // $GLOBALS['force_status'] stands in for a plugin that changes the status on save.
 $GLOBALS['posts']    = array();
@@ -413,7 +448,7 @@ unset( $GLOBALS['filters']['spoko_content_mcp_allow_unfiltered_html'] );
 // Terms
 // ---------------------------------------------------------------------------------------------------------
 
-$r    = create( array( 'categories' => array( 'News', 'volkswagen-polo', 3 ), 'tags' => array( 'SEO', '2024', 10 ) ) );
+$r    = create( array( 'categories' => array( 'NEWS', 'volkswagen-polo', 3 ), 'tags' => array( 'seo', '2024', 10 ) ) );
 $sent = end( $GLOBALS['inserted'] );
 check( 'categories by name, slug and ID, without duplicates', array( 3, 4 ) === $sent['post_category'] && array( 3, 4 ) === $r['categories'] );
 check( 'tags passed as IDs, so no tag is created; "2024" is a name before an ID', array( 10, 11 ) === $sent['tags_input'] && array( 10, 11 ) === $r['tags'] );
@@ -583,6 +618,47 @@ check( 'a plugin that changes the status on save is reported', 'publish' === $r[
 unset( $GLOBALS['force_status'] );
 
 // ---------------------------------------------------------------------------------------------------------
+// A name that fits more than one term is refused (#71)
+// ---------------------------------------------------------------------------------------------------------
+
+// "Turbo test" twice: a root category and a child of "Silnik" (slugs as core makes them: unique in the taxonomy).
+$GLOBALS['terms']['category'][] = array( 30, 'Silnik', 'silnik' );
+$GLOBALS['terms']['category'][] = array( 31, 'Turbo test', 'turbo-test' );
+$GLOBALS['terms']['category'][] = array( 32, 'Turbo test', 'turbo-test-2', 30 );
+$GLOBALS['terms']['category'][] = array( 33, 'Turbo solo', 'turbo-solo', 30 );
+$GLOBALS['terms']['post_tag'][] = array( 34, 'Twin', 'twin' );
+$GLOBALS['terms']['post_tag'][] = array( 35, 'Twin', 'twin-2' );
+$before = inserted_count();
+$r      = create( array( 'categories' => array( 'Turbo test' ) ) );
+check( 'a category name that fits two terms is refused: ambiguous_term, nothing inserted', is_wp_error( $r ) && 'ambiguous_term' === $r->code && $before === inserted_count() );
+$candidates = is_wp_error( $r ) ? $r->data['ambiguous']['categories'][0]['candidates'] : array();
+check( 'it names the entry it was asked for', 'Turbo test' === $r->data['ambiguous']['categories'][0]['name'] );
+check( 'with term_id, slug and parent of each candidate', array( 31, 32 ) === array_column( $candidates, 'term_id' ) && array( 'turbo-test', 'turbo-test-2' ) === array_column( $candidates, 'slug' ) && array( 0, 30 ) === array_column( $candidates, 'parent' ) );
+check( 'and the names of the parents down to the term, to tell them apart', array( 'Turbo test', 'Silnik > Turbo test' ) === array_column( $candidates, 'path' ) );
+check( 'the message says to send the ID or the slug and lists them', false !== strpos( $r->message, 'term ID or the slug' ) && false !== strpos( $r->message, 'Silnik > Turbo test (term_id 32, slug turbo-test-2)' ) && false !== strpos( $r->message, 'nothing was saved' ) );
+foreach ( array( array( 31, 31 ), array( '31', 31 ), array( 'turbo-test', 31 ), array( 32, 32 ), array( '32', 32 ), array( 'turbo-test-2', 32 ) ) as $pair ) {
+	$r = create( array( 'categories' => array( $pair[0] ) ) );
+	check( 'the ID or slug ' . var_export( $pair[0], true ) . ' still resolves', ! is_wp_error( $r ) && array( $pair[1] ) === $r['categories'] );
+}
+$r = create( array( 'categories' => array( 'Turbo solo', 'News' ) ) );
+check( 'a name that fits one term resolves as before', ! is_wp_error( $r ) && array( 33, 3 ) === $r['categories'] );
+$r = create( array( 'categories' => array( 'turbo test' ) ) );
+check( 'the name is compared as the database does (case-insensitive): still ambiguous', is_wp_error( $r ) && 'ambiguous_term' === $r->code );
+$before = inserted_count();
+$r      = create( array( 'categories' => array( 'Turbo test', 'News' ), 'tags' => array( 'seo' ) ) );
+check( 'one ambiguous name refuses the whole call, the rest included', is_wp_error( $r ) && 'ambiguous_term' === $r->code && $before === inserted_count() );
+$r = create( array( 'categories' => array( 'Turbo test' ), 'dry_run' => true ) );
+check( 'a dry run refuses it the same way', is_wp_error( $r ) && 'ambiguous_term' === $r->code );
+$r = create( array( 'categories' => array( 'Turbo test', 'Turbo solo' ), 'tags' => array( 'Twin', 'seo' ) ) );
+check( 'every ambiguous name is listed, in both fields', is_wp_error( $r ) && 'ambiguous_term' === $r->code && 1 === count( $r->data['ambiguous']['categories'] ) && 'Twin' === $r->data['ambiguous']['tags'][0]['name'] && array( 34, 35 ) === array_column( $r->data['ambiguous']['tags'][0]['candidates'], 'term_id' ) && false !== strpos( $r->message, 'Twin' ) && false !== strpos( $r->message, 'Turbo test' ) );
+$r = create( array( 'categories' => array( 'Turbo test', 'Turbo test again' ), 'tags' => array( 'Twin' ) ) );
+check( 'an unknown name next to ambiguous ones keeps the code unknown_term, and carries the ambiguous ones', is_wp_error( $r ) && 'unknown_term' === $r->code && array( 'categories' => array( 'Turbo test again' ) ) === $r->data['unknown'] && 'Turbo test' === $r->data['ambiguous']['categories'][0]['name'] && 'Twin' === $r->data['ambiguous']['tags'][0]['name'] && false !== strpos( $r->message, 'term ID or the slug' ) );
+$r = create( array( 'tags' => array( 'Twin', 'Twin' ) ) );
+check( 'a name sent twice is listed once per entry sent', is_wp_error( $r ) && 2 === count( $r->data['ambiguous']['tags'] ) );
+$r = create( array( 'tags' => array( 'Twin', 'twin-2' ) ) );
+check( 'but the slug of one of them next to the name still refuses (the name is not guessed)', is_wp_error( $r ) && 1 === count( $r->data['ambiguous']['tags'] ) );
+
+// ---------------------------------------------------------------------------------------------------------
 // Polylang
 // ---------------------------------------------------------------------------------------------------------
 
@@ -599,21 +675,8 @@ if ( true ) {
 	// Tags 10 (en) and 12 (pl) are translations of each other; 11 is English only; categories are not translated.
 	// Terms 51/52 (tag), 53/54 (tag with &) and 60/61 (category) have the same name in en and pl and are NOT paired:
 	// what create-term makes without translation_of. 62/63 are the same, paired.
-	function pll_get_term_language( $id ) { return array( 10 => 'en', 11 => 'en', 12 => 'pl', 51 => 'en', 52 => 'pl', 53 => 'en', 54 => 'pl', 60 => 'en', 61 => 'pl', 62 => 'en', 63 => 'pl', 55 => 'pl' )[ $id ] ?? false; }
-	function pll_get_term( $id, $lang ) { return array( 10 => array( 'en' => 10, 'pl' => 12 ), 11 => array( 'en' => 11 ), 12 => array( 'en' => 10, 'pl' => 12 ), 51 => array( 'en' => 51 ), 52 => array( 'pl' => 52 ), 53 => array( 'en' => 53 ), 54 => array( 'pl' => 54 ), 60 => array( 'en' => 60 ), 61 => array( 'pl' => 61 ), 62 => array( 'en' => 62, 'pl' => 63 ), 63 => array( 'en' => 62, 'pl' => 63 ), 55 => array( 'pl' => 55 ) )[ $id ][ $lang ] ?? false; }
-	// As core's get_terms( slug | name, lang, fields ids ): a name is compared as stored (& as &amp;), case-insensitively.
-	function get_terms( $args ) {
-		$GLOBALS['get_terms_calls'][] = $args;
-		$ids = array();
-		foreach ( $GLOBALS['terms'][ $args['taxonomy'] ] as $row ) {
-			// A name has its slashes stripped (a backslash survives only when the caller slashed it); lang '' is every language.
-			$hit = isset( $args['slug'] ) ? $row[2] === $args['slug'] : 0 === strcasecmp( $row[1], preg_replace( '/&(?!#?\w+;)/', '&amp;', stripslashes( $args['name'] ) ) );
-			if ( $hit && ( '' === ( $args['lang'] ?? '' ) || pll_get_term_language( $row[0] ) === $args['lang'] ) ) {
-				$ids[] = $row[0];
-			}
-		}
-		return $ids;
-	}
+	function pll_get_term_language( $id ) { return array( 10 => 'en', 11 => 'en', 12 => 'pl', 51 => 'en', 52 => 'pl', 53 => 'en', 54 => 'pl', 60 => 'en', 61 => 'pl', 62 => 'en', 63 => 'pl', 55 => 'pl', 71 => 'pl', 72 => 'pl', 73 => 'en' )[ $id ] ?? false; }
+	function pll_get_term( $id, $lang ) { return array( 10 => array( 'en' => 10, 'pl' => 12 ), 11 => array( 'en' => 11 ), 12 => array( 'en' => 10, 'pl' => 12 ), 51 => array( 'en' => 51 ), 52 => array( 'pl' => 52 ), 53 => array( 'en' => 53 ), 54 => array( 'pl' => 54 ), 60 => array( 'en' => 60 ), 61 => array( 'pl' => 61 ), 62 => array( 'en' => 62, 'pl' => 63 ), 63 => array( 'en' => 62, 'pl' => 63 ), 55 => array( 'pl' => 55 ), 71 => array( 'pl' => 71 ), 72 => array( 'pl' => 72 ), 73 => array( 'en' => 73 ) )[ $id ][ $lang ] ?? false; }
 	function pll_get_post_language( $id ) { return $GLOBALS['languages'][ $id ] ?? false; }
 	// Translation groups: post ID => group (language => post ID), shared by every post of the group.
 	function pll_get_post_translations( $id ) { return $GLOBALS['groups'][ $id ] ?? ( isset( $GLOBALS['languages'][ $id ] ) ? array( $GLOBALS['languages'][ $id ] => $id ) : array() ); }
@@ -634,6 +697,10 @@ $GLOBALS['terms']['post_tag'][] = array( 63, 'Polo test', 'polo-test-pl' );
 $GLOBALS['terms']['category'][] = array( 60, 'Silnik test', 'silnik-test' );
 $GLOBALS['terms']['category'][] = array( 61, 'Silnik test', 'silnik-test-pl' );
 $GLOBALS['terms']['post_tag'][] = array( 55, 'A\B tag', 'literal-path' );
+// "Turbo test" in the draft language twice (71, 72), once in English (73); the plain 31 and 32 above have no language.
+$GLOBALS['terms']['category'][] = array( 71, 'Turbo test', 'turbo-test-pl' );
+$GLOBALS['terms']['category'][] = array( 72, 'Turbo test', 'turbo-test-pl-2', 30 );
+$GLOBALS['terms']['category'][] = array( 73, 'Turbo test', 'turbo-test-en' );
 // What term_exists() finds for "A\B tag" once the backslash is gone: never the answer for A\B tag.
 $GLOBALS['terms']['post_tag'][] = array( 56, 'AB tag', 'ab-tag' );
 $before = inserted_count();
@@ -667,7 +734,16 @@ $r      = create( array( 'lang' => 'pl', 'tags' => array( 'Golf IV missing' ) ) 
 check( 'a name no term has in any language is still unknown', is_wp_error( $r ) && 'unknown_term' === $r->code && $before === inserted_count() );
 $GLOBALS['get_terms_calls'] = array();
 $r                          = create( array( 'tags' => array( 'Golf IV test' ) ) );
-check( 'without lang no language search runs and the first match (English) is used', array( 51 ) === $r['tags'] && array() === $GLOBALS['get_terms_calls'] );
+check( 'without lang no language search runs (every call reads every language)', array( '' ) === array_unique( array_column( $GLOBALS['get_terms_calls'], 'lang' ) ) );
+check( 'and two unpaired terms of one name in two languages are ambiguous, with their languages', is_wp_error( $r ) && 'ambiguous_term' === $r->code && array( 51, 52 ) === array_column( $r->data['ambiguous']['tags'][0]['candidates'], 'term_id' ) && array( 'en', 'pl' ) === array_column( $r->data['ambiguous']['tags'][0]['candidates'], 'lang' ) );
+$r = create( array( 'tags' => array( 'Polo test', 'seo' ) ) );
+check( 'a term and its translation are one term, not an ambiguity (the older one is used)', ! is_wp_error( $r ) && array( 62, 10 ) === $r['tags'] );
+$r = create( array( 'lang' => 'pl', 'categories' => array( 'Turbo test' ) ) );
+check( 'two terms of the name in the draft language are ambiguous there too (the language narrows, it does not pick)', is_wp_error( $r ) && 'ambiguous_term' === $r->code && array( 71, 72 ) === array_column( $r->data['ambiguous']['categories'][0]['candidates'], 'term_id' ) );
+$r = create( array( 'lang' => 'en', 'categories' => array( 'Turbo test' ) ) );
+check( 'one term in the draft language decides, whatever other languages have under that name (#74)', ! is_wp_error( $r ) && array( 73 ) === $r['categories'] );
+$r = create( array( 'lang' => 'pl', 'categories' => array( 'turbo-test-pl', 71, '72' ) ) );
+check( 'in the draft language the slug and the ID of each still work', ! is_wp_error( $r ) && array( 71, 72 ) === $r['categories'] );
 $GLOBALS['real_slash'] = true;
 $r = create( array( 'lang' => 'pl', 'tags' => array( 'A\B tag' ) ) );
 check( 'a name with a backslash is found in the draft language', ! is_wp_error( $r ) && array( 55 ) === $r['tags'] );
