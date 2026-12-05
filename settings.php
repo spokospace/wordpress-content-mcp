@@ -440,15 +440,25 @@ final class Spoko_Content_MCP_Settings {
 	}
 
 	/**
-	 * The plugin's tools as they are registered now (settings and filters applied).
+	 * The plugin's tools as they are registered now (settings and filters applied): the abilities the MCP server is
+	 * created with. Not everything in the plugin's category, which other plugins share (SPOKO Enhanced WP REST API
+	 * registers its abilities there, and this plugin's server does not offer them).
+	 *
+	 * @return WP_Ability[]
 	 */
-	private static function render_tools(): void {
+	public static function tools(): array {
+		$names = Spoko_Content_MCP::tool_names();
 		$tools = array();
 		foreach ( wp_get_abilities() as $ability ) {
-			if ( Spoko_Content_MCP::CATEGORY === $ability->get_category() ) {
+			if ( in_array( $ability->get_name(), $names, true ) ) {
 				$tools[] = $ability;
 			}
 		}
+		return $tools;
+	}
+
+	private static function render_tools(): void {
+		$tools = self::tools();
 		if ( array() === $tools ) {
 			return;
 		}

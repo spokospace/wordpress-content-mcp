@@ -42,6 +42,9 @@ if ( 'drafts_off' === $constant ) {
 	define( 'SPOKO_CONTENT_MCP_CREATE_TERMS', false );
 }
 
+// The tool list reads the registered post types and taxonomies.
+require __DIR__ . '/post-types-stub.php';
+function taxonomy_exists( $taxonomy ) { return in_array( $taxonomy, array( 'category', 'post_tag' ), true ); }
 require dirname( __DIR__ ) . '/spoko-content-mcp.php';
 
 $pass = 0;
@@ -210,6 +213,55 @@ check( 'an Editor shows raw HTML, deleting and publishing', 3 === count( Spoko_C
 check( 'an administrator is told never to be used for an agent', false !== strpos( Spoko_Content_MCP_Settings::extra_caps( $admin )[0], 'never use this account' ) );
 $GLOBALS['options'][ $opt ] = array( 'publish_mode' => 'direct' );
 check( 'in direct mode publishing is not flagged', 2 === count( Spoko_Content_MCP_Settings::extra_caps( $editor ) ) );
+$GLOBALS['options'][ $opt ] = array();
+
+// The tool table lists what the MCP server is created with: this plugin's tools, not everything in its category.
+class Fake_Ability {
+	private $name;
+	private $category;
+	public function __construct( $name, $category ) {
+		$this->name     = $name;
+		$this->category = $category;
+	}
+	public function get_name() { return $this->name; }
+	public function get_category() { return $this->category; }
+}
+class Fake_Adapter {
+	public $tools = array();
+	public function create_server( ...$args ) {
+		$this->tools = end( $args );
+		return true;
+	}
+}
+class Fake_Adapter_Part {}
+class_alias( 'Fake_Adapter_Part', 'WP\MCP\Transport\HttpTransport' );
+class_alias( 'Fake_Adapter_Part', 'WP\MCP\Infrastructure\ErrorHandling\ErrorLogMcpErrorHandler' );
+function is_wp_error( $x ) { return false; }
+function wp_get_abilities() { return $GLOBALS['abilities']; }
+// What WordPress holds after every plugin registered its abilities: this plugin's (as register_abilities() does),
+// another plugin's in the same category (SPOKO Enhanced WP REST API names its abilities spoko/…), and core's.
+function register_all_abilities() {
+	$GLOBALS['abilities'] = array( new Fake_Ability( 'core/get-site-info', 'site' ) );
+	foreach ( Spoko_Content_MCP::tool_names() as $name ) {
+		$GLOBALS['abilities'][] = new Fake_Ability( $name, Spoko_Content_MCP::CATEGORY );
+	}
+	$GLOBALS['abilities'][] = new Fake_Ability( 'spoko/posts-get', Spoko_Content_MCP::CATEGORY );
+}
+function table_tools() {
+	return array_map( function ( $ability ) { return $ability->get_name(); }, Spoko_Content_MCP_Settings::tools() );
+}
+function server_tools() {
+	$adapter = new Fake_Adapter();
+	Spoko_Content_MCP::register_server( $adapter );
+	return $adapter->tools;
+}
+register_all_abilities();
+check( 'the plugin has tools to list', in_array( 'spoko-content/get-blocks', table_tools(), true ) && in_array( 'spoko-content/create-draft', table_tools(), true ) );
+check( "another plugin's tool in the same category is not in the tool table", ! in_array( 'spoko/posts-get', table_tools(), true ) );
+check( 'the tool table lists exactly the tools the MCP server is created with', server_tools() === table_tools() );
+$GLOBALS['options'][ $opt ] = array( 'create_drafts' => false );
+register_all_abilities();
+check( 'a tool that a setting turns off leaves the table and the server together', ! in_array( 'spoko-content/create-draft', table_tools(), true ) && server_tools() === table_tools() );
 $GLOBALS['options'][ $opt ] = array();
 
 // The constants, each in its own process.

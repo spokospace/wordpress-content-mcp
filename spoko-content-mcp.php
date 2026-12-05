@@ -220,7 +220,7 @@ final class Spoko_Content_MCP {
 				array( $transport ),
 				$handler,
 				null,
-				array_keys( self::abilities() )
+				self::tool_names()
 			);
 		} catch ( \Throwable $e ) {
 			$result = new WP_Error( 'mcp_adapter', $e->getMessage() );
@@ -251,6 +251,16 @@ final class Spoko_Content_MCP {
 			$args['meta']['mcp'] = array( 'public' => true );
 			wp_register_ability( $name, $args );
 		}
+	}
+
+	/**
+	 * The names of the abilities this plugin registers with the current settings. The MCP server and the tool table
+	 * on the settings screen both use this list, never the category: other plugins register abilities in it too.
+	 *
+	 * @return string[]
+	 */
+	public static function tool_names(): array {
+		return array_keys( self::abilities() );
 	}
 
 	/**
