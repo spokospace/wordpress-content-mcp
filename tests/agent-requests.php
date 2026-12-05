@@ -13,10 +13,19 @@ define( 'ABSPATH', __DIR__ . '/' );
 if ( false !== getenv( 'SPOKO_TEST_CASE' ) ) {
 	$case = json_decode( getenv( 'SPOKO_TEST_CASE' ), true );
 
+	// Code on the site that decides per post, as the two filters allow: they run with the post a tool works on and
+	// with none for the site-wide question the page asks. Held edits only for post 12, publishing only for post 5.
 	$GLOBALS['filters'] = array();
+	if ( 'hold' === $case['per_post'] ) {
+		$GLOBALS['filters']['spoko_content_mcp_hold_live_edits'] = static function ( $value, $post = null ) { return $post && 12 === $post->ID ? true : $value; };
+	}
+	if ( 'publish' === $case['per_post'] ) {
+		$GLOBALS['filters']['spoko_content_mcp_publish_mode'] = static function ( $value, $post = null ) { return $post && 5 === $post->ID ? 'approval' : $value; };
+	}
 	$GLOBALS['options'] = array( 'spoko_content_mcp_settings' => $case['settings'] );
 	$GLOBALS['posts']   = array();
 	function apply_filters( $tag, $value, ...$args ) { return isset( $GLOBALS['filters'][ $tag ] ) ? $GLOBALS['filters'][ $tag ]( $value, ...$args ) : $value; }
+	function has_filter( $tag ) { return isset( $GLOBALS['filters'][ $tag ] ); }
 	function add_action() {}
 	function add_filter() {}
 	function plugin_basename( $f ) { return 'spoko-content-mcp/spoko-content-mcp.php'; }
@@ -96,12 +105,13 @@ function check( $name, $ok ) {
 }
 
 // Renders the page for a case and returns its HTML.
-function page( array $settings, array $caps, bool $request = false, bool $held = false ): string {
+function page( array $settings, array $caps, bool $request = false, bool $held = false, string $per_post = '' ): string {
 	$case = array(
 		'settings' => $settings,
 		'caps'     => $caps,
 		'request'  => $request,
 		'held'     => $held,
+		'per_post' => $per_post,
 	);
 	$cmd  = escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( __FILE__ );
 	// putenv() instead of a `VAR=value` prefix: cmd.exe on Windows does not understand the prefix.
@@ -133,20 +143,20 @@ check( 'an editor still reads which kinds are on', false !== strpos( $html, 'the
 
 // Publishing off, edits held.
 $html = page( array( 'publish_mode' => 'off', 'hold_live_edits' => true ), $admin );
-check( 'publishing off: says agents cannot ask to publish', false !== strpos( $html, 'Publishing is switched off for agents' ) );
+check( 'publishing off: says agents cannot ask to publish', false !== strpos( $html, 'Publishing is switched off in the settings, so agents cannot ask to publish' ) );
 check( 'publishing off: no empty line for publish requests', false === strpos( $html, 'no post is waiting to be published' ) );
 check( 'publishing off: the held kind is still on', false !== strpos( $html, 'the change waits here' ) && false !== strpos( $html, 'no edit is waiting for approval' ) );
 check( 'publishing off: no "cannot arrive" notice', false === strpos( $html, 'No request can arrive' ) );
 
 // Publishing on, edits not held.
 $html = page( array( 'publish_mode' => 'approval', 'hold_live_edits' => false ), $admin );
-check( 'edits not held: says they are saved at once', false !== strpos( $html, 'saved at once, so nothing new waits here' ) );
+check( 'edits not held: says they are saved at once', false !== strpos( $html, 'new edits to published posts are saved at once' ) );
 check( 'edits not held: no empty line for held edits', false === strpos( $html, 'no edit is waiting for approval' ) );
 check( 'edits not held: the publish kind is on', false !== strpos( $html, 'no post is waiting to be published' ) );
 
 // Both off: the page says that nothing can arrive.
 $html = page( array( 'publish_mode' => 'off', 'hold_live_edits' => false ), $admin );
-check( 'both off: says that no request can arrive', false !== strpos( $html, 'No request can arrive with the current settings' ) );
+check( 'both off: says both kinds are switched off in the settings', false !== strpos( $html, 'Both kinds of request are switched off in the settings' ) );
 check( 'both off: neither empty line', false === strpos( $html, 'no post is waiting' ) && false === strpos( $html, 'no edit is waiting' ) );
 
 // Direct mode: the page does not promise that everything passes through it.
@@ -169,6 +179,26 @@ check( 'a publish request waiting is listed', false !== strpos( $html, 'Waiting 
 $html = page( array( 'publish_mode' => 'off', 'hold_live_edits' => false ), $editor, true, true );
 check( 'off, with leftovers: both are still listed', false !== strpos( $html, 'Waiting post' ) && false !== strpos( $html, 'Held post' ) );
 check( 'off, with leftovers: the page says they are from before', false !== strpos( $html, 'made before it was switched off' ) && false !== strpos( $html, 'held before it was switched off' ) );
+
+check( 'off, with leftovers: held edits keep going into the held edit until someone decides', false !== strpos( $html, 'keep going into the held edit until someone decides' ) );
+check( 'off, with leftovers: no "cannot arrive" notice while something is listed', false === strpos( $html, 'switched off in the settings:' ) );
+check( 'no code on the site: no sentence about a filter', false === strpos( $html, 'Code on this site' ) );
+
+// Both kinds off in the settings and nothing listed, with and without code on the site that decides per post.
+$html = page( array( 'publish_mode' => 'off', 'hold_live_edits' => false ), $admin );
+check( 'both off, plain site: the notice does not mention code', false !== strpos( $html, 'Both kinds of request are switched off in the settings' ) && false === strpos( $html, 'Code on this site' ) );
+check( 'both off: the texts speak about the settings, never "no request can arrive"', false === strpos( $html, 'No request can arrive' ) && false === strpos( $html, 'so nothing new waits here' ) && false !== strpos( $html, 'Holding edits is switched off in the settings' ) );
+$html = page( array( 'publish_mode' => 'off', 'hold_live_edits' => false ), $admin, false, false, 'hold' );
+check( 'edits held for one post by code: the page does not claim that no request can arrive', false === strpos( $html, 'No request can arrive' ) && false !== strpos( $html, 'a request can still arrive for some posts' ) );
+check( 'edits held for one post by code: the Off text names the filter and says it can hold some posts', false !== strpos( $html, 'spoko_content_mcp_hold_live_edits, which can hold the edits of some posts' ) );
+$html = page( array( 'publish_mode' => 'off', 'hold_live_edits' => false ), $admin, false, false, 'publish' );
+check( 'publishing allowed for one post by code: the Off text says so and the notice says a request can still arrive', false !== strpos( $html, 'spoko_content_mcp_publish_mode, which can allow it for some posts' ) && false !== strpos( $html, 'a request can still arrive for some posts' ) );
+$html = page( array( 'publish_mode' => 'approval', 'hold_live_edits' => true ), $admin, false, false, 'hold' );
+check( 'a filter with the switches on: nothing about code is added to the On texts', false === strpos( $html, 'Code on this site' ) );
+
+// A leftover held edit while the switch is off: listed, and the page says further edits still go into it.
+$html = page( array( 'publish_mode' => 'approval', 'hold_live_edits' => false ), $editor, false, true );
+check( 'leftover held edit, switch off: listed, with the true sentence instead of "saved at once" for those posts', false !== strpos( $html, 'Held post' ) && false !== strpos( $html, 'Further edits an agent makes to those posts keep going into the held edit until someone decides' ) && false !== strpos( $html, 'Holding edits is switched off in the settings' ) );
 
 echo "\n$pass passed, $fail failed\n";
 exit( $fail ? 1 : 0 );

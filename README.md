@@ -890,6 +890,12 @@ Passed on MariaDB 11.8 and MySQL 9.4 for 2.6.0. All exit 0 when everything passe
 
 ## Changelog
 
+- **Unreleased**: Posts → Agent requests and the Status of Settings → Spoko Content Editor no longer say more than
+  is true. The "Off" texts and the notice for both kinds being off speak about the settings (not "no request can
+  arrive"), mention the filter when code on the site decides per post, and the notice is left out while something is
+  listed. For edits to published posts that were held before the switch was turned off, the page and the Status say
+  that further edits to those posts keep going into the held edit until someone decides. Nothing stored and nothing an
+  agent may do changed.
 - **Unreleased**: Settings → Spoko Content Editor, the switches and the tools. The switches (Drafts, Categories and
   tags, Publishing, Published posts, Upload, the public media address) stand together under **Permissions** and
   **Media**, with Save right after the last one; nothing but the fields stands between them and Save. The list of

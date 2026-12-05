@@ -657,6 +657,21 @@ JS;
 	}
 
 	/**
+	 * What the status says when edits to published posts are not held: new edits are saved at once, except where code
+	 * on the site holds them for a post, and edits that were held before keep waiting for a decision (and keep
+	 * receiving further edits of their post) until someone decides.
+	 */
+	private static function not_held_text(): string {
+		$text = has_filter( 'spoko_content_mcp_hold_live_edits' )
+			? __( 'New edits to published posts are saved at once unless code on this site holds them for a post.', 'spoko-content-mcp' )
+			: __( 'New edits to published posts are saved at once; they do not wait for approval.', 'spoko-content-mcp' );
+		if ( array() !== Spoko_Content_MCP_Review::open_edits() ) {
+			$text .= ' ' . __( 'Edits that were held before still wait for a decision on Posts → Agent requests, and further edits to those posts go into them.', 'spoko-content-mcp' );
+		}
+		return $text;
+	}
+
+	/**
 	 * The status: what is in effect now, after wp-config.php and after code on the site, so what an agent can do
 	 * today. (The fields below show the saved value.)
 	 *
@@ -704,7 +719,7 @@ JS;
 			__( 'Published posts', 'spoko-content-mcp' ),
 			$held
 				? '<strong>' . esc_html__( 'Edits are held', 'spoko-content-mcp' ) . '</strong>. ' . esc_html__( 'Edits to published posts wait for approval on Posts → Agent requests.', 'spoko-content-mcp' )
-				: '<strong>' . esc_html__( 'Edits are not held', 'spoko-content-mcp' ) . '</strong>. ' . esc_html__( 'Edits to published posts are saved at once; they do not wait for approval.', 'spoko-content-mcp' ),
+				: '<strong>' . esc_html__( 'Edits are not held', 'spoko-content-mcp' ) . '</strong>. ' . esc_html( self::not_held_text() ),
 			self::source_note( 'hold_live_edits', $held ),
 		);
 

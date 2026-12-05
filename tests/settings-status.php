@@ -18,6 +18,7 @@ if ( false !== getenv( 'SPOKO_TEST_CASE' ) ) {
 	$GLOBALS['filters']  = $case['filters'];
 	$GLOBALS['options']  = array( 'spoko_content_mcp_settings' => $case['settings'] );
 	$GLOBALS['enqueued'] = array();
+	$GLOBALS['posts']    = array();
 	$GLOBALS['users']    = array();
 	foreach ( $case['users'] as $i => $user ) {
 		$GLOBALS['users'][] = (object) array(
@@ -55,7 +56,18 @@ if ( false !== getenv( 'SPOKO_TEST_CASE' ) ) {
 	function admin_url( $path = '' ) { return 'https://cms.example.com/wp-admin/' . $path; }
 	function rest_url( $path = '' ) { return 'https://cms.example.com/wp-json/' . $path; }
 	function get_edit_user_link( $id ) { return 'https://cms.example.com/wp-admin/user-edit.php?user_id=' . $id; }
-	function current_user_can( $cap ) { return 'manage_options' === $cap; }
+	function current_user_can( $cap, ...$args ) { return in_array( $cap, array( 'manage_options', 'edit_post' ), true ); }
+	// A held edit left from before, when the case asks for one (Review::open_edits() looks for posts with the meta).
+	function get_post_meta( $id, $key, $single = false ) { return $GLOBALS['posts'][ $id ]->meta[ $key ] ?? ''; }
+	function get_posts( $args ) {
+		$found = array();
+		foreach ( $GLOBALS['posts'] as $post ) {
+			if ( isset( $post->meta[ $args['meta_key'] ] ) && in_array( $post->post_status, (array) $args['post_status'], true ) ) {
+				$found[] = $post;
+			}
+		}
+		return $found;
+	}
 	function user_can( $user, $cap ) { return in_array( $cap, $user->allcaps, true ); }
 	function get_users( $args ) { return $GLOBALS['users']; }
 	function wp_roles() { return (object) array( 'role_names' => array( 'administrator' => 'Administrator', 'editor' => 'Editor' ) ); }
@@ -88,6 +100,15 @@ if ( false !== getenv( 'SPOKO_TEST_CASE' ) ) {
 	require __DIR__ . '/post-types-stub.php';
 	require dirname( __DIR__ ) . '/spoko-content-mcp.php';
 
+	if ( $case['leftover'] ) {
+		$GLOBALS['posts'][12] = (object) array(
+			'ID'          => 12,
+			'post_title'  => 'Held post',
+			'post_type'   => 'post',
+			'post_status' => 'publish',
+			'meta'        => array( Spoko_Content_MCP_Held::META => array( 'id' => 'h1', 'content' => 'Proposed', 'author' => 7 ) ),
+		);
+	}
 	if ( 'enqueue' === $case['action'] ) {
 		Spoko_Content_MCP_Settings::menu();
 		Spoko_Content_MCP_Settings::enqueue( 'edit.php' );
@@ -115,6 +136,7 @@ function run_case( array $case ): string {
 		'filters'   => array(),
 		'users'     => array(),
 		'adapter'   => true,
+		'leftover'  => false,
 		'action'    => 'render',
 	);
 	$cmd  = escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( __FILE__ );
@@ -185,6 +207,16 @@ $html = run_case( array( 'settings' => array( 'hold_live_edits' => true ), 'cons
 check( 'held edits switched off in wp-config.php: the status shows Not held and names the constant', false !== strpos( status_of( $html ), 'Edits are not held' ) && false !== strpos( status_of( $html ), 'Fixed in wp-config.php (SPOKO_CONTENT_MCP_HOLD_LIVE_EDITS).' ) );
 $html = run_case( array( 'filters' => array( 'spoko_content_mcp_hold_live_edits' => true ) ) );
 check( 'held edits turned on by code: the status shows Held and names the filter', false !== strpos( status_of( $html ), 'Edits are held' ) && false !== strpos( status_of( $html ), 'Set by code on this site (the filter spoko_content_mcp_hold_live_edits), not by the saved setting.' ) );
+
+// Not held: new edits are saved at once, and edits held before still wait (the sentence only when one exists).
+$html = run_case( array( 'settings' => array( 'hold_live_edits' => false ) ) );
+check( 'not held: the status speaks about new edits, with no leftovers no sentence about them', false !== strpos( status_of( $html ), 'New edits to published posts are saved at once; they do not wait for approval.' ) && false === strpos( status_of( $html ), 'held before' ) );
+$html = run_case( array( 'settings' => array( 'hold_live_edits' => false ), 'leftover' => true ) );
+check( 'not held, a held edit left from before: the status says it still waits and further edits go into it', false !== strpos( status_of( $html ), 'Edits that were held before still wait for a decision on Posts → Agent requests, and further edits to those posts go into them.' ) );
+$html = run_case( array( 'settings' => array( 'hold_live_edits' => false ), 'filters' => array( 'spoko_content_mcp_hold_live_edits' => false ) ) );
+check( 'not held, code on the site that can hold some posts: not "saved at once" without a condition', false !== strpos( status_of( $html ), 'saved at once unless code on this site holds them for a post' ) && false === strpos( status_of( $html ), 'they do not wait for approval' ) );
+$html = run_case( array( 'settings' => array( 'hold_live_edits' => true ), 'leftover' => true ) );
+check( 'held: no sentence about edits held before', false === strpos( status_of( $html ), 'held before' ) );
 
 // Accounts with an application password.
 $html = run_case( array( 'users' => array( $admin, $editor ) ) );

@@ -237,14 +237,23 @@ final class Spoko_Content_MCP_Review {
 		$publishing = self::open_requests();
 		$edits      = self::open_edits();
 
+		$publish_code = (bool) has_filter( 'spoko_content_mcp_publish_mode' );
+		$held_code    = (bool) has_filter( 'spoko_content_mcp_hold_live_edits' );
+
 		echo '<h1>' . esc_html__( 'Agent requests', 'spoko-content-mcp' ) . '</h1>';
 		self::render_lede();
-		if ( ! $publish_on && ! $held_on ) {
-			echo '<div class="notice notice-info inline"><p><strong>' . esc_html__( 'No request can arrive with the current settings:', 'spoko-content-mcp' ) . '</strong> '
-				. esc_html__( 'agents cannot ask to publish, and their edits to published posts are not held.', 'spoko-content-mcp' ) . '</p></div>';
+		// The two switches are the site-wide values: code on the site can decide per post, and posts that already have
+		// a held edit keep routing edits into it. So the page speaks about the settings, and says nothing is "impossible".
+		if ( ! $publish_on && ! $held_on && ! $publishing && ! $edits ) {
+			echo '<div class="notice notice-info inline"><p><strong>' . esc_html__( 'Both kinds of request are switched off in the settings:', 'spoko-content-mcp' ) . '</strong> '
+				. esc_html__( 'agents cannot ask to publish, and their new edits to published posts are not held.', 'spoko-content-mcp' );
+			if ( $publish_code || $held_code ) {
+				echo ' ' . esc_html__( 'Code on this site decides some of this per post, so a request can still arrive for some posts.', 'spoko-content-mcp' );
+			}
+			echo '</p></div>';
 		}
 
-		echo '<h2>' . esc_html__( 'Posts waiting to be published', 'spoko-content-mcp' ) . ' <span class="description">(' . esc_html( $publish_on ? __( 'On', 'spoko-content-mcp' ) : __( 'Off', 'spoko-content-mcp' ) ) . ')</span></h2>';
+		echo '<h2>' . esc_html__( 'Posts waiting to be published', 'spoko-content-mcp' ) . ' <span class="description">(' . esc_html( $publish_on ? __( 'On', 'spoko-content-mcp' ) : __( 'Off in the settings', 'spoko-content-mcp' ) ) . ')</span></h2>';
 		if ( $publish_on ) {
 			echo '<p>' . esc_html__( 'When an agent has prepared a post, it asks to publish it and the request appears here. You can preview the post, see its broken links, approve it (the post is then published or scheduled under your account) or send it back with a comment.', 'spoko-content-mcp' );
 			if ( 'direct' !== Spoko_Content_MCP_Publishing::mode() ) {
@@ -252,7 +261,11 @@ final class Spoko_Content_MCP_Review {
 			}
 			echo '</p>';
 		} else {
-			echo '<p>' . esc_html__( 'Publishing is switched off for agents, so they cannot ask to publish. A person publishes in WordPress, as before.', 'spoko-content-mcp' ) . '</p>';
+			echo '<p>' . esc_html__( 'Publishing is switched off in the settings, so agents cannot ask to publish. A person publishes in WordPress, as before.', 'spoko-content-mcp' );
+			if ( $publish_code ) {
+				echo ' ' . esc_html__( 'Code on this site uses the filter spoko_content_mcp_publish_mode, which can allow it for some posts.', 'spoko-content-mcp' );
+			}
+			echo '</p>';
 		}
 		if ( $publishing ) {
 			if ( ! $publish_on ) {
@@ -263,15 +276,19 @@ final class Spoko_Content_MCP_Review {
 			echo '<p><em>' . esc_html__( 'Nothing waiting: no post is waiting to be published.', 'spoko-content-mcp' ) . '</em></p>';
 		}
 
-		echo '<h2>' . esc_html__( 'Edits to published posts', 'spoko-content-mcp' ) . ' <span class="description">(' . esc_html( $held_on ? __( 'On', 'spoko-content-mcp' ) : __( 'Off', 'spoko-content-mcp' ) ) . ')</span></h2>';
+		echo '<h2>' . esc_html__( 'Edits to published posts', 'spoko-content-mcp' ) . ' <span class="description">(' . esc_html( $held_on ? __( 'On', 'spoko-content-mcp' ) : __( 'Off in the settings', 'spoko-content-mcp' ) ) . ')</span></h2>';
 		if ( $held_on ) {
 			echo '<p>' . esc_html__( 'When an agent changes a published, private or scheduled post, the post stays as it is and the change waits here. You can preview the change, compare it with the published post, approve it or send it back with a comment.', 'spoko-content-mcp' ) . '</p>';
 		} else {
-			echo '<p>' . esc_html__( 'An agent\'s edits to published posts are saved at once, so nothing new waits here.', 'spoko-content-mcp' ) . '</p>';
+			echo '<p>' . esc_html__( 'Holding edits is switched off in the settings, so an agent\'s new edits to published posts are saved at once.', 'spoko-content-mcp' );
+			if ( $held_code ) {
+				echo ' ' . esc_html__( 'Code on this site uses the filter spoko_content_mcp_hold_live_edits, which can hold the edits of some posts.', 'spoko-content-mcp' );
+			}
+			echo '</p>';
 		}
 		if ( $edits ) {
 			if ( ! $held_on ) {
-				echo '<p>' . esc_html__( 'Edits held before it was switched off are listed below.', 'spoko-content-mcp' ) . '</p>';
+				echo '<p>' . esc_html__( 'Edits held before it was switched off are listed below. Further edits an agent makes to those posts keep going into the held edit until someone decides.', 'spoko-content-mcp' ) . '</p>';
 			}
 			self::render_held_table( $edits );
 		} elseif ( $held_on ) {
