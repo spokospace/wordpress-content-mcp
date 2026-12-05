@@ -83,8 +83,12 @@ tools.
 
 ![Settings → Spoko Content Editor: the endpoint and client configuration for this site, the create-draft switch, the publish mode and holding edits to published posts for approval](art/wporg/screenshot-6.png)
 
-- **Connect an MCP client:** this site's endpoint, the configuration above with it filled in, and
-  whether the MCP Adapter is active.
+- **Warnings and status**, at the top: a warning notice while the MCP Adapter is not active, publishing is in
+  Direct mode, or an administrator account has an application password; and what is in effect now (the adapter,
+  the publishing mode, whether edits to published posts are held, the accounts with an application password),
+  after `wp-config.php` and after code on the site.
+- **Connect an MCP client:** this site's endpoint and the configuration above with it filled in, with a Copy
+  button.
 - **Tools:** create-draft and create-term on or off, the publish mode (`off`, `approval`, `direct`, see
   [Publishing](#publishing)), holding edits to published posts for approval (see
   [Edits to published posts](#edits-to-published-posts)), the list of tools an agent gets now, read
@@ -834,6 +838,7 @@ php tests/update-draft.php /path/to/wordpress spoko-content-mcp.php
 php tests/publishing.php /path/to/wordpress spoko-content-mcp.php
 php tests/hold-live-edits.php /path/to/wordpress spoko-content-mcp.php
 php tests/settings.php
+php tests/settings-status.php
 php tests/agent-requests.php
 php tests/updater.php
 php tests/media-usage.php
@@ -881,6 +886,17 @@ Passed on MariaDB 11.8 and MySQL 9.4 for 2.6.0. All exit 0 when everything passe
 
 ## Changelog
 
+- **Unreleased**: Settings → Spoko Content Editor opens with its warnings and its status. Under the title, a
+  warning notice appears for each of these while it is true: the MCP Adapter is not active, publishing is in Direct
+  mode, an administrator account has an application password (the account is named and linked to its profile). A new
+  Status table shows what is in effect now: the adapter and this site's endpoint, the publishing mode, whether edits
+  to published posts wait for approval, and how many accounts have an application password, how many of them are
+  administrators and how many can do more than the tools need. A value that `wp-config.php` fixes or code on the site
+  changes is shown as it really is, with the constant or the filter named; the fields below still show the saved
+  value. The risk of Direct mode and the limit of holding edits are notices next to their fields, and the client
+  configuration has a **Copy the configuration** button (the clipboard script WordPress ships, loaded on this screen
+  only; without JavaScript the button is not shown and the configuration can still be selected by hand). Nothing
+  stored and nothing an agent may do changed.
 - **2.8.0**: editing draft metadata, creating terms, media upload; PHP 8.1. New `update-draft`
   changes the title, slug, excerpt, categories, tags or featured image of a draft (drafts only:
   `not_a_draft`, `held_edit`; only the fields sent change; the answer has the previous and the

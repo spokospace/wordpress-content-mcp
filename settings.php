@@ -1,8 +1,9 @@
 <?php
 /**
- * Settings → Spoko Content Editor: the switches a site could only set in wp-config.php before (a constant still
- * wins and locks its field), how to connect an MCP client, the tools an agent gets, and the accounts with an
- * application password that can do more than the tools need.
+ * Settings → Spoko Content Editor: the warnings and the status of the setup (values in effect), the switches a site
+ * could only set in wp-config.php before (a constant still wins and locks its field), how to connect an MCP
+ * client, the tools an agent gets, and the accounts with an application password that can do more than the tools
+ * need.
  *
  * @package spoko-content-mcp
  */
@@ -37,6 +38,13 @@ final class Spoko_Content_MCP_Settings {
 	private static $file = '';
 
 	/**
+	 * Hook suffix of the settings screen (what add_options_page() returned), to load the copy script there only.
+	 *
+	 * @var string
+	 */
+	private static $hook = '';
+
+	/**
 	 * Hooks the screen up.
 	 *
 	 * @param string $file Main plugin file.
@@ -45,6 +53,7 @@ final class Spoko_Content_MCP_Settings {
 		self::$file = $file;
 		add_action( 'admin_init', array( __CLASS__, 'register' ) );
 		add_action( 'admin_menu', array( __CLASS__, 'menu' ) );
+		add_action( 'admin_enqueue_scripts', array( __CLASS__, 'enqueue' ) );
 		add_filter( 'plugin_action_links', array( __CLASS__, 'action_links' ), 10, 2 );
 	}
 
@@ -62,13 +71,74 @@ final class Spoko_Content_MCP_Settings {
 	}
 
 	public static function menu(): void {
-		add_options_page(
+		$hook       = add_options_page(
 			__( 'Spoko Content Editor for MCP', 'spoko-content-mcp' ),
 			__( 'Spoko Content Editor', 'spoko-content-mcp' ),
 			'manage_options',
 			self::PAGE,
 			array( __CLASS__, 'render' )
 		);
+		self::$hook = is_string( $hook ) ? $hook : '';
+	}
+
+	/**
+	 * Loads the clipboard script WordPress ships, on this screen only, with the few lines that wire the Copy
+	 * button. The button is hidden until the script runs, so without JavaScript the configuration is still there
+	 * to select by hand.
+	 *
+	 * @param string $hook_suffix The admin screen being loaded.
+	 */
+	public static function enqueue( $hook_suffix ): void {
+		if ( '' === self::$hook || self::$hook !== $hook_suffix ) {
+			return;
+		}
+		wp_enqueue_script( 'clipboard' );
+		wp_add_inline_script( 'clipboard', self::copy_script() );
+	}
+
+	/**
+	 * The script behind the Copy button: a click copies the button's data-clipboard-text, and the result is written
+	 * as text into the status element named by data-status, which is a live region, so it is announced too. It runs
+	 * in the footer, after the markup it looks for. ClipboardJS 2 calls a copy a success whenever there was text to
+	 * select, even when the browser refused the copy command, so the script also keeps the answer of the browser's
+	 * own copy command and reports a failure when that was "no".
+	 */
+	public static function copy_script(): string {
+		return <<<'JS'
+( function () {
+	var buttons = document.querySelectorAll( '.spoko-content-mcp-copy' );
+	if ( ! buttons.length || 'undefined' === typeof ClipboardJS ) {
+		return;
+	}
+	var browserCopied = false;
+	var execCommand = document.execCommand;
+	document.execCommand = function ( command ) {
+		var done = execCommand.apply( document, arguments );
+		if ( 'copy' === command ) {
+			browserCopied = done;
+		}
+		return done;
+	};
+	Array.prototype.forEach.call( buttons, function ( button ) {
+		button.style.display = '';
+	} );
+	function say( button, attribute ) {
+		var status = document.getElementById( button.getAttribute( 'data-status' ) );
+		if ( status ) {
+			status.textContent = button.getAttribute( attribute );
+		}
+	}
+	var clipboard = new ClipboardJS( '.spoko-content-mcp-copy' );
+	clipboard.on( 'success', function ( event ) {
+		say( event.trigger, browserCopied ? 'data-copied' : 'data-failed' );
+		browserCopied = false;
+		event.clearSelection();
+	} );
+	clipboard.on( 'error', function ( event ) {
+		say( event.trigger, 'data-failed' );
+	} );
+}() );
+JS;
 	}
 
 	/**
@@ -268,13 +338,17 @@ final class Spoko_Content_MCP_Settings {
 		}
 		$endpoint = rest_url( Spoko_Content_MCP::REST_NAMESPACE . '/' . Spoko_Content_MCP::REST_ROUTE );
 		$option   = Spoko_Content_MCP::SETTINGS_OPTION;
+		$users    = self::agent_accounts();
 		?>
 		<div class="wrap">
 			<h1><?php esc_html_e( 'Spoko Content Editor for MCP', 'spoko-content-mcp' ); ?></h1>
 			<?php // Notices from saving are printed by WordPress (options-head.php), as on every Settings page. ?>
+			<?php self::render_warnings( $users ); ?>
 
-			<h2><?php esc_html_e( 'Connect an MCP client', 'spoko-content-mcp' ); ?></h2>
-			<?php self::render_adapter_status(); ?>
+			<h2><?php esc_html_e( 'Status', 'spoko-content-mcp' ); ?></h2>
+			<?php self::render_status( $users, $endpoint ); ?>
+
+			<h2 id="spoko-content-mcp-connect"><?php esc_html_e( 'Connect an MCP client', 'spoko-content-mcp' ); ?></h2>
 			<p>
 				<?php esc_html_e( 'Endpoint:', 'spoko-content-mcp' ); ?>
 				<code><?php echo esc_html( $endpoint ); ?></code>
@@ -288,7 +362,13 @@ final class Spoko_Content_MCP_Settings {
 				);
 				?>
 			</p>
-			<pre style="max-width:48rem;overflow:auto;padding:12px;background:#fff;border:1px solid #c3c4c7"><code style="background:none;padding:0"><?php echo esc_html( self::client_config( $endpoint ) ); ?></code></pre>
+			<?php $config = self::client_config( $endpoint ); ?>
+			<pre style="max-width:48rem;overflow:auto;padding:12px;background:#fff;border:1px solid #c3c4c7"><code style="background:none;padding:0"><?php echo esc_html( $config ); ?></code></pre>
+			<p>
+				<?php // Hidden until the script runs (display, not the hidden attribute: WordPress's .button rule would show it): without JavaScript the configuration above is selected by hand. ?>
+				<button type="button" class="button spoko-content-mcp-copy" style="display:none" data-clipboard-text="<?php echo esc_attr( $config ); ?>" data-status="spoko-content-mcp-copy-status" data-copied="<?php echo esc_attr__( 'Copied.', 'spoko-content-mcp' ); ?>" data-failed="<?php echo esc_attr__( 'Copying failed. Select the configuration and copy it by hand.', 'spoko-content-mcp' ); ?>"><?php esc_html_e( 'Copy the configuration', 'spoko-content-mcp' ); ?></button>
+				<span id="spoko-content-mcp-copy-status" role="status"></span>
+			</p>
 			<p class="description"><?php esc_html_e( 'Most clients read the tool list once, when they start. Restart the client after changing a setting that adds or removes a tool.', 'spoko-content-mcp' ); ?></p>
 
 			<form method="post" action="options.php">
@@ -331,7 +411,7 @@ final class Spoko_Content_MCP_Settings {
 								<input type="checkbox" name="<?php echo esc_attr( $option ); ?>[hold_live_edits]" value="1" <?php checked( Spoko_Content_MCP::setting( 'hold_live_edits' ) ); ?> <?php disabled( Spoko_Content_MCP::setting_locked( 'hold_live_edits' ) ); ?>>
 								<?php esc_html_e( 'Edits to published, private and scheduled posts wait for approval. The agent\'s change is held next to the post; a person applies it on Posts > Agent requests, and only then is the post saved.', 'spoko-content-mcp' ); ?>
 							</label>
-							<p class="description"><?php esc_html_e( 'This holds the plugin\'s tools. An agent account with edit_published_posts (Author, Editor) can still change published posts through the REST API; a Contributor account can only propose.', 'spoko-content-mcp' ); ?></p>
+							<div class="notice notice-info inline"><p><?php esc_html_e( 'This holds the plugin\'s tools. An agent account with edit_published_posts (Author, Editor) can still change published posts through the REST API; a Contributor account can only propose.', 'spoko-content-mcp' ); ?></p></div>
 							<?php self::render_lock_note( 'hold_live_edits' ); ?>
 						</td>
 					</tr>
@@ -372,8 +452,8 @@ final class Spoko_Content_MCP_Settings {
 				<?php submit_button(); ?>
 			</form>
 
-			<h2><?php esc_html_e( 'Accounts with an application password', 'spoko-content-mcp' ); ?></h2>
-			<?php self::render_accounts(); ?>
+			<h2 id="spoko-content-mcp-accounts"><?php esc_html_e( 'Accounts with an application password', 'spoko-content-mcp' ); ?></h2>
+			<?php self::render_accounts( $users ); ?>
 		</div>
 		<?php
 	}
@@ -398,7 +478,7 @@ final class Spoko_Content_MCP_Settings {
 			);
 		}
 		echo '</fieldset>';
-		echo '<p class="description">' . esc_html__( 'Direct mode means an agent can put content live without a person, for example after reading instructions planted in a page it was asked to summarize. It also needs an agent account with publish_posts (Author or Editor). Use it only for automated pipelines you trust.', 'spoko-content-mcp' ) . '</p>';
+		echo '<div class="notice notice-warning inline"><p>' . esc_html__( 'Direct mode means an agent can put content live without a person, for example after reading instructions planted in a page it was asked to summarize. It also needs an agent account with publish_posts (Author or Editor). Use it only for automated pipelines you trust.', 'spoko-content-mcp' ) . '</p></div>';
 		self::render_lock_note( 'publish_mode' );
 	}
 
@@ -424,19 +504,223 @@ final class Spoko_Content_MCP_Settings {
 		}
 	}
 
-	private static function render_adapter_status(): void {
-		if ( class_exists( 'WP\MCP\Core\McpAdapter' ) ) {
-			$version = defined( 'WP_MCP_VERSION' ) ? ' ' . WP_MCP_VERSION : '';
-			echo '<p>' . esc_html( sprintf( /* translators: %s: version */ __( 'MCP Adapter%s is active.', 'spoko-content-mcp' ), $version ) ) . '</p>';
-			return;
+	private static function adapter_active(): bool {
+		return class_exists( 'WP\MCP\Core\McpAdapter' );
+	}
+
+	/**
+	 * The warning notices under the title, each only while it is true: the MCP Adapter is not active, publishing is
+	 * in Direct mode (the mode in effect, so also when code on the site forces it), an administrator account has an
+	 * application password. None of them can be dismissed. With none true nothing is printed.
+	 *
+	 * @param WP_User[] $users The accounts with an application password (agent_accounts()).
+	 */
+	public static function render_warnings( array $users ): void {
+		if ( ! self::adapter_active() ) {
+			echo '<div class="notice notice-warning inline"><p>';
+			printf(
+				/* translators: %s: link to the MCP Adapter */
+				esc_html__( 'The %s plugin is not active, so no MCP client can reach the tools.', 'spoko-content-mcp' ),
+				'<a href="https://github.com/WordPress/mcp-adapter" style="text-decoration:underline">MCP Adapter</a>'
+			);
+			echo '</p></div>';
 		}
-		echo '<div class="notice notice-warning inline"><p>';
-		printf(
-			/* translators: %s: link to the MCP Adapter */
-			esc_html__( 'The %s plugin is not active, so no MCP client can reach the tools.', 'spoko-content-mcp' ),
-			'<a href="https://github.com/WordPress/mcp-adapter">MCP Adapter</a>'
+
+		if ( 'direct' === Spoko_Content_MCP_Publishing::mode() ) {
+			echo '<div class="notice notice-warning inline"><p>';
+			echo '<strong>' . esc_html__( 'Publishing is in Direct mode.', 'spoko-content-mcp' ) . '</strong> ';
+			echo esc_html__( 'An agent can publish and schedule posts without a person approving them. Use this only for automated pipelines you trust.', 'spoko-content-mcp' );
+			echo '</p></div>';
+		}
+
+		$links = array();
+		foreach ( self::administrators( $users ) as $user ) {
+			$links[] = '<a href="' . esc_url( get_edit_user_link( $user->ID ) ) . '" style="text-decoration:underline">' . esc_html( $user->user_login ) . '</a>';
+		}
+		if ( array() !== $links ) {
+			echo '<div class="notice notice-warning inline"><p>';
+			printf(
+				/* translators: %s: the account names, each a link to the profile */
+				esc_html( _n( 'An administrator account has an application password: %s.', 'Administrator accounts have an application password: %s.', count( $links ), 'spoko-content-mcp' ) ),
+				implode( ', ', $links ) // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- links built above from escaped parts.
+			);
+			echo ' ' . esc_html__( 'A client that signs in with it can change settings, plugins and users, not only content. Give the agent its own account with a smaller role.', 'spoko-content-mcp' );
+			echo ' <a href="#spoko-content-mcp-accounts" style="text-decoration:underline">' . esc_html__( 'Review the accounts', 'spoko-content-mcp' ) . '</a>';
+			echo '</p></div>';
+		}
+	}
+
+	/**
+	 * The accounts that can manage the whole site (manage_options): an agent signing in with one gets all of it.
+	 *
+	 * @param WP_User[] $users The accounts with an application password.
+	 * @return WP_User[]
+	 */
+	private static function administrators( array $users ): array {
+		return array_values(
+			array_filter(
+				$users,
+				function ( $user ) {
+					return user_can( $user, 'manage_options' );
+				}
+			)
 		);
-		echo '</p></div>';
+	}
+
+	/**
+	 * Where the value in effect of a setting comes from, when it is not the saved one: a constant in wp-config.php
+	 * or code on the site (the filter has the last word, so a filter that changed the value wins over a constant).
+	 * An empty string when nothing but the saved setting (or the default) decides.
+	 *
+	 * @param string      $key       A key of SETTINGS.
+	 * @param bool|string $effective The value in effect (after the filter).
+	 */
+	public static function source_note( string $key, $effective ): string {
+		$spec     = Spoko_Content_MCP::SETTINGS[ $key ];
+		$locked   = Spoko_Content_MCP::setting_locked( $key );
+		$filtered = (bool) has_filter( $spec['filter'] );
+		$base     = Spoko_Content_MCP::setting( $key );
+		if ( 'publish_mode' === $key ) {
+			$base = strtolower( trim( $base ) );
+			$base = in_array( $base, Spoko_Content_MCP_Publishing::MODES, true ) ? $base : $spec['default'];
+		}
+
+		if ( $filtered && $base !== $effective ) {
+			if ( $locked ) {
+				return sprintf(
+					/* translators: 1: filter name, 2: constant name */
+					__( 'Set by code on this site (the filter %1$s), which overrides wp-config.php (%2$s).', 'spoko-content-mcp' ),
+					$spec['filter'],
+					$spec['constant']
+				);
+			}
+			return sprintf(
+				/* translators: %s: filter name */
+				__( 'Set by code on this site (the filter %s), not by the saved setting.', 'spoko-content-mcp' ),
+				$spec['filter']
+			);
+		}
+		$note = '';
+		if ( $locked ) {
+			$note = sprintf(
+				/* translators: %s: constant name */
+				__( 'Fixed in wp-config.php (%s).', 'spoko-content-mcp' ),
+				$spec['constant']
+			);
+		}
+		if ( $filtered ) {
+			$note = trim(
+				$note . ' ' . sprintf(
+					/* translators: %s: filter name */
+					__( 'Code on this site uses the filter %s, which can change this value.', 'spoko-content-mcp' ),
+					$spec['filter']
+				)
+			);
+		}
+		return $note;
+	}
+
+	/**
+	 * The status: what is in effect now, after wp-config.php and after code on the site, so what an agent can do
+	 * today. (The fields below show the saved value; the line on tools arrives with the tool list.)
+	 *
+	 * @param WP_User[] $users    The accounts with an application password (agent_accounts()).
+	 * @param string    $endpoint This site's MCP endpoint.
+	 */
+	public static function render_status( array $users, string $endpoint ): void {
+		$mode = Spoko_Content_MCP_Publishing::mode();
+		$held = Spoko_Content_MCP_Held::enabled();
+
+		$rows = array();
+
+		if ( self::adapter_active() ) {
+			$version = defined( 'WP_MCP_VERSION' ) ? ' ' . WP_MCP_VERSION : '';
+			$rows[]  = array(
+				__( 'MCP Adapter', 'spoko-content-mcp' ),
+				'<strong>' . esc_html__( 'Active', 'spoko-content-mcp' ) . '</strong>' . esc_html( $version ) . '. '
+				. sprintf(
+					/* translators: %s: the endpoint address */
+					esc_html__( 'Clients connect to %s.', 'spoko-content-mcp' ),
+					'<code>' . esc_html( $endpoint ) . '</code>'
+				),
+				'',
+			);
+		} else {
+			$rows[] = array(
+				__( 'MCP Adapter', 'spoko-content-mcp' ),
+				'<strong>' . esc_html__( 'Not active', 'spoko-content-mcp' ) . '</strong>. ' . esc_html__( 'No MCP client can reach the tools until the plugin is active.', 'spoko-content-mcp' ),
+				'',
+			);
+		}
+
+		$modes  = array(
+			'off'      => array( __( 'Off', 'spoko-content-mcp' ), __( 'There is no publishing tool. A person publishes in WordPress.', 'spoko-content-mcp' ) ),
+			'approval' => array( __( 'Approval', 'spoko-content-mcp' ), __( 'An agent asks, and a person approves on Posts → Agent requests.', 'spoko-content-mcp' ) ),
+			'direct'   => array( __( 'Direct', 'spoko-content-mcp' ), __( 'An agent publishes and schedules without anyone\'s approval.', 'spoko-content-mcp' ) ),
+		);
+		$rows[] = array(
+			__( 'Publishing', 'spoko-content-mcp' ),
+			'<strong>' . esc_html( $modes[ $mode ][0] ) . '</strong>. ' . esc_html( $modes[ $mode ][1] ),
+			self::source_note( 'publish_mode', $mode ),
+		);
+
+		$rows[] = array(
+			__( 'Published posts', 'spoko-content-mcp' ),
+			$held
+				? '<strong>' . esc_html__( 'Edits are held', 'spoko-content-mcp' ) . '</strong>. ' . esc_html__( 'Edits to published posts wait for approval on Posts → Agent requests.', 'spoko-content-mcp' )
+				: '<strong>' . esc_html__( 'Edits are not held', 'spoko-content-mcp' ) . '</strong>. ' . esc_html__( 'Edits to published posts are saved at once; they do not wait for approval.', 'spoko-content-mcp' ),
+			self::source_note( 'hold_live_edits', $held ),
+		);
+
+		if ( array() === $users ) {
+			$accounts = '<strong>' . esc_html__( 'None yet', 'spoko-content-mcp' ) . '</strong>. '
+				. esc_html__( 'No user has an application password yet, so no client can connect.', 'spoko-content-mcp' )
+				. ' <a href="#spoko-content-mcp-connect" style="text-decoration:underline">' . esc_html__( 'Connect an MCP client', 'spoko-content-mcp' ) . '</a> '
+				. esc_html__( 'shows how to set one up.', 'spoko-content-mcp' );
+		} else {
+			$more     = count(
+				array_filter(
+					$users,
+					function ( $user ) {
+						return array() !== self::extra_caps( $user );
+					}
+				)
+			);
+			$accounts = '<strong>' . esc_html(
+				sprintf(
+					/* translators: %d: number of accounts */
+					_n( '%d account has an application password.', '%d accounts have an application password.', count( $users ), 'spoko-content-mcp' ),
+					count( $users )
+				)
+			) . '</strong> '
+				. esc_html(
+					sprintf(
+						/* translators: 1: number of administrator accounts, 2: number of accounts that can do more than the tools need */
+						__( 'Administrators: %1$d. Can do more than the tools need: %2$d.', 'spoko-content-mcp' ),
+						count( self::administrators( $users ) ),
+						$more
+					)
+				)
+				. ' <a href="#spoko-content-mcp-accounts" style="text-decoration:underline">' . esc_html__( 'Review the accounts', 'spoko-content-mcp' ) . '</a>';
+		}
+		$rows[] = array( __( 'Accounts', 'spoko-content-mcp' ), $accounts, '' );
+		?>
+		<table class="widefat striped" style="max-width:48rem">
+			<tbody>
+				<?php foreach ( $rows as $row ) : ?>
+					<tr>
+						<th scope="row"><?php echo esc_html( $row[0] ); ?></th>
+						<td>
+							<?php echo wp_kses_post( $row[1] ); ?>
+							<?php if ( '' !== $row[2] ) : ?>
+								<br><span class="description"><?php echo esc_html( $row[2] ); ?></span>
+							<?php endif; ?>
+						</td>
+					</tr>
+				<?php endforeach; ?>
+			</tbody>
+		</table>
+		<?php
 	}
 
 	/**
@@ -504,8 +788,10 @@ final class Spoko_Content_MCP_Settings {
 		<?php
 	}
 
-	private static function render_accounts(): void {
-		$users = self::agent_accounts();
+	/**
+	 * @param WP_User[] $users The accounts with an application password (agent_accounts()).
+	 */
+	private static function render_accounts( array $users ): void {
 		if ( array() === $users ) {
 			echo '<p>' . esc_html__( 'No user has an application password yet.', 'spoko-content-mcp' ) . '</p>';
 			return;
