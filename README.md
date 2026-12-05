@@ -880,6 +880,10 @@ Passed on MariaDB 11.8 and MySQL 9.4 for 2.6.0. All exit 0 when everything passe
 
 ## Changelog
 
+- **Unreleased**: fixed: the tool table on Settings → Spoko Content Editor listed every ability in the
+  `spoko-content` category, so tools of another plugin that uses the same category (SPOKO Enhanced WP REST API)
+  appeared as this plugin's. It now lists exactly the tools this plugin's MCP server offers. What agents get did
+  not change: the server never offered the other plugin's tools.
 - **Unreleased**: the minimum PHP version is now **8.1** (was 7.4; PHP 7.4 has been out of support
   since November 2022). The code itself is unchanged and still runs on older PHP. WordPress.org does
   not offer the update to sites on older PHP. The GitHub updater reports the requirement of the

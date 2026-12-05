@@ -161,6 +161,7 @@ The tools work on block content. Classic (freeform) content is reported as such 
 == Changelog ==
 
 = Unreleased =
+* Fixed: the tool table on Settings → Spoko Content Editor also listed tools of another plugin that uses the same ability category. It now lists exactly the tools this plugin's MCP server offers. What agents get did not change.
 * Changed: `create-draft` and `update-draft` no longer pick the first term when a category or tag name fits more than one (for example the same category name under two parents). The call is refused with the error `ambiguous_term`, nothing is saved, and the answer lists the candidates (ID, slug, parent, path) so the agent can send the ID or the slug of the one it means. IDs, slugs and names that fit one term work as before; a term and its Polylang translations count as one.
 * New tool `update-draft`: an agent changes the title, slug, excerpt, categories, tags or featured image of a draft after `create-draft`. Drafts only (pending and published posts are refused), only the fields sent change, categories and tags are the complete new list of existing terms (nothing is created), and the answer has the previous and the new value of each field. It needs `edit_post` on the post and the right to assign terms. The content hash guards the content only.
 * Changed: the minimum PHP version is now 8.1 (was 7.4; PHP 7.4 has been out of support since November 2022). Sites on older PHP keep the version they have and are not offered this update.
