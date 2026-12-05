@@ -104,7 +104,11 @@ function page( array $settings, array $caps, bool $request = false, bool $held =
 		'held'     => $held,
 	);
 	$cmd  = escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( __FILE__ );
-	return (string) shell_exec( 'SPOKO_TEST_CASE=' . escapeshellarg( json_encode( $case ) ) . ' ' . $cmd . ' 2>&1' );
+	// putenv() instead of a `VAR=value` prefix: cmd.exe on Windows does not understand the prefix.
+	putenv( 'SPOKO_TEST_CASE=' . json_encode( $case ) );
+	$html = (string) shell_exec( $cmd . ' 2>&1' );
+	putenv( 'SPOKO_TEST_CASE' );
+	return $html;
 }
 
 $admin  = array( 'manage_options', 'publish_posts', 'edit_post', 'publish_post' );

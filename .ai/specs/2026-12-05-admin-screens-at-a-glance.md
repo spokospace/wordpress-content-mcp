@@ -97,6 +97,15 @@ kinds of request, whether that kind is switched on, how a request gets here (an 
 agent edits a published post while such edits are held) and what the person can do with it (preview, compare,
 approve, send back with a comment). Each kind has its own "nothing waiting" line.
 
+Two behaviours of the built page, both accepted:
+
+- The sentence "Nothing goes live until someone approves it here." is shown only when publishing is in Approval
+  mode. In Direct mode it is left out, because `publish-post` publishes without approval; the mockup shows it for
+  Approval only.
+- A kind that is switched off but still has requests from before it was switched off keeps listing them, with one
+  sentence saying so ("Requests made before it was switched off are listed below." and, for held edits, "Edits
+  held before it was switched off are listed below.").
+
 Alternatives considered:
 
 - Tabs that split the switches over several forms: lost, because saving one tab would switch off the checkboxes on
@@ -187,7 +196,8 @@ Alternatives considered:
 - A tool that is off is plain text "Off" in a neutral style, never a warning: `publish-post` being off is the safe
   state.
 - Agent requests: both kinds on and empty; one kind off; both off (the page then says that no request can arrive
-  with the current settings); held edits waiting with no publish request (no "No open requests." under them).
+  with the current settings); held edits waiting with no publish request (no "No open requests." under them); a kind switched off that still has requests from before (the list stays, with one sentence saying so);
+  Direct mode (the "Nothing goes live until someone approves it here." sentence is left out).
 
 **What moves, and why nobody will miss it where it was:**
 
