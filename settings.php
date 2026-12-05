@@ -718,7 +718,7 @@ JS;
 		if ( ! current_user_can( 'manage_options' ) ) {
 			return;
 		}
-		$endpoint = rest_url( Spoko_Content_MCP::REST_NAMESPACE . '/' . Spoko_Content_MCP::REST_ROUTE );
+		$endpoint = Spoko_Content_MCP::absolute_rest_url( Spoko_Content_MCP::REST_NAMESPACE . '/' . Spoko_Content_MCP::REST_ROUTE );
 		$accounts = self::agent_accounts();
 		$users    = $accounts['users'];
 		$more     = $accounts['more'];

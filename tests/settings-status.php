@@ -70,7 +70,12 @@ if ( false !== getenv( 'SPOKO_TEST_CASE' ) ) {
 	function esc_url( $s ) { return htmlspecialchars( (string) $s ); }
 	function wp_kses_post( $s ) { return $s; }
 	function admin_url( $path = '' ) { return 'https://cms.example.com/wp-admin/' . $path; }
-	function rest_url( $path = '' ) { return 'https://cms.example.com/wp-json/' . $path; }
+	// A path only, as on a site that filters rest_url(): the screen must still show the endpoint with scheme and host.
+	function rest_url( $path = '' ) { return '/wp-json/' . $path; }
+	function site_url() { return 'https://cms.example.com'; }
+	class WP_Http {
+		public static function make_absolute_url( $maybe, $url ) { return 0 === strpos( $maybe, 'http' ) ? $maybe : rtrim( $url, '/' ) . $maybe; }
+	}
 	function get_edit_user_link( $id ) { return 'https://cms.example.com/wp-admin/user-edit.php?user_id=' . $id; }
 	function current_user_can( $cap, ...$args ) { return in_array( $cap, array( 'manage_options', 'edit_post' ), true ); }
 	// A held edit left from before, when the case asks for one (Review::open_edits() looks for posts with the meta).

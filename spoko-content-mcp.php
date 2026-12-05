@@ -945,6 +945,15 @@ final class Spoko_Content_MCP {
 	}
 
 	/**
+	 * rest_url() as a full address. Some sites filter rest_url() down to a path ("/wp-json/...") or a
+	 * protocol-relative URL; an agent or an MCP client outside the browser needs scheme and host. The host comes
+	 * from site_url(), not home_url(): on a headless site home is the frontend, and the REST API is on WordPress.
+	 */
+	public static function absolute_rest_url( string $path ): string {
+		return WP_Http::make_absolute_url( rest_url( $path ), site_url() );
+	}
+
+	/**
 	 * Post types the tools work on: posts, pages and every custom post type the block editor can open (show_ui,
 	 * show_in_rest and editor support), narrowed or extended by the filter spoko_content_mcp_post_types (README "Post types").
 	 * It also feeds the post_type enums built at registration, so the filter must not depend on the current user.

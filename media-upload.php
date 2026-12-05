@@ -415,7 +415,7 @@ class Spoko_Content_MCP_Media_Upload {
 		}
 
 		return array(
-			'upload_url'  => rest_url( trim( self::REST_NAMESPACE, '/' ) . '/upload/' . $token ),
+			'upload_url'  => Spoko_Content_MCP::absolute_rest_url( trim( self::REST_NAMESPACE, '/' ) . '/upload/' . $token ),
 			'upload_key'  => $token,
 			'method'      => 'PUT',
 			'filename'    => $name,
