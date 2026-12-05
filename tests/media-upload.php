@@ -37,7 +37,12 @@ function sanitize_file_name( $n ) { return preg_replace( '/[^A-Za-z0-9._-]+/', '
 function sanitize_text_field( $s ) { return trim( strip_tags( (string) $s ) ); }
 function sanitize_textarea_field( $s ) { return trim( strip_tags( (string) $s ) ); }
 function wp_generate_password( $len = 12 ) { return substr( bin2hex( random_bytes( $len ) ), 0, $len ); }
-function rest_url( $path ) { return 'https://cms.example.com/wp-json/' . $path; }
+// A path only, as on a site that filters rest_url(): the upload URL must still come back with scheme and host.
+function rest_url( $path ) { return '/wp-json/' . $path; }
+function site_url() { return 'https://cms.example.com'; }
+class WP_Http {
+	public static function make_absolute_url( $maybe, $url ) { return 0 === strpos( $maybe, 'http' ) ? $maybe : rtrim( $url, '/' ) . $maybe; }
+}
 function wp_next_scheduled( $hook ) { return false; }
 function wp_schedule_single_event( $time, $hook ) { $GLOBALS['cron'][] = $hook; }
 // Stub of core's check: the extension decides the type, the content (getimagesize) must agree.
@@ -157,6 +162,7 @@ $GLOBALS['caps'] = array( 'upload_files', 'edit_post' );
 $t = $M::prepare( array( 'filename' => 'polo 6r hero.png' ) );
 check( 'prepare returns a ticket', is_array( $t ) && 40 === strlen( $t['upload_key'] ) && 'PUT' === $t['method'] );
 check( 'the upload URL carries the token', false !== strpos( $t['upload_url'], 'spoko-media/v1/upload/' . $t['upload_key'] ) );
+check( 'the upload URL is a full address even when rest_url() returns a path', 'https://cms.example.com/wp-json/spoko-media/v1/upload/' . $t['upload_key'] === $t['upload_url'] );
 check( 'the ticket lives ten minutes and has the default byte limit', 600 === $t['expires_in'] && 20971520 === $t['max_bytes'] );
 check( 'a cleanup event is scheduled', array( $M::PRUNE_HOOK ) === $GLOBALS['cron'] );
 check( 'the file name is sanitised', 'polo-6r-hero.png' === $t['filename'] );
