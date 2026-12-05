@@ -117,7 +117,7 @@ final class Spoko_Content_MCP_Settings {
 	}
 
 	/**
-	 * Loads the clipboard script WordPress ships, on this screen only, with the few lines that wire the Copy
+	 * Loads the plugin's style rules and the clipboard script WordPress ships, on this screen only, with the few lines that wire the Copy
 	 * button. The button is hidden until the script runs, so without JavaScript the configuration is still there
 	 * to select by hand.
 	 *
@@ -127,8 +127,219 @@ final class Spoko_Content_MCP_Settings {
 		if ( '' === self::$hook || self::$hook !== $hook_suffix ) {
 			return;
 		}
+		self::enqueue_style();
 		wp_enqueue_script( 'clipboard' );
 		wp_add_inline_script( 'clipboard', self::copy_script() );
+	}
+
+	/**
+	 * The plugin's own style rules for its two screens (D15): the look of the accepted mockup, with colours, type and
+	 * the admin colour of WordPress. Every rule starts with `.spoko-mcp`, the wrapper of the two screens, so nothing
+	 * else in wp-admin changes; the wrapper is written with `.wrap` in front when the rules are printed, so that they
+	 * win over WordPress's own `.wrap` rules. Printed inline: no file in the release archives, no build step.
+	 */
+	public static function css(): string {
+		$css = <<<'CSS'
+.spoko-mcp { --text: #1d2327; --muted: #50575e; --line: #dcdcde; --line-soft: #f0f0f1; --bg: #f0f0f1; --surface: #fff; --subtle: #f6f7f7; --link: #2271b1; --link-hover: #135e96; --info-soft: #f0f6fc; --accent: var(--wp-admin-theme-color, #3858e9); --accent-soft: color-mix(in srgb, var(--accent) 8%, #fff); --ok: #00a32a; --ok-text: #007017; --ok-soft: #edfaef; --warn: #dba617; --warn-icon: #996800; --warn-text: #755100; --warn-soft: #fcf9e8; --danger: #d63638; --danger-text: #b32d2e; --danger-soft: #fcf0f1; --mono: Consolas, Monaco, monospace; --radius: 8px; }
+.spoko-mcp *, .spoko-mcp *::before, .spoko-mcp *::after { box-sizing: border-box; }
+.spoko-mcp h1, .spoko-mcp h2, .spoko-mcp h3, .spoko-mcp p { margin: 0; }
+.spoko-mcp h1 { font-size: 22px; font-weight: 600; line-height: 1.3; }
+.spoko-mcp h2 { font-size: 16px; font-weight: 600; line-height: 1.4; }
+.spoko-mcp h3 { font-size: 14px; font-weight: 600; line-height: 1.5; }
+.spoko-mcp a { color: var(--link); }
+.spoko-mcp a:hover { color: var(--link-hover); }
+.spoko-mcp :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
+.spoko-mcp code { padding: 1px 6px; border: 1px solid var(--line); border-radius: 2px; background: var(--subtle); color: var(--text); font: 12.5px/1.5 var(--mono); overflow-wrap: anywhere; }
+.spoko-mcp .muted { color: var(--muted); }
+/* Page header */
+.spoko-mcp .page-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px 24px; margin-bottom: 20px; }
+.spoko-mcp .page-head .lede { max-width: 33rem; margin-top: 4px; color: var(--muted); }
+/* Badges: a state in words, on a tint */
+.spoko-mcp .badge { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 2px; background: var(--bg); color: var(--muted); font-size: 12px; font-weight: 600; line-height: 18px; white-space: nowrap; }
+.spoko-mcp .badge.ok { background: var(--ok-soft); color: var(--ok-text); }
+.spoko-mcp .badge.warn { background: var(--warn-soft); color: var(--warn-text); }
+.spoko-mcp .badge.info { background: var(--info-soft); color: var(--link-hover); }
+.spoko-mcp .badge.outline { background: var(--surface); box-shadow: inset 0 0 0 1px #c3c4c7; }
+.spoko-mcp .badge.on-surface { box-shadow: inset 0 0 0 1px rgb(0 0 0 / 6%); }
+.spoko-mcp .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: #a7aaad; }
+.spoko-mcp .badge.ok .dot, .spoko-mcp .tile.ok .dot { background: var(--ok); }
+.spoko-mcp .tile.warn .dot { background: var(--warn); }
+.spoko-mcp .tile.info .dot { background: var(--link); }
+.spoko-mcp .head-badge { margin-top: 4px; padding: 5px 12px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); font-size: 13px; }
+/* Notices */
+.spoko-mcp .notice.inline { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: 6px 12px; align-items: start; margin: 0 0 16px; box-shadow: none; padding: 12px 16px; border: 1px solid var(--line); border-left: 4px solid var(--muted); border-radius: 4px; background: var(--surface); }
+.spoko-mcp .notice.inline > svg { margin-top: 1px; color: var(--muted); }
+.spoko-mcp .notice.inline > p { max-width: 33rem; padding: 0; }
+.spoko-mcp .notice.inline .lead-line { display: block; }
+.spoko-mcp .notice.inline.ok { border-color: #b8e6bf; border-left-color: var(--ok); background: var(--ok-soft); }
+.spoko-mcp .notice.inline.ok > svg { color: var(--ok-text); }
+.spoko-mcp .notice.inline.warn { border-color: #f0dc9e; border-left-color: var(--warn); background: var(--warn-soft); }
+.spoko-mcp .notice.inline.warn > svg { color: var(--warn-icon); }
+.spoko-mcp .notice.inline.info { border-color: #c5d9ed; border-left-color: var(--link); background: var(--info-soft); }
+.spoko-mcp .notice.inline.info > svg { color: var(--link); }
+.spoko-mcp .notice-action { align-self: center; font-weight: 600; white-space: nowrap; }
+.spoko-mcp .notice.inline.inset { margin: 12px 0 0; padding: 10px 12px; font-size: 13px; }
+@media (max-width: 700px) {
+  .spoko-mcp .notice.inline { grid-template-columns: 20px minmax(0, 1fr); }
+  .spoko-mcp .notice-action { grid-column: 2; }
+}
+/* Status: a row of tiles */
+.spoko-mcp .tiles { display: grid; grid-template-columns: 2fr repeat(4, minmax(0, 1fr)); gap: 12px; margin: 0 0 24px; padding: 0; list-style: none; }
+.spoko-mcp .tile { position: relative; display: flex; flex-direction: column; min-width: 0; padding: 14px 16px 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); box-shadow: 0 1px 1px rgb(0 0 0 / 4%); }
+.spoko-mcp .tile.warn { border-color: var(--warn); }
+.spoko-mcp .tile-label { padding-right: 16px; color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: 0.04em; line-height: 1.5; text-transform: uppercase; }
+.spoko-mcp .tile-value { margin-top: 6px; font-size: 20px; font-weight: 600; line-height: 1.3; }
+.spoko-mcp .tile-detail { margin-top: 4px; color: var(--muted); font-size: 13px; line-height: 1.45; }
+.spoko-mcp .tile .dot { position: absolute; top: 19px; right: 16px; }
+.spoko-mcp .tile-detail .flag { color: var(--warn-text); font-weight: 600; }
+.spoko-mcp .tile-main { min-width: 0; }
+.spoko-mcp .tile-wide { flex-flow: row wrap; align-items: flex-end; align-content: space-between; justify-content: space-between; gap: 10px 24px; }
+.spoko-mcp .tile-wide .tile-main { flex: 1 1 8rem; }
+.spoko-mcp .endpoint { display: block; flex: 0 1 auto; max-width: 100%; padding: 6px 10px; font-size: 12px; }
+@media (max-width: 1359px) {
+  .spoko-mcp .tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .spoko-mcp .tile-wide { grid-column: 1 / -1; }
+}
+@media (max-width: 700px) {
+  .spoko-mcp .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .spoko-mcp .tile { padding: 12px 12px 14px; }
+  .spoko-mcp .tile .dot { top: 17px; right: 12px; }
+  .spoko-mcp .tile-value { font-size: 18px; }
+}
+/* Tabs */
+.spoko-mcp .tabs { display: flex; gap: 4px; margin-bottom: 20px; border-bottom: 1px solid #c3c4c7; overflow-x: auto; }
+.spoko-mcp .tabs a { display: inline-flex; align-items: center; gap: 8px; padding: 11px 14px 12px; color: var(--muted); font-weight: 600; text-decoration: none; white-space: nowrap; }
+.spoko-mcp .tabs a:hover { color: var(--text); box-shadow: inset 0 -3px 0 #c3c4c7; }
+.spoko-mcp .tabs a[aria-current="page"] { color: var(--text); box-shadow: inset 0 -3px 0 var(--accent); }
+.spoko-mcp .tabs a:focus-visible { outline-offset: -2px; }
+.spoko-mcp .tabs .count { padding: 0 7px; border-radius: 2px; background: var(--line); color: var(--text); font-size: 12px; line-height: 18px; }
+.spoko-mcp .tabs a[aria-current="page"] .count { background: var(--accent-soft); color: var(--text); }
+@media (max-width: 600px) {
+  .spoko-mcp .tabs { gap: 0; justify-content: space-between; }
+  .spoko-mcp .tabs a { gap: 5px; padding: 11px 6px 12px; font-size: 13px; }
+  .spoko-mcp .tabs .count { padding: 0 5px; }
+}
+/* WordPress draws its own ticks and dots on these; the browser's own, in the admin colour, are what the mockup shows */
+.spoko-mcp input[type="checkbox"], .spoko-mcp input[type="radio"] { appearance: auto; min-width: 0; border: 0; background: none; box-shadow: none; }
+.spoko-mcp input[type="checkbox"]::before, .spoko-mcp input[type="radio"]::before { content: none; }
+.spoko-mcp .save-bar .button, .spoko-mcp .code-head .button { margin: 0; }
+.spoko-mcp .wp-header-end { display: none; }
+/* Cards */
+.spoko-mcp .panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.spoko-mcp .panel-head .lede { max-width: 33rem; margin-top: 4px; color: var(--muted); }
+.spoko-mcp .card { max-width: none; min-width: 0; margin-top: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); box-shadow: 0 1px 1px rgb(0 0 0 / 4%); }
+.spoko-mcp .card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 16px; padding: 14px 24px; border-bottom: 1px solid var(--line); }
+.spoko-mcp .card-head .lede { max-width: 33rem; margin-top: 4px; color: var(--muted); }
+.spoko-mcp .card-body { padding: 20px 24px 24px; }
+/* Settings: one row per setting */
+.spoko-mcp .setting { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 8px 24px; padding: 20px 24px; border-top: 1px solid var(--line-soft); }
+.spoko-mcp .card-head + .setting { border-top: 0; }
+.spoko-mcp .setting-body { max-width: 40rem; }
+.spoko-mcp .check { display: flex; align-items: flex-start; gap: 10px; }
+.spoko-mcp .check input, .spoko-mcp .option input { flex: none; width: 18px; height: 18px; margin: 1.5px 0 0; accent-color: var(--accent); }
+.spoko-mcp .has-check > :not(.check) { margin-left: 28px; }
+.spoko-mcp .desc { max-width: 33rem; margin-top: 6px; color: var(--muted); }
+.spoko-mcp .adds { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; color: var(--muted); font-size: 13px; }
+.spoko-mcp fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+.spoko-mcp .options { border: 1px solid #c3c4c7; border-radius: 4px; overflow: hidden; }
+.spoko-mcp .option { position: relative; display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 0 10px; padding: 12px 14px 14px; border-top: 1px solid var(--line); }
+.spoko-mcp .option:first-child { border-top: 0; }
+.spoko-mcp .option:has(input:checked) { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+.spoko-mcp .option:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
+.spoko-mcp .option-title { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.spoko-mcp .option-title label { font-weight: 600; cursor: pointer; }
+.spoko-mcp .option-title label::after { content: ""; position: absolute; inset: 0; }
+.spoko-mcp .option .desc { margin-top: 2px; }
+.spoko-mcp .input { display: block; box-shadow: none; width: 100%; max-width: 28rem; min-height: 40px; padding: 0 12px; border: 1px solid #8c8f94; border-radius: 2px; background: var(--surface); color: var(--text); font: 13px var(--mono); }
+.spoko-mcp .save-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 14px 24px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); box-shadow: 0 1px 1px rgb(0 0 0 / 4%); }
+@media (max-width: 782px) {
+  .spoko-mcp .setting { grid-template-columns: minmax(0, 1fr); padding: 16px; }
+  .spoko-mcp .card-head { padding: 12px 16px; }
+  .spoko-mcp .card-body { padding: 16px; }
+  .spoko-mcp .save-bar { padding: 12px 16px; }
+}
+/* Tools: six groups, three columns that the browser balances, one column on a phone */
+.spoko-mcp .tool-grid { columns: 3 300px; column-gap: 16px; }
+.spoko-mcp .tool-group { margin: 0 0 16px; break-inside: avoid; }
+.spoko-mcp .tool-group .card-head { padding: 12px 16px; }
+.spoko-mcp .tool-list { margin: 0; padding: 0; list-style: none; }
+.spoko-mcp .tool-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 9px 16px; border-top: 1px solid var(--line-soft); }
+.spoko-mcp .tool-list li:first-child { border-top: 0; }
+.spoko-mcp .tool-list code { margin-right: auto; padding: 0; border: 0; background: none; font-size: 13px; }
+.spoko-mcp .tool-list .why { flex-basis: 100%; color: var(--muted); font-size: 13px; }
+.spoko-mcp .tool-note { margin-top: 8px; color: var(--muted); }
+/* Accounts */
+.spoko-mcp .table { width: 100%; border-collapse: collapse; }
+.spoko-mcp .table th { padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--subtle); color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: 0.04em; line-height: 1.5; text-align: left; text-transform: uppercase; }
+.spoko-mcp .table td { padding: 14px 16px; border-top: 1px solid var(--line-soft); vertical-align: top; }
+.spoko-mcp .table tbody tr:first-child td { border-top: 0; }
+.spoko-mcp .table th:first-child, .spoko-mcp .table td:first-child { padding-left: 24px; }
+.spoko-mcp .table .user { font-weight: 600; white-space: nowrap; }
+.spoko-mcp .table .row-flag { display: flex; align-items: center; gap: 6px; margin-top: 4px; color: var(--warn-text); font-size: 13px; font-weight: 600; }
+.spoko-mcp .row-warn td { background: var(--warn-soft); }
+.spoko-mcp .row-warn td:first-child { box-shadow: inset 4px 0 0 var(--warn); }
+.spoko-mcp .can-list { margin: 0; padding-left: 18px; }
+.spoko-mcp .can-list li + li { margin-top: 2px; }
+.spoko-mcp .card > .table-wrap:last-child .table tr:last-child td:first-child { border-bottom-left-radius: var(--radius); }
+.spoko-mcp .card > .table-wrap:last-child .table tr:last-child td:last-child { border-bottom-right-radius: var(--radius); }
+.spoko-mcp .empty { padding: 28px 16px; border: 1px dashed #c3c4c7; border-radius: 6px; background: var(--subtle); color: var(--muted); text-align: center; }
+.spoko-mcp .empty svg { color: #8c8f94; }
+.spoko-mcp .empty h3 { margin-top: 6px; color: var(--text); }
+.spoko-mcp .empty p { max-width: 34rem; margin-inline: auto; }
+@media (max-width: 600px) {
+  .spoko-mcp .table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .spoko-mcp .table tr { display: block; padding: 12px 16px; border-top: 1px solid var(--line); }
+  .spoko-mcp .table tbody tr:first-child { border-top: 0; }
+  .spoko-mcp .table td, .spoko-mcp .table td:first-child { display: block; padding: 0; border: 0; background: none; box-shadow: none; }
+  .spoko-mcp .table td + td { margin-top: 8px; }
+  .spoko-mcp .table td[data-label]::before { content: attr(data-label); display: block; margin-bottom: 2px; color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+  .spoko-mcp .row-warn { background: var(--warn-soft); box-shadow: inset 4px 0 0 var(--warn); }
+}
+/* Connection */
+.spoko-mcp .field-label { display: block; margin-bottom: 6px; font-weight: 600; }
+.spoko-mcp .copy-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.spoko-mcp .copy-field { display: flex; flex: 0 1 36rem; min-width: 0; border: 1px solid #8c8f94; border-radius: 2px; background: var(--subtle); }
+.spoko-mcp .copy-field code { flex: 1; align-self: center; min-width: 0; padding: 8px 12px; border: 0; background: none; font-size: 13px; }
+.spoko-mcp .copied { color: var(--ok-text); font-size: 13px; font-weight: 600; }
+.spoko-mcp .steps { max-width: 42rem; margin: 24px 0 0; padding: 0; list-style: none; counter-reset: step; }
+.spoko-mcp .steps > li { position: relative; padding: 2px 0 22px 44px; counter-increment: step; }
+.spoko-mcp .steps > li::before { content: counter(step); position: absolute; top: 0; left: 0; display: grid; width: 28px; height: 28px; place-items: center; border-radius: 50%; background: var(--accent-soft); color: var(--accent); font-size: 13px; font-weight: 600; }
+.spoko-mcp .steps > li:not(:last-child)::after { content: ""; position: absolute; top: 34px; bottom: 6px; left: 13.5px; width: 1px; background: var(--line); }
+.spoko-mcp .steps > li:last-child { padding-bottom: 0; }
+.spoko-mcp .steps + .desc { margin-top: 16px; }
+.spoko-mcp .code-block { margin-top: 12px; border-radius: 6px; background: #1d2327; overflow: hidden; }
+.spoko-mcp .code-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 6px 6px 16px; background: #2c3338; color: #c3c4c7; font-size: 12px; font-weight: 600; }
+.spoko-mcp .code-head .copy-row { gap: 10px; }
+.spoko-mcp .code-head .copied { color: #68de7c; }
+.spoko-mcp .code-head .button { border-color: #8c8f94; background: transparent; color: #fff; }
+.spoko-mcp .code-head .button:hover { border-color: #fff; background: rgb(255 255 255 / 8%); color: #fff; }
+.spoko-mcp .code-head .button:focus-visible, .spoko-mcp .code-block pre:focus-visible { outline-color: #fff; }
+.spoko-mcp .code-block pre { margin: 0; padding: 14px 16px 16px; overflow-x: auto; color: #f0f0f1; font: 13px/1.6 var(--mono); white-space: pre; }
+.spoko-mcp .code-block pre:focus-visible { outline-offset: -3px; }
+.spoko-mcp .code-block pre code { padding: 0; border: 0; background: none; color: inherit; font: inherit; overflow-wrap: normal; }
+@media (max-width: 600px) {
+  .spoko-mcp .steps .code-block { margin-left: -44px; }
+}
+/* Agent requests: the two kinds of request side by side */
+.spoko-mcp .kinds { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.spoko-mcp .kind { display: flex; flex-direction: column; }
+.spoko-mcp .kind .card-body { display: flex; flex: 1; flex-direction: column; gap: 16px; }
+.spoko-mcp .kind .card-body > p { max-width: 33rem; }
+.spoko-mcp .kind .empty { margin-top: auto; }
+.spoko-mcp .kind.is-off { background: var(--subtle); box-shadow: none; }
+.spoko-mcp .kind.is-off p { color: var(--muted); }
+@media (max-width: 900px) {
+  .spoko-mcp .kinds { grid-template-columns: minmax(0, 1fr); }
+}
+.spoko-mcp .kinds.has-items { grid-template-columns: minmax(0, 1fr); }
+.spoko-mcp .kind .table-wrap { margin: 0 -24px -24px; overflow-x: auto; }
+.spoko-mcp .kind .table-wrap .table tbody tr:last-child td:first-child { border-bottom-left-radius: var(--radius); }
+.spoko-mcp .kind .table-wrap .table tbody tr:last-child td:last-child { border-bottom-right-radius: var(--radius); }
+.spoko-mcp .table a.user { font-weight: 600; }
+@media (max-width: 782px) { .spoko-mcp .kind .table-wrap { margin: 0 -16px -16px; } }
+.spoko-mcp .notice:not(.inline) { margin: 0 0 16px; }
+CSS;
+		return str_replace( '.spoko-mcp', '.wrap.spoko-mcp', $css );
 	}
 
 	/**
@@ -367,161 +578,373 @@ JS;
 		);
 	}
 
+	/**
+	 * The sections of the screen, in the order of the tabs. Each tab is a page load of this screen with the tab in
+	 * the address (`tab`); the address without it opens the first one.
+	 */
+	const TABS = array( 'settings', 'tools', 'accounts', 'connection' );
+
+	/**
+	 * The tab asked for in the address, or the first one.
+	 */
+	private static function current_tab(): string {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- display only; a name outside TABS is ignored.
+		$tab = isset( $_GET['tab'] ) ? sanitize_key( wp_unslash( $_GET['tab'] ) ) : '';
+		return in_array( $tab, self::TABS, true ) ? $tab : self::TABS[0];
+	}
+
+	/**
+	 * The address of a tab. The first one has no argument, as the screen always had.
+	 *
+	 * @param string $tab One of TABS.
+	 */
+	private static function tab_url( string $tab ): string {
+		$url = admin_url( 'options-general.php?page=' . self::PAGE );
+		return self::TABS[0] === $tab ? $url : $url . '&tab=' . $tab;
+	}
+
+	/**
+	 * Registers the plugin's own style rules (D15) as an inline style: printed in the page on the screens that use
+	 * them and on no other admin page, with no file of its own. Every rule starts with the plugin's wrapper.
+	 */
+	public static function enqueue_style(): void {
+		wp_register_style( 'spoko-content-mcp-admin', false, array(), Spoko_Content_MCP::VERSION );
+		wp_enqueue_style( 'spoko-content-mcp-admin' );
+		wp_add_inline_style( 'spoko-content-mcp-admin', self::css() );
+	}
+
+	/**
+	 * A small icon for a notice or an empty state. Fixed markup, nothing in it comes from outside.
+	 *
+	 * @param string $name warn, info or inbox.
+	 */
+	public static function icon( string $name ): string {
+		switch ( $name ) {
+			case 'warn':
+				return '<svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true" focusable="false"><path fill="currentColor" fill-rule="evenodd" d="M10 2.5 18.5 17h-17L10 2.5ZM9 8v5h2V8H9Zm0 6.2V16h2v-1.8H9Z"/></svg>';
+			case 'inbox':
+				return '<svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 13.5 5.6 5.6A1.5 1.5 0 0 1 7 4.5h10a1.5 1.5 0 0 1 1.4 1.1L21 13.5V18a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18v-4.5Z"/><path d="M3 13.5h5l1 2.5h6l1-2.5h5"/></svg>';
+			default:
+				return '<svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true" focusable="false"><path fill="currentColor" fill-rule="evenodd" d="M10 2a8 8 0 1 0 0 16 8 8 0 0 0 0-16ZM9 6h2v2H9V6Zm0 3.5h2V14H9V9.5Z"/></svg>';
+		}
+	}
+
+	/**
+	 * A notice in the plugin's look. It keeps WordPress's classes (notice, notice-warning or notice-info, inline), so
+	 * WordPress does not move it, and says what it is in words.
+	 *
+	 * @param string $type    warning or info.
+	 * @param string $html    The text, already escaped by the caller.
+	 * @param string $action  A link on the right, already escaped, or ''.
+	 * @param string $classes More classes ("inset" for a notice inside a setting).
+	 * @param string $id      The notice's id, when a field points to it.
+	 */
+	public static function callout( string $type, string $html, string $action = '', string $classes = '', string $id = '' ): string {
+		$short = 'warning' === $type ? 'warn' : 'info';
+		$out   = '<div' . ( '' === $id ? '' : ' id="' . esc_attr( $id ) . '"' ) . ' class="notice notice-' . $type . ' ' . $short . ' inline' . ( '' === $classes ? '' : ' ' . $classes ) . '">';
+		$out  .= self::icon( 'warning' === $type ? 'warn' : 'info' ) . '<p>' . $html . '</p>';
+		if ( '' !== $action ) {
+			$out .= '<span class="notice-action">' . $action . '</span>';
+		}
+		return $out . '</div>';
+	}
+
+	/**
+	 * The empty state of a list: an icon, a short heading and one line.
+	 *
+	 * @param string $title Heading, plain text.
+	 * @param string $html  The line, already escaped by the caller.
+	 */
+	public static function empty_state( string $title, string $html ): string {
+		return '<div class="empty">' . self::icon( 'inbox' ) . '<h3>' . esc_html( $title ) . '</h3><p>' . $html . '</p></div>';
+	}
+
 	public static function render(): void {
 		if ( ! current_user_can( 'manage_options' ) ) {
 			return;
 		}
 		$endpoint = rest_url( Spoko_Content_MCP::REST_NAMESPACE . '/' . Spoko_Content_MCP::REST_ROUTE );
-		$option   = Spoko_Content_MCP::SETTINGS_OPTION;
 		$users    = self::agent_accounts();
+		$tab      = self::current_tab();
+		$active   = self::adapter_active();
 		?>
-		<div class="wrap">
-			<h1><?php esc_html_e( 'Spoko Content Editor for MCP', 'spoko-content-mcp' ); ?></h1>
-			<?php // Notices from saving are printed by WordPress (options-head.php), as on every Settings page. ?>
+		<div class="wrap spoko-mcp">
+			<header class="page-head">
+				<div>
+					<h1><?php esc_html_e( 'Spoko Content Editor for MCP', 'spoko-content-mcp' ); ?></h1>
+					<p class="lede"><?php esc_html_e( 'What AI agents may read and change on this site, and how they connect.', 'spoko-content-mcp' ); ?></p>
+				</div>
+				<p class="badge head-badge <?php echo $active ? 'ok' : 'warn'; ?>"><span class="dot" aria-hidden="true"></span><?php echo $active ? esc_html__( 'MCP Adapter active', 'spoko-content-mcp' ) : esc_html__( 'MCP Adapter not active', 'spoko-content-mcp' ); ?></p>
+			</header>
+			<?php // WordPress puts the notices of saving after this line (common.js), as on every Settings page, not inside the header. ?>
+			<hr class="wp-header-end">
 			<?php self::render_warnings( $users ); ?>
-
-			<h2><?php esc_html_e( 'Status', 'spoko-content-mcp' ); ?></h2>
 			<?php self::render_status( $users, $endpoint ); ?>
+			<?php self::render_tabs( $users ); ?>
 
-			<form method="post" action="options.php">
-				<?php settings_fields( self::GROUP ); ?>
-
-				<h2><?php esc_html_e( 'Permissions', 'spoko-content-mcp' ); ?></h2>
-				<table class="form-table" role="presentation">
-					<tr>
-						<th scope="row"><?php esc_html_e( 'Drafts', 'spoko-content-mcp' ); ?></th>
-						<td>
-							<?php $locked = Spoko_Content_MCP::setting_locked( 'create_drafts' ); ?>
-							<label>
-								<input type="checkbox" name="<?php echo esc_attr( $option ); ?>[create_drafts]" value="1" <?php checked( Spoko_Content_MCP::setting( 'create_drafts' ) ); ?> <?php disabled( $locked ); ?>>
-								<?php esc_html_e( 'Let agents create new posts and pages as drafts (create-draft). Drafts are never published by the plugin.', 'spoko-content-mcp' ); ?>
-							</label>
-							<?php self::render_lock_note( 'create_drafts' ); ?>
-						</td>
-					</tr>
-					<tr>
-						<th scope="row"><?php esc_html_e( 'Categories and tags', 'spoko-content-mcp' ); ?></th>
-						<td>
-							<?php $locked = Spoko_Content_MCP::setting_locked( 'create_terms' ); ?>
-							<label>
-								<input type="checkbox" name="<?php echo esc_attr( $option ); ?>[create_terms]" value="1" <?php checked( Spoko_Content_MCP::setting( 'create_terms' ) ); ?> <?php disabled( $locked ); ?>>
-								<?php esc_html_e( 'Let agents create categories and tags (create-term). It changes the structure of the site, so the account needs the right to create terms (an Editor, not an Author or Contributor); a term that already exists is returned, not duplicated.', 'spoko-content-mcp' ); ?>
-							</label>
-							<?php self::render_lock_note( 'create_terms' ); ?>
-						</td>
-					</tr>
-					<tr>
-						<th scope="row"><?php esc_html_e( 'Publishing', 'spoko-content-mcp' ); ?></th>
-						<td>
-							<?php self::render_publish_modes(); ?>
-						</td>
-					</tr>
-					<tr>
-						<th scope="row"><?php esc_html_e( 'Published posts', 'spoko-content-mcp' ); ?></th>
-						<td>
-							<label>
-								<input type="checkbox" name="<?php echo esc_attr( $option ); ?>[hold_live_edits]" value="1" <?php checked( Spoko_Content_MCP::setting( 'hold_live_edits' ) ); ?> <?php disabled( Spoko_Content_MCP::setting_locked( 'hold_live_edits' ) ); ?>>
-								<?php esc_html_e( 'Edits to published, private and scheduled posts wait for approval. The agent\'s change is held next to the post; a person applies it on Posts > Agent requests, and only then is the post saved.', 'spoko-content-mcp' ); ?>
-							</label>
-							<div class="notice notice-info inline"><p><?php esc_html_e( 'This holds the plugin\'s tools. An agent account with edit_published_posts (Author, Editor) can still change published posts through the REST API; a Contributor account can only propose.', 'spoko-content-mcp' ); ?></p></div>
-							<?php self::render_lock_note( 'hold_live_edits' ); ?>
-						</td>
-					</tr>
-				</table>
-
-				<h2><?php esc_html_e( 'Media', 'spoko-content-mcp' ); ?></h2>
-				<table class="form-table" role="presentation">
-					<tr>
-						<th scope="row"><?php esc_html_e( 'Upload', 'spoko-content-mcp' ); ?></th>
-						<td>
-							<label>
-								<input type="checkbox" name="<?php echo esc_attr( $option ); ?>[media_upload]" value="1" <?php checked( Spoko_Content_MCP::setting( 'media_upload' ) ); ?> <?php disabled( Spoko_Content_MCP::setting_locked( 'media_upload' ) ); ?>>
-								<?php esc_html_e( 'Let agents add images to the media library (prepare-media-upload, upload-media). The agent gets a one-time URL, valid for ten minutes, and sends the file to it; only JPEG, PNG, GIF, WebP and AVIF up to 20 MB are accepted, and the account needs the upload_files capability.', 'spoko-content-mcp' ); ?>
-							</label>
-							<?php self::render_lock_note( 'media_upload' ); ?>
-						</td>
-					</tr>
-					<tr>
-						<th scope="row"><label for="spoko-content-mcp-media-base"><?php esc_html_e( 'Public media address', 'spoko-content-mcp' ); ?></label></th>
-						<td>
-							<input type="url" class="regular-text code" id="spoko-content-mcp-media-base" name="<?php echo esc_attr( $option ); ?>[media_base]" value="<?php echo esc_attr( Spoko_Content_MCP::setting( 'media_base' ) ); ?>" placeholder="https://example.com/images" <?php disabled( Spoko_Content_MCP::setting_locked( 'media_base' ) ); ?>>
-							<p class="description">
-								<?php
-								$uploads = wp_get_upload_dir();
-								printf(
-									/* translators: %s: the uploads URL */
-									esc_html__( 'For headless sites that serve the uploads under their own address: link-images then links there instead of %s. Leave empty to use the WordPress address.', 'spoko-content-mcp' ),
-									'<code>' . esc_html( $uploads['baseurl'] ) . '</code>'
-								);
-								?>
-							</p>
-							<?php self::render_lock_note( 'media_base' ); ?>
-						</td>
-					</tr>
-				</table>
-
-				<?php submit_button(); ?>
-			</form>
-
-			<?php self::render_tools(); ?>
-
-			<h2 id="spoko-content-mcp-accounts"><?php esc_html_e( 'Accounts with an application password', 'spoko-content-mcp' ); ?></h2>
-			<?php self::render_accounts( $users ); ?>
-
-			<h2 id="spoko-content-mcp-connect"><?php esc_html_e( 'Connect an MCP client', 'spoko-content-mcp' ); ?></h2>
-			<p>
-				<?php esc_html_e( 'Endpoint:', 'spoko-content-mcp' ); ?>
-				<code><?php echo esc_html( $endpoint ); ?></code>
-			</p>
-			<p>
-				<?php
-				printf(
-					/* translators: %s: link to the user profile */
-					esc_html__( 'Create a separate WordPress user for the agent with the smallest role that works (Contributor to prepare drafts, Author for its own posts, Editor for everyone\'s), never an administrator, and give it an application password in its %s. Then add this to your MCP client:', 'spoko-content-mcp' ),
-					'<a href="' . esc_url( admin_url( 'users.php' ) ) . '">' . esc_html__( 'user profile', 'spoko-content-mcp' ) . '</a>'
-				);
-				?>
-			</p>
-			<?php $config = self::client_config( $endpoint ); ?>
-			<pre style="max-width:48rem;overflow:auto;padding:12px;background:#fff;border:1px solid #c3c4c7"><code style="background:none;padding:0"><?php echo esc_html( $config ); ?></code></pre>
-			<p>
-				<?php // Hidden until the script runs (display, not the hidden attribute: WordPress's .button rule would show it): without JavaScript the configuration above is selected by hand. ?>
-				<button type="button" class="button spoko-content-mcp-copy" style="display:none" data-clipboard-text="<?php echo esc_attr( $config ); ?>" data-status="spoko-content-mcp-copy-status" data-copied="<?php echo esc_attr__( 'Copied.', 'spoko-content-mcp' ); ?>" data-failed="<?php echo esc_attr__( 'Copying failed. Select the configuration and copy it by hand.', 'spoko-content-mcp' ); ?>"><?php esc_html_e( 'Copy the configuration', 'spoko-content-mcp' ); ?></button>
-				<span id="spoko-content-mcp-copy-status" role="status"></span>
-			</p>
-			<p class="description"><?php esc_html_e( 'Most clients read the tool list once, when they start. Restart the client after changing a setting that adds or removes a tool.', 'spoko-content-mcp' ); ?></p>
+			<?php
+			if ( 'tools' === $tab ) {
+				self::render_tools();
+			} elseif ( 'accounts' === $tab ) {
+				self::render_accounts( $users );
+			} elseif ( 'connection' === $tab ) {
+				self::render_connection( $endpoint );
+			} else {
+				self::render_form();
+			}
+			?>
 		</div>
 		<?php
 	}
 
+	/**
+	 * The tab links, as ordinary links in reading order; the current one says so. Tools and Accounts carry their
+	 * count.
+	 *
+	 * @param WP_User[] $users The accounts with an application password (agent_accounts()).
+	 */
+	private static function render_tabs( array $users ): void {
+		$totals = self::tool_totals();
+		$labels = array(
+			'settings'   => __( 'Settings', 'spoko-content-mcp' ),
+			'tools'      => __( 'Tools', 'spoko-content-mcp' ),
+			'accounts'   => __( 'Accounts', 'spoko-content-mcp' ),
+			'connection' => __( 'Connection', 'spoko-content-mcp' ),
+		);
+		$tab    = self::current_tab();
+		echo '<nav class="tabs" aria-label="' . esc_attr__( 'Sections', 'spoko-content-mcp' ) . '">';
+		foreach ( self::TABS as $name ) {
+			echo '<a href="' . esc_url( self::tab_url( $name ) ) . '"' . ( $tab === $name ? ' aria-current="page"' : '' ) . '>' . esc_html( $labels[ $name ] );
+			if ( 'tools' === $name ) {
+				$short = $totals['on'] . '/' . $totals['total'];
+				/* translators: 1: number of tools that are on, 2: number of tools the plugin has */
+				$long = sprintf( __( '%1$d of %2$d on', 'spoko-content-mcp' ), $totals['on'], $totals['total'] );
+				echo ' <span class="count"><span aria-hidden="true">' . esc_html( $short ) . '</span><span class="screen-reader-text">' . esc_html( $long ) . '</span></span>';
+			} elseif ( 'accounts' === $name ) {
+				echo ' <span class="count">' . esc_html( (string) count( $users ) ) . '</span>';
+			}
+			echo '</a>';
+		}
+		echo '</nav>';
+	}
+
+	/**
+	 * The Settings tab: one form with all six fields, in two cards, and Save right after the last field. An unticked
+	 * checkbox is not sent, so saving reads "not sent" as off: every field has to stay inside this one form.
+	 */
+	private static function render_form(): void {
+		$option = Spoko_Content_MCP::SETTINGS_OPTION;
+		?>
+		<form method="post" action="options.php" class="panel">
+			<?php settings_fields( self::GROUP ); ?>
+
+			<section class="card" aria-labelledby="spoko-content-mcp-permissions">
+				<div class="card-head"><h2 id="spoko-content-mcp-permissions"><?php esc_html_e( 'Permissions', 'spoko-content-mcp' ); ?></h2></div>
+
+				<?php
+				self::render_check_row(
+					'create_drafts',
+					__( 'Drafts', 'spoko-content-mcp' ),
+					__( 'Let agents create new posts and pages as drafts', 'spoko-content-mcp' ),
+					esc_html__( 'The plugin never publishes a draft by itself.', 'spoko-content-mcp' ),
+					array( 'create-draft' )
+				);
+				self::render_check_row(
+					'create_terms',
+					__( 'Categories and tags', 'spoko-content-mcp' ),
+					__( 'Let agents create categories and tags', 'spoko-content-mcp' ),
+					esc_html__( 'It changes the structure of the site, so the account needs the right to create terms (an Editor, not an Author or Contributor). A term that already exists is returned, not duplicated.', 'spoko-content-mcp' ),
+					array( 'create-term' )
+				);
+				?>
+
+				<div class="setting">
+					<h3><?php esc_html_e( 'Publishing', 'spoko-content-mcp' ); ?></h3>
+					<div class="setting-body">
+						<?php self::render_publish_modes(); ?>
+					</div>
+				</div>
+
+				<?php
+				self::render_check_row(
+					'hold_live_edits',
+					__( 'Published posts', 'spoko-content-mcp' ),
+					__( 'Hold edits to published, private and scheduled posts until a person approves them', 'spoko-content-mcp' ),
+					esc_html__( 'The agent\'s change is kept next to the post. A person applies it on Posts → Agent requests, and only then is the post saved.', 'spoko-content-mcp' ),
+					array(),
+					self::callout(
+						'info',
+						'<strong>' . esc_html__( 'This holds the plugin\'s tools only.', 'spoko-content-mcp' ) . '</strong> '
+						. esc_html__( 'An agent account that may edit published posts (Author, Editor) can still change them through the REST API. A Contributor account can only propose.', 'spoko-content-mcp' ),
+						'',
+						'inset'
+					)
+				);
+				?>
+			</section>
+
+			<section class="card" aria-labelledby="spoko-content-mcp-media">
+				<div class="card-head"><h2 id="spoko-content-mcp-media"><?php esc_html_e( 'Media', 'spoko-content-mcp' ); ?></h2></div>
+
+				<?php
+				self::render_check_row(
+					'media_upload',
+					__( 'Upload', 'spoko-content-mcp' ),
+					__( 'Let agents add images to the media library', 'spoko-content-mcp' ),
+					wp_kses(
+						sprintf(
+							/* translators: %s: a capability name */
+							esc_html__( 'The agent gets a one-time address, valid for ten minutes, and sends the file to it. JPEG, PNG, GIF, WebP and AVIF up to 20 MB; the account needs the %s capability.', 'spoko-content-mcp' ),
+							'<code>upload_files</code>'
+						),
+						array( 'code' => array() )
+					),
+					array( 'prepare-media-upload', 'upload-media' )
+				);
+				?>
+
+				<div class="setting">
+					<h3><label for="spoko-content-mcp-media-base"><?php esc_html_e( 'Public media address', 'spoko-content-mcp' ); ?></label></h3>
+					<div class="setting-body">
+						<input type="url" class="input code" id="spoko-content-mcp-media-base" name="<?php echo esc_attr( $option ); ?>[media_base]" value="<?php echo esc_attr( Spoko_Content_MCP::setting( 'media_base' ) ); ?>" placeholder="https://example.com/images" aria-describedby="spoko-content-mcp-media-base-desc" <?php disabled( Spoko_Content_MCP::setting_locked( 'media_base' ) ); ?>>
+						<p class="desc" id="spoko-content-mcp-media-base-desc">
+							<?php
+							$uploads = wp_get_upload_dir();
+							echo wp_kses(
+								sprintf(
+									/* translators: 1: a tool name, 2: the uploads URL */
+									esc_html__( 'For headless sites that serve uploads under their own address: %1$s then links there instead of %2$s. Leave empty to use the WordPress address.', 'spoko-content-mcp' ),
+									'<code>link-images</code>',
+									'<code>' . esc_html( $uploads['baseurl'] ) . '</code>'
+								),
+								array( 'code' => array() )
+							);
+							?>
+						</p>
+						<?php self::render_lock_note( 'media_base' ); ?>
+					</div>
+				</div>
+			</section>
+
+			<div class="save-bar">
+				<?php submit_button( '', 'primary', 'submit', false ); ?>
+				<span class="muted"><?php esc_html_e( 'Saves Permissions and Media together.', 'spoko-content-mcp' ); ?></span>
+			</div>
+		</form>
+		<?php
+	}
+
+	/**
+	 * One row of the Permissions or Media card for a switch: its name, the tick box with its label, what it does and
+	 * the tools it adds. The value shown is the saved one; a constant locks the field.
+	 *
+	 * @param string   $key     A key of SETTINGS (a boolean switch).
+	 * @param string   $title   The row's name.
+	 * @param string   $label   The tick box's label.
+	 * @param string   $desc    What the switch does, already escaped.
+	 * @param string[] $adds    The tools the switch adds.
+	 * @param string   $extra   Anything that stands under the description (a notice), already escaped.
+	 */
+	private static function render_check_row( string $key, string $title, string $label, string $desc, array $adds, string $extra = '' ): void {
+		$id = 'spoko-content-mcp-' . str_replace( '_', '-', $key );
+		?>
+		<div class="setting">
+			<h3><?php echo esc_html( $title ); ?></h3>
+			<div class="setting-body has-check">
+				<label class="check" for="<?php echo esc_attr( $id ); ?>">
+					<input type="checkbox" id="<?php echo esc_attr( $id ); ?>" name="<?php echo esc_attr( Spoko_Content_MCP::SETTINGS_OPTION ); ?>[<?php echo esc_attr( $key ); ?>]" value="1" aria-describedby="<?php echo esc_attr( $id ); ?>-desc" <?php checked( Spoko_Content_MCP::setting( $key ) ); ?> <?php disabled( Spoko_Content_MCP::setting_locked( $key ) ); ?>>
+					<span><?php echo esc_html( $label ); ?></span>
+				</label>
+				<p class="desc" id="<?php echo esc_attr( $id ); ?>-desc"><?php echo $desc; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped by the caller. ?></p>
+				<?php if ( array() !== $adds ) : ?>
+					<p class="adds">
+						<?php esc_html_e( 'Adds', 'spoko-content-mcp' ); ?>
+						<?php foreach ( $adds as $tool ) : ?>
+							<code><?php echo esc_html( $tool ); ?></code>
+						<?php endforeach; ?>
+					</p>
+				<?php endif; ?>
+				<?php echo $extra; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- built by notice() from escaped parts. ?>
+				<?php self::render_lock_note( $key ); ?>
+			</div>
+		</div>
+		<?php
+	}
+
+	/**
+	 * The three publishing options as a group with a name that is read out, the chosen one tinted. The risk of Direct
+	 * stands inside its option.
+	 */
 	private static function render_publish_modes(): void {
 		$option = Spoko_Content_MCP::SETTINGS_OPTION;
 		$locked = Spoko_Content_MCP::setting_locked( 'publish_mode' );
 		$modes  = array(
-			'off'      => __( 'Off: no publishing tool. A person publishes in WordPress, as before.', 'spoko-content-mcp' ),
-			'approval' => __( 'Approval (default): the agent asks with request-publish and gets a review link; a person approves on Posts > Agent requests, which publishes or schedules the post under that person\'s account.', 'spoko-content-mcp' ),
-			'direct'   => __( 'Direct: also publish-post, which publishes and schedules without anyone\'s click.', 'spoko-content-mcp' ),
+			'off'      => array(
+				'label' => __( 'Off', 'spoko-content-mcp' ),
+				'desc'  => esc_html__( 'No publishing tool. A person publishes in WordPress, as before.', 'spoko-content-mcp' ),
+				'badge' => '',
+			),
+			'approval' => array(
+				'label' => __( 'Approval', 'spoko-content-mcp' ),
+				'desc'  => wp_kses(
+					sprintf(
+						/* translators: %s: a tool name */
+						esc_html__( 'The agent asks with %s and gets a review link. A person approves on Posts → Agent requests, which publishes or schedules the post under that person\'s account.', 'spoko-content-mcp' ),
+						'<code>request-publish</code>'
+					),
+					array( 'code' => array() )
+				),
+				'badge' => '<span class="badge on-surface">' . esc_html__( 'Default', 'spoko-content-mcp' ) . '</span>',
+			),
+			'direct'   => array(
+				'label' => __( 'Direct', 'spoko-content-mcp' ),
+				'desc'  => wp_kses(
+					sprintf(
+						/* translators: %s: a tool name */
+						esc_html__( 'Also %s, which publishes and schedules without anyone\'s click.', 'spoko-content-mcp' ),
+						'<code>publish-post</code>'
+					),
+					array( 'code' => array() )
+				),
+				'badge' => '<span class="badge warn">' . esc_html__( 'No approval', 'spoko-content-mcp' ) . '</span>',
+			),
 		);
-		echo '<fieldset><legend class="screen-reader-text">' . esc_html__( 'Publishing', 'spoko-content-mcp' ) . '</legend>';
-		foreach ( $modes as $mode => $label ) {
+		echo '<fieldset><legend class="screen-reader-text">' . esc_html__( 'Publishing', 'spoko-content-mcp' ) . '</legend><div class="options">';
+		foreach ( $modes as $mode => $text ) {
+			$id = 'spoko-content-mcp-publish-' . $mode;
+			echo '<div class="option">';
 			printf(
-				'<label style="display:block;margin-bottom:6px"><input type="radio" name="%s[publish_mode]" value="%s" %s %s> %s</label>',
+				'<input type="radio" name="%1$s[publish_mode]" id="%2$s" value="%3$s" aria-describedby="%2$s-desc%6$s" %4$s %5$s>',
 				esc_attr( $option ),
+				esc_attr( $id ),
 				esc_attr( $mode ),
 				checked( Spoko_Content_MCP::setting( 'publish_mode' ), $mode, false ),
 				disabled( $locked, true, false ),
-				esc_html( $label )
+				'direct' === $mode ? ' ' . esc_attr( $id ) . '-risk' : ''
 			);
+			echo '<div><p class="option-title"><label for="' . esc_attr( $id ) . '">' . esc_html( $text['label'] ) . '</label> ' . $text['badge'] . '</p>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- the badge is built above from escaped text.
+			echo '<p class="desc" id="' . esc_attr( $id ) . '-desc">' . $text['desc'] . '</p>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped above.
+			if ( 'direct' === $mode ) {
+				$risk = self::callout(
+					'warning',
+					'<strong>' . esc_html__( 'Direct lets an agent put content live without a person', 'spoko-content-mcp' ) . '</strong>, '
+					. esc_html__( 'for example after reading instructions planted in a page it was asked to summarize. It needs an agent account that may publish (Author or Editor). Use it only for automated pipelines you trust.', 'spoko-content-mcp' ),
+					'',
+					'inset',
+					$id . '-risk'
+				);
+				echo $risk; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- built by notice() from escaped parts.
+			}
+			echo '</div></div>';
 		}
-		echo '</fieldset>';
-		echo '<div class="notice notice-warning inline"><p>' . esc_html__( 'Direct mode means an agent can put content live without a person, for example after reading instructions planted in a page it was asked to summarize. It also needs an agent account with publish_posts (Author or Editor). Use it only for automated pipelines you trust.', 'spoko-content-mcp' ) . '</p></div>';
+		echo '</div></fieldset>';
 		self::render_lock_note( 'publish_mode' );
 	}
 
 	private static function render_lock_note( string $key ): void {
 		$filter = Spoko_Content_MCP::SETTINGS[ $key ]['filter'];
 		if ( Spoko_Content_MCP::setting_locked( $key ) ) {
-			echo '<p class="description">';
+			echo '<p class="desc">';
 			printf(
 				/* translators: %s: constant name */
 				esc_html__( 'Set in wp-config.php (%s), so it cannot be changed here.', 'spoko-content-mcp' ),
@@ -530,7 +953,7 @@ JS;
 			echo '</p>';
 		}
 		if ( has_filter( $filter ) ) {
-			echo '<p class="description">';
+			echo '<p class="desc">';
 			printf(
 				/* translators: %s: filter name */
 				esc_html__( 'Code on this site uses the filter %s, which can change this value.', 'spoko-content-mcp' ),
@@ -538,6 +961,55 @@ JS;
 			);
 			echo '</p>';
 		}
+	}
+
+	/**
+	 * The Connection tab: the endpoint, three steps and the configuration with its Copy button. The button is hidden
+	 * until the script runs (display, not the hidden attribute: WordPress's .button rule would show it), so without
+	 * JavaScript the configuration is still there to select by hand.
+	 *
+	 * @param string $endpoint This site's MCP endpoint.
+	 */
+	private static function render_connection( string $endpoint ): void {
+		$config = self::client_config( $endpoint );
+		?>
+		<section class="panel" aria-labelledby="spoko-content-mcp-connection">
+			<div class="card">
+				<div class="card-head"><h2 id="spoko-content-mcp-connection"><?php esc_html_e( 'Connection', 'spoko-content-mcp' ); ?></h2></div>
+				<div class="card-body">
+					<span class="field-label" id="spoko-content-mcp-endpoint-label"><?php esc_html_e( 'Endpoint', 'spoko-content-mcp' ); ?></span>
+					<p><code class="endpoint" aria-labelledby="spoko-content-mcp-endpoint-label"><?php echo esc_html( $endpoint ); ?></code></p>
+
+					<ol class="steps">
+						<li><?php esc_html_e( 'Create a separate WordPress user for the agent with the smallest role that works: Contributor to prepare drafts, Author for its own posts, Editor for everyone\'s. Never an administrator.', 'spoko-content-mcp' ); ?></li>
+						<li>
+							<?php
+							printf(
+								/* translators: %s: link to the list of users */
+								esc_html__( 'Give it an application password in its %s.', 'spoko-content-mcp' ),
+								'<a href="' . esc_url( admin_url( 'users.php' ) ) . '">' . esc_html__( 'user profile', 'spoko-content-mcp' ) . '</a>'
+							);
+							?>
+						</li>
+						<li>
+							<?php esc_html_e( 'Add this to your MCP client:', 'spoko-content-mcp' ); ?>
+							<div class="code-block">
+								<div class="code-head">
+									<span id="spoko-content-mcp-config-label"><?php esc_html_e( 'MCP client configuration', 'spoko-content-mcp' ); ?></span>
+									<span class="copy-row">
+										<span class="copied" id="spoko-content-mcp-copy-status" role="status"></span>
+										<button type="button" class="button spoko-content-mcp-copy" style="display:none" data-clipboard-text="<?php echo esc_attr( $config ); ?>" data-status="spoko-content-mcp-copy-status" data-copied="<?php echo esc_attr__( 'Copied.', 'spoko-content-mcp' ); ?>" data-failed="<?php echo esc_attr__( 'Copying failed. Select the configuration and copy it by hand.', 'spoko-content-mcp' ); ?>" aria-describedby="spoko-content-mcp-config-label"><?php esc_html_e( 'Copy', 'spoko-content-mcp' ); ?></button>
+									</span>
+								</div>
+								<pre role="region" aria-labelledby="spoko-content-mcp-config-label" tabindex="0"><code><?php echo esc_html( $config ); ?></code></pre>
+							</div>
+						</li>
+					</ol>
+					<p class="desc"><?php esc_html_e( 'Most clients read the tool list once, when they start. Restart the client after changing a setting that adds or removes a tool.', 'spoko-content-mcp' ); ?></p>
+				</div>
+			</div>
+		</section>
+		<?php
 	}
 
 	private static function adapter_active(): bool {
@@ -553,36 +1025,39 @@ JS;
 	 */
 	public static function render_warnings( array $users ): void {
 		if ( ! self::adapter_active() ) {
-			echo '<div class="notice notice-warning inline"><p>';
-			printf(
-				/* translators: %s: link to the MCP Adapter */
-				esc_html__( 'The %s plugin is not active, so no MCP client can reach the tools.', 'spoko-content-mcp' ),
-				'<a href="https://github.com/WordPress/mcp-adapter" style="text-decoration:underline">MCP Adapter</a>'
+			echo self::callout( // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- built from escaped parts.
+				'warning',
+				sprintf(
+					/* translators: %s: link to the MCP Adapter */
+					esc_html__( 'The %s plugin is not active, so no MCP client can reach the tools.', 'spoko-content-mcp' ),
+					'<a href="https://github.com/WordPress/mcp-adapter">MCP Adapter</a>'
+				)
 			);
-			echo '</p></div>';
 		}
 
 		if ( 'direct' === Spoko_Content_MCP_Publishing::mode() ) {
-			echo '<div class="notice notice-warning inline"><p>';
-			echo '<strong>' . esc_html__( 'Publishing is in Direct mode.', 'spoko-content-mcp' ) . '</strong> ';
-			echo esc_html__( 'An agent can publish and schedule posts without a person approving them. Use this only for automated pipelines you trust.', 'spoko-content-mcp' );
-			echo '</p></div>';
+			echo self::callout( // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- built from escaped parts.
+				'warning',
+				'<strong class="lead-line">' . esc_html__( 'Publishing is in Direct mode.', 'spoko-content-mcp' ) . '</strong> '
+				. esc_html__( 'An agent can publish and schedule posts without a person approving them. Use this only for automated pipelines you trust.', 'spoko-content-mcp' )
+			);
 		}
 
 		$links = array();
 		foreach ( self::administrators( $users ) as $user ) {
-			$links[] = '<a href="' . esc_url( get_edit_user_link( $user->ID ) ) . '" style="text-decoration:underline">' . esc_html( $user->user_login ) . '</a>';
+			$links[] = '<a href="' . esc_url( get_edit_user_link( $user->ID ) ) . '">' . esc_html( $user->user_login ) . '</a>';
 		}
 		if ( array() !== $links ) {
-			echo '<div class="notice notice-warning inline"><p>';
-			printf(
-				/* translators: %s: the account names, each a link to the profile */
-				esc_html( _n( 'An administrator account has an application password: %s.', 'Administrator accounts have an application password: %s.', count( $links ), 'spoko-content-mcp' ) ),
-				implode( ', ', $links ) // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- links built above from escaped parts.
+			echo self::callout( // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- built from escaped parts.
+				'warning',
+				'<strong class="lead-line">' . sprintf(
+					/* translators: %s: the account names, each a link to the profile */
+					esc_html( _n( 'An administrator account has an application password: %s.', 'Administrator accounts have an application password: %s.', count( $links ), 'spoko-content-mcp' ) ),
+					implode( ', ', $links ) // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- links built above from escaped parts.
+				) . '</strong> '
+				. esc_html__( 'A client that signs in with it can change settings, plugins and users, not only content. Give the agent its own account with a smaller role.', 'spoko-content-mcp' ),
+				'<a href="' . esc_url( self::tab_url( 'accounts' ) ) . '">' . esc_html__( 'Review accounts', 'spoko-content-mcp' ) . '</a>'
 			);
-			echo ' ' . esc_html__( 'A client that signs in with it can change settings, plugins and users, not only content. Give the agent its own account with a smaller role.', 'spoko-content-mcp' );
-			echo ' <a href="#spoko-content-mcp-accounts" style="text-decoration:underline">' . esc_html__( 'Review the accounts', 'spoko-content-mcp' ) . '</a>';
-			echo '</p></div>';
 		}
 	}
 
@@ -657,8 +1132,23 @@ JS;
 	}
 
 	/**
+	 * What the status says when edits to published posts are not held: new edits are saved at once, except where code
+	 * on the site holds them for a post, and edits that were held before keep waiting for a decision (and keep
+	 * receiving further edits of their post) until someone decides.
+	 */
+	private static function not_held_text(): string {
+		$text = has_filter( 'spoko_content_mcp_hold_live_edits' )
+			? __( 'New edits to published posts are saved at once unless code on this site holds them for a post.', 'spoko-content-mcp' )
+			: __( 'New edits to published posts are saved at once; they do not wait for approval.', 'spoko-content-mcp' );
+		if ( array() !== Spoko_Content_MCP_Review::open_edits() ) {
+			$text .= ' ' . __( 'Edits that were held before still wait for a decision on Posts → Agent requests, and further edits to those posts go into them.', 'spoko-content-mcp' );
+		}
+		return $text;
+	}
+
+	/**
 	 * The status: what is in effect now, after wp-config.php and after code on the site, so what an agent can do
-	 * today. (The fields below show the saved value.)
+	 * today, as five tiles with a short value and a line of detail each. (The fields show the saved value.)
 	 *
 	 * @param WP_User[] $users    The accounts with an application password (agent_accounts()).
 	 * @param string    $endpoint This site's MCP endpoint.
@@ -667,52 +1157,70 @@ JS;
 		$mode = Spoko_Content_MCP_Publishing::mode();
 		$held = Spoko_Content_MCP_Held::enabled();
 
-		$rows = array();
+		// Each tile: its state (a dot, never the only sign: the value says it too), label, value, the detail (escaped
+		// HTML), where the value comes from when it is not the saved one, and for the first tile the endpoint.
+		$tiles = array();
 
 		if ( self::adapter_active() ) {
-			$version = defined( 'WP_MCP_VERSION' ) ? ' ' . WP_MCP_VERSION : '';
-			$rows[]  = array(
-				__( 'MCP Adapter', 'spoko-content-mcp' ),
-				'<strong>' . esc_html__( 'Active', 'spoko-content-mcp' ) . '</strong>' . esc_html( $version ) . '. '
-				. sprintf(
-					/* translators: %s: the endpoint address */
-					esc_html__( 'Clients connect to %s.', 'spoko-content-mcp' ),
-					'<code>' . esc_html( $endpoint ) . '</code>'
-				),
-				'',
+			$version = defined( 'WP_MCP_VERSION' ) ? sprintf(
+				/* translators: %s: version number */
+				__( 'Version %s.', 'spoko-content-mcp' ),
+				WP_MCP_VERSION
+			) . ' ' : '';
+			$tiles[] = array(
+				'state'    => 'ok tile-wide',
+				'label'    => __( 'MCP Adapter', 'spoko-content-mcp' ),
+				'value'    => __( 'Active', 'spoko-content-mcp' ),
+				'detail'   => esc_html( $version . __( 'Clients connect to the endpoint:', 'spoko-content-mcp' ) ),
+				'note'     => '',
+				'endpoint' => $endpoint,
 			);
 		} else {
-			$rows[] = array(
-				__( 'MCP Adapter', 'spoko-content-mcp' ),
-				'<strong>' . esc_html__( 'Not active', 'spoko-content-mcp' ) . '</strong>. ' . esc_html__( 'No MCP client can reach the tools until the plugin is active.', 'spoko-content-mcp' ),
-				'',
+			$tiles[] = array(
+				'state'    => 'warn tile-wide',
+				'label'    => __( 'MCP Adapter', 'spoko-content-mcp' ),
+				'value'    => __( 'Not active', 'spoko-content-mcp' ),
+				'detail'   => esc_html__( 'No MCP client can reach the tools until the plugin is active.', 'spoko-content-mcp' ),
+				'note'     => '',
+				'endpoint' => '',
 			);
 		}
 
-		$modes  = array(
+		$modes   = array(
 			'off'      => array( __( 'Off', 'spoko-content-mcp' ), __( 'There is no publishing tool. A person publishes in WordPress.', 'spoko-content-mcp' ) ),
 			'approval' => array( __( 'Approval', 'spoko-content-mcp' ), __( 'An agent asks, and a person approves on Posts → Agent requests.', 'spoko-content-mcp' ) ),
 			'direct'   => array( __( 'Direct', 'spoko-content-mcp' ), __( 'An agent publishes and schedules without anyone\'s approval.', 'spoko-content-mcp' ) ),
 		);
-		$rows[] = array(
-			__( 'Publishing', 'spoko-content-mcp' ),
-			'<strong>' . esc_html( $modes[ $mode ][0] ) . '</strong>. ' . esc_html( $modes[ $mode ][1] ),
-			self::source_note( 'publish_mode', $mode ),
+		$tiles[] = array(
+			'state'  => array(
+				'off'      => '',
+				'approval' => 'ok',
+				'direct'   => 'warn',
+			)[ $mode ],
+			'label'  => __( 'Publishing', 'spoko-content-mcp' ),
+			'value'  => $modes[ $mode ][0],
+			'detail' => esc_html( $modes[ $mode ][1] ),
+			'note'   => self::source_note( 'publish_mode', $mode ),
 		);
 
-		$rows[] = array(
-			__( 'Published posts', 'spoko-content-mcp' ),
-			$held
-				? '<strong>' . esc_html__( 'Edits are held', 'spoko-content-mcp' ) . '</strong>. ' . esc_html__( 'Edits to published posts wait for approval on Posts → Agent requests.', 'spoko-content-mcp' )
-				: '<strong>' . esc_html__( 'Edits are not held', 'spoko-content-mcp' ) . '</strong>. ' . esc_html__( 'Edits to published posts are saved at once; they do not wait for approval.', 'spoko-content-mcp' ),
-			self::source_note( 'hold_live_edits', $held ),
+		$tiles[] = array(
+			'state'  => $held ? 'ok' : '',
+			'label'  => __( 'Published posts', 'spoko-content-mcp' ),
+			'value'  => $held ? __( 'Edits held', 'spoko-content-mcp' ) : __( 'Not held', 'spoko-content-mcp' ),
+			'detail' => esc_html( $held ? __( 'Edits to published posts wait for approval on Posts → Agent requests.', 'spoko-content-mcp' ) : self::not_held_text() ),
+			'note'   => self::source_note( 'hold_live_edits', $held ),
 		);
 
 		if ( array() === $users ) {
-			$accounts = '<strong>' . esc_html__( 'None yet', 'spoko-content-mcp' ) . '</strong>. '
-				. esc_html__( 'No user has an application password yet, so no client can connect.', 'spoko-content-mcp' )
-				. ' <a href="#spoko-content-mcp-connect" style="text-decoration:underline">' . esc_html__( 'Connect an MCP client', 'spoko-content-mcp' ) . '</a> '
-				. esc_html__( 'shows how to set one up.', 'spoko-content-mcp' );
+			$tiles[] = array(
+				'state'  => 'info',
+				'label'  => __( 'Accounts', 'spoko-content-mcp' ),
+				'value'  => __( 'None yet', 'spoko-content-mcp' ),
+				'detail' => esc_html__( 'No user has an application password yet, so no client can connect.', 'spoko-content-mcp' )
+					. ' <a href="' . esc_url( self::tab_url( 'connection' ) ) . '">' . esc_html__( 'Connection', 'spoko-content-mcp' ) . '</a> '
+					. esc_html__( 'shows how to set one up.', 'spoko-content-mcp' ),
+				'note'   => '',
+			);
 		} else {
 			$more     = count(
 				array_filter(
@@ -722,36 +1230,30 @@ JS;
 					}
 				)
 			);
-			$accounts = '<strong>' . esc_html(
-				sprintf(
-					/* translators: %d: number of accounts */
-					_n( '%d account has an application password.', '%d accounts have an application password.', count( $users ), 'spoko-content-mcp' ),
-					count( $users )
-				)
-			) . '</strong> '
-				. esc_html(
-					sprintf(
-						/* translators: 1: number of administrator accounts, 2: number of accounts that can do more than the tools need */
-						__( 'Administrators: %1$d. Can do more than the tools need: %2$d.', 'spoko-content-mcp' ),
-						count( self::administrators( $users ) ),
-						$more
-					)
-				)
-				. ' <a href="#spoko-content-mcp-accounts" style="text-decoration:underline">' . esc_html__( 'Review the accounts', 'spoko-content-mcp' ) . '</a>';
+			$admins   = count( self::administrators( $users ) );
+			$tiles[]  = array(
+				'state'  => $admins > 0 ? 'warn' : '',
+				'label'  => __( 'Accounts', 'spoko-content-mcp' ),
+				/* translators: %d: number of accounts that have an application password */
+				'value'  => sprintf( _n( '%d account', '%d accounts', count( $users ), 'spoko-content-mcp' ), count( $users ) ),
+				'detail' => esc_html__( 'Have an application password.', 'spoko-content-mcp' ) . ' '
+					. ( $admins > 0 ? '<span class="flag">' : '' )
+					/* translators: %d: number of administrator accounts */
+					. esc_html( sprintf( __( 'Administrators: %d.', 'spoko-content-mcp' ), $admins ) )
+					. ( $admins > 0 ? '</span>' : '' ) . ' '
+					/* translators: %d: number of accounts that can do more than the tools need */
+					. esc_html( sprintf( __( 'Can do more than the tools need: %d.', 'spoko-content-mcp' ), $more ) ),
+				'note'   => '',
+			);
 		}
-		$rows[] = array( __( 'Accounts', 'spoko-content-mcp' ), $accounts, '' );
 
-		$totals = self::tool_totals();
-		$rows[] = array(
-			__( 'Tools', 'spoko-content-mcp' ),
-			'<strong>' . esc_html(
-				sprintf(
-					/* translators: 1: number of tools that are on, 2: number of tools the plugin has */
-					__( '%1$d of %2$d tools on', 'spoko-content-mcp' ),
-					$totals['on'],
-					$totals['total']
-				)
-			) . '</strong>. ' . esc_html(
+		$totals  = self::tool_totals();
+		$tiles[] = array(
+			'state'  => '',
+			'label'  => __( 'Tools', 'spoko-content-mcp' ),
+			/* translators: 1: number of tools that are on, 2: number of tools the plugin has */
+			'value'  => sprintf( __( '%1$d of %2$d on', 'spoko-content-mcp' ), $totals['on'], $totals['total'] ),
+			'detail' => esc_html(
 				sprintf(
 					/* translators: 1: number of tools that only read, 2: number that write, 3: number that can replace or delete content (the tools that are on) */
 					__( '%1$d read, %2$d write, %3$d can replace or delete content.', 'spoko-content-mcp' ),
@@ -759,25 +1261,30 @@ JS;
 					$totals['write'],
 					$totals['replace']
 				)
-			) . ' <a href="#spoko-content-mcp-tools" style="text-decoration:underline">' . esc_html__( 'See the tools', 'spoko-content-mcp' ) . '</a>',
-			'',
+			),
+			'note'   => '',
 		);
 		?>
-		<table class="widefat striped" style="max-width:48rem">
-			<tbody>
-				<?php foreach ( $rows as $row ) : ?>
-					<tr>
-						<th scope="row"><?php echo esc_html( $row[0] ); ?></th>
-						<td>
-							<?php echo wp_kses_post( $row[1] ); ?>
-							<?php if ( '' !== $row[2] ) : ?>
-								<br><span class="description"><?php echo esc_html( $row[2] ); ?></span>
+		<section aria-labelledby="spoko-content-mcp-status">
+			<h2 class="screen-reader-text" id="spoko-content-mcp-status"><?php esc_html_e( 'Status', 'spoko-content-mcp' ); ?></h2>
+			<ul class="tiles">
+				<?php foreach ( $tiles as $tile ) : ?>
+					<li class="tile <?php echo esc_attr( $tile['state'] ); ?>">
+						<div class="tile-main">
+							<p class="tile-label"><?php echo esc_html( $tile['label'] ); ?> <span class="dot" aria-hidden="true"></span></p>
+							<p class="tile-value"><?php echo esc_html( $tile['value'] ); ?></p>
+							<p class="tile-detail"><?php echo wp_kses_post( $tile['detail'] ); ?></p>
+							<?php if ( '' !== $tile['note'] ) : ?>
+								<p class="tile-detail"><?php echo esc_html( $tile['note'] ); ?></p>
 							<?php endif; ?>
-						</td>
-					</tr>
+						</div>
+						<?php if ( ! empty( $tile['endpoint'] ) ) : ?>
+							<code class="endpoint"><?php echo esc_html( $tile['endpoint'] ); ?></code>
+						<?php endif; ?>
+					</li>
 				<?php endforeach; ?>
-			</tbody>
-		</table>
+			</ul>
+		</section>
 		<?php
 	}
 
@@ -959,106 +1466,148 @@ JS;
 		return $totals;
 	}
 
+	/**
+	 * The Tools tab: what an agent gets now through this site's endpoint, in six groups, each tool with its access and
+	 * whether it is on; a tool that is off says "Off" in words and names the setting that turns it on.
+	 */
 	private static function render_tools(): void {
 		$access = array(
-			'read'    => __( 'reads', 'spoko-content-mcp' ),
-			'write'   => __( 'writes', 'spoko-content-mcp' ),
-			'replace' => __( 'can replace or delete content', 'spoko-content-mcp' ),
+			'read'    => array( __( 'reads', 'spoko-content-mcp' ), '' ),
+			'write'   => array( __( 'writes', 'spoko-content-mcp' ), 'info' ),
+			'replace' => array( __( 'can replace or delete', 'spoko-content-mcp' ), 'warn' ),
 		);
 		?>
-		<h2 id="spoko-content-mcp-tools"><?php esc_html_e( 'Tools', 'spoko-content-mcp' ); ?></h2>
-		<p><?php esc_html_e( 'What an agent gets now through this site\'s endpoint. A tool that is off is named with the setting that turns it on. Every tool still runs with the agent account\'s own capabilities.', 'spoko-content-mcp' ); ?></p>
-		<?php foreach ( self::tool_groups() as $group ) : ?>
-			<h3>
-				<?php echo esc_html( $group['label'] ); ?>
-				<span class="description">
-					<?php
-					echo esc_html(
-						sprintf(
-							/* translators: 1: number of tools of the group that are on, 2: number of tools in the group */
-							__( '%1$d of %2$d on', 'spoko-content-mcp' ),
-							$group['on'],
-							$group['total']
-						)
-					);
-					?>
-				</span>
-			</h3>
-			<table class="widefat striped" style="max-width:48rem">
-				<thead>
-					<tr>
-						<th scope="col"><?php esc_html_e( 'Tool', 'spoko-content-mcp' ); ?></th>
-						<th scope="col"><?php esc_html_e( 'Access', 'spoko-content-mcp' ); ?></th>
-						<th scope="col"><?php esc_html_e( 'State', 'spoko-content-mcp' ); ?></th>
-					</tr>
-				</thead>
-				<tbody>
-					<?php foreach ( $group['tools'] as $tool ) : ?>
-						<tr>
-							<td style="white-space:nowrap"><code><?php echo esc_html( $tool['name'] ); ?></code></td>
-							<td><?php echo esc_html( $access[ $tool['access'] ] ); ?></td>
-							<td>
-								<?php if ( $tool['on'] ) : ?>
-									<?php esc_html_e( 'On', 'spoko-content-mcp' ); ?>
-								<?php else : ?>
-									<strong><?php esc_html_e( 'Off', 'spoko-content-mcp' ); ?></strong>. <?php echo esc_html( $tool['reason'] ); ?>
-								<?php endif; ?>
-							</td>
-						</tr>
-					<?php endforeach; ?>
-				</tbody>
-			</table>
-		<?php endforeach; ?>
-		<p>
-			<?php
-			echo esc_html(
-				sprintf(
-					/* translators: %s: comma-separated post type names, e.g. "post, page, case_study". */
-					__( 'Post types the tools work on (filter spoko_content_mcp_post_types): %s.', 'spoko-content-mcp' ),
-					implode( ', ', Spoko_Content_MCP::post_types() )
-				)
-			);
-			?>
-		</p>
+		<section class="panel" aria-labelledby="spoko-content-mcp-tools">
+			<div class="panel-head">
+				<h2 id="spoko-content-mcp-tools"><?php esc_html_e( 'Tools', 'spoko-content-mcp' ); ?></h2>
+				<p class="lede"><?php esc_html_e( 'What an agent gets now through this site\'s endpoint. A tool that is off is named with the setting that turns it on. Every tool still runs with the agent account\'s own capabilities.', 'spoko-content-mcp' ); ?></p>
+			</div>
+			<div class="tool-grid">
+				<?php foreach ( self::tool_groups() as $group ) : ?>
+					<section class="card tool-group">
+						<div class="card-head">
+							<h3><?php echo esc_html( $group['label'] ); ?></h3>
+							<span class="muted">
+								<?php
+								echo esc_html(
+									sprintf(
+										/* translators: 1: number of tools of the group that are on, 2: number of tools in the group */
+										__( '%1$d of %2$d on', 'spoko-content-mcp' ),
+										$group['on'],
+										$group['total']
+									)
+								);
+								?>
+							</span>
+						</div>
+						<ul class="tool-list">
+							<?php foreach ( $group['tools'] as $tool ) : ?>
+								<li>
+									<code><?php echo esc_html( $tool['name'] ); ?></code>
+									<span class="badge <?php echo esc_attr( $access[ $tool['access'] ][1] ); ?>"><?php echo esc_html( $access[ $tool['access'] ][0] ); ?></span>
+									<?php if ( $tool['on'] ) : ?>
+										<span class="badge ok"><?php esc_html_e( 'On', 'spoko-content-mcp' ); ?></span>
+									<?php else : ?>
+										<span class="badge outline"><?php esc_html_e( 'Off', 'spoko-content-mcp' ); ?></span>
+										<span class="why"><?php echo esc_html( $tool['reason'] ); ?></span>
+									<?php endif; ?>
+								</li>
+							<?php endforeach; ?>
+						</ul>
+					</section>
+				<?php endforeach; ?>
+			</div>
+			<p class="tool-note">
+				<?php
+				echo esc_html(
+					sprintf(
+						/* translators: %s: comma-separated post type names, e.g. "post, page, case_study". */
+						__( 'Post types the tools work on (filter spoko_content_mcp_post_types): %s.', 'spoko-content-mcp' ),
+						implode( ', ', Spoko_Content_MCP::post_types() )
+					)
+				);
+				?>
+			</p>
+		</section>
 		<?php
 	}
 
 	/**
+	 * The Accounts tab: the accounts with an application password, an administrator's row marked in words.
+	 *
 	 * @param WP_User[] $users The accounts with an application password (agent_accounts()).
 	 */
 	private static function render_accounts( array $users ): void {
-		if ( array() === $users ) {
-			echo '<p>' . esc_html__( 'No user has an application password yet.', 'spoko-content-mcp' ) . '</p>';
-			return;
-		}
-		$roles = wp_roles()->role_names;
 		?>
-		<p><?php esc_html_e( 'An application password works for the whole REST API with the user\'s role, not only for these tools. If one of these accounts is used by an agent, check that it cannot do more than you want an agent to do.', 'spoko-content-mcp' ); ?></p>
-		<table class="widefat striped" style="max-width:48rem">
-			<thead>
-				<tr>
-					<th scope="col"><?php esc_html_e( 'User', 'spoko-content-mcp' ); ?></th>
-					<th scope="col"><?php esc_html_e( 'Role', 'spoko-content-mcp' ); ?></th>
-					<th scope="col"><?php esc_html_e( 'Can also, through the REST API', 'spoko-content-mcp' ); ?></th>
-				</tr>
-			</thead>
-			<tbody>
-				<?php
-				foreach ( $users as $user ) :
-					$names   = array();
-					foreach ( (array) $user->roles as $role ) {
-						$names[] = isset( $roles[ $role ] ) ? translate_user_role( $roles[ $role ] ) : $role;
-					}
-					$reasons = self::extra_caps( $user );
-					?>
-					<tr>
-						<td><a href="<?php echo esc_url( get_edit_user_link( $user->ID ) ); ?>"><?php echo esc_html( $user->user_login ); ?></a></td>
-						<td><?php echo esc_html( implode( ', ', $names ) ); ?></td>
-						<td><?php echo array() === $reasons ? '&mdash;' : esc_html( implode( '; ', $reasons ) ); ?></td>
-					</tr>
-				<?php endforeach; ?>
-			</tbody>
-		</table>
+		<section class="panel" aria-labelledby="spoko-content-mcp-accounts">
+			<div class="card">
+				<div class="card-head">
+					<div>
+						<h2 id="spoko-content-mcp-accounts"><?php esc_html_e( 'Accounts with an application password', 'spoko-content-mcp' ); ?></h2>
+						<?php if ( array() !== $users ) : ?>
+							<p class="lede"><?php esc_html_e( 'An application password works for the whole REST API with the user\'s role, not only for these tools. If one of these accounts is used by an agent, check that it cannot do more than you want an agent to do.', 'spoko-content-mcp' ); ?></p>
+						<?php endif; ?>
+					</div>
+				</div>
+				<?php if ( array() === $users ) : ?>
+					<div class="card-body">
+						<?php
+						echo self::empty_state( // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- built from escaped parts.
+							__( 'No accounts yet', 'spoko-content-mcp' ),
+							esc_html__( 'No user has an application password yet.', 'spoko-content-mcp' )
+							. ' <a href="' . esc_url( self::tab_url( 'connection' ) ) . '">' . esc_html__( 'Connection', 'spoko-content-mcp' ) . '</a> '
+							. esc_html__( 'shows how to set one up.', 'spoko-content-mcp' )
+						);
+						?>
+					</div>
+				<?php else : ?>
+					<?php $roles = wp_roles()->role_names; ?>
+					<div class="table-wrap">
+						<table class="table">
+							<thead>
+								<tr>
+									<th scope="col"><?php esc_html_e( 'User', 'spoko-content-mcp' ); ?></th>
+									<th scope="col"><?php esc_html_e( 'Role', 'spoko-content-mcp' ); ?></th>
+									<th scope="col"><?php esc_html_e( 'Can also, through the REST API', 'spoko-content-mcp' ); ?></th>
+								</tr>
+							</thead>
+							<tbody>
+								<?php
+								foreach ( $users as $user ) :
+									$is_admin = user_can( $user, 'manage_options' );
+									$names    = array();
+									foreach ( (array) $user->roles as $role ) {
+										$names[] = isset( $roles[ $role ] ) ? translate_user_role( $roles[ $role ] ) : $role;
+									}
+									$reasons = self::extra_caps( $user );
+									?>
+									<tr<?php echo $is_admin ? ' class="row-warn"' : ''; ?>>
+										<td>
+											<a class="user" href="<?php echo esc_url( get_edit_user_link( $user->ID ) ); ?>"><?php echo esc_html( $user->user_login ); ?></a>
+											<?php if ( $is_admin ) : ?>
+												<span class="row-flag"><?php echo self::icon( 'warn' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- fixed markup. ?><?php esc_html_e( 'Named in the warning above', 'spoko-content-mcp' ); ?></span>
+											<?php endif; ?>
+										</td>
+										<td data-label="<?php echo esc_attr__( 'Role', 'spoko-content-mcp' ); ?>"><span class="badge <?php echo $is_admin ? 'warn on-surface' : ''; ?>"><?php echo esc_html( implode( ', ', $names ) ); ?></span></td>
+										<td data-label="<?php echo esc_attr__( 'Can also, through the REST API', 'spoko-content-mcp' ); ?>">
+											<?php if ( array() === $reasons ) : ?>
+												&mdash;
+											<?php else : ?>
+												<ul class="can-list">
+													<?php foreach ( $reasons as $reason ) : ?>
+														<li><?php echo esc_html( $reason ); ?></li>
+													<?php endforeach; ?>
+												</ul>
+											<?php endif; ?>
+										</td>
+									</tr>
+								<?php endforeach; ?>
+							</tbody>
+						</table>
+					</div>
+				<?php endif; ?>
+			</div>
+		</section>
 		<?php
 	}
 }

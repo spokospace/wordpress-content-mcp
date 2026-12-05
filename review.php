@@ -45,8 +45,16 @@ final class Spoko_Content_MCP_Review {
 		'live_changed'   => array( 'warning', 'The published post changed after the agent started this edit. Tick the box to replace those changes, or send the edit back.' ),
 	);
 
+	/**
+	 * Hook suffix of the page (what add_submenu_page() returned), to load the plugin's style rules there only.
+	 *
+	 * @var string
+	 */
+	private static $hook = '';
+
 	public static function init(): void {
 		add_action( 'admin_menu', array( __CLASS__, 'menu' ) );
+		add_action( 'admin_enqueue_scripts', array( __CLASS__, 'enqueue' ) );
 		add_action( 'admin_post_' . self::ACTION, array( __CLASS__, 'handle_post' ) );
 		add_filter( 'post_row_actions', array( __CLASS__, 'row_action' ), 10, 2 );
 		add_filter( 'page_row_actions', array( __CLASS__, 'row_action' ), 10, 2 );
@@ -61,7 +69,8 @@ final class Spoko_Content_MCP_Review {
 		if ( $count ) {
 			$label .= sprintf( ' <span class="awaiting-mod count-%1$d"><span class="pending-count">%1$d</span></span>', $count );
 		}
-		add_submenu_page( 'edit.php', __( 'Agent requests', 'spoko-content-mcp' ), $label, 'publish_posts', Spoko_Content_MCP_Publishing::REVIEW_PAGE, array( __CLASS__, 'render' ) );
+		$hook = add_submenu_page( 'edit.php', __( 'Agent requests', 'spoko-content-mcp' ), $label, 'publish_posts', Spoko_Content_MCP_Publishing::REVIEW_PAGE, array( __CLASS__, 'render' ) );
+		self::$hook = is_string( $hook ) ? $hook : '';
 	}
 
 	/**
@@ -217,66 +226,140 @@ final class Spoko_Content_MCP_Review {
 		$post_id = isset( $_GET['post'] ) ? absint( $_GET['post'] ) : 0;
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- a read-only view.
 		$kind = isset( $_GET['kind'] ) ? sanitize_key( $_GET['kind'] ) : '';
-		echo '<div class="wrap">';
-		if ( $post_id && 'edit' === $kind ) {
-			self::render_held_review( $post_id );
-		} elseif ( $post_id ) {
-			self::render_review( $post_id );
-		} else {
+		if ( ! $post_id ) {
+			// The list has the plugin's look (its wrapper class); the page of one request is unchanged.
+			echo '<div class="wrap spoko-mcp">';
 			self::render_list();
+			echo '</div>';
+			return;
+		}
+		echo '<div class="wrap">';
+		if ( 'edit' === $kind ) {
+			self::render_held_review( $post_id );
+		} else {
+			self::render_review( $post_id );
 		}
 		echo '</div>';
 	}
 
 	/**
-	 * Posts → Agent requests: whose page it is, which of the two kinds of request can arrive now, and what is waiting.
+	 * Loads the plugin's style rules (Spoko_Content_MCP_Settings::css()) on this page only.
+	 *
+	 * @param string $hook_suffix The admin screen being loaded.
+	 */
+	public static function enqueue( $hook_suffix ): void {
+		if ( '' !== self::$hook && self::$hook === $hook_suffix ) {
+			Spoko_Content_MCP_Settings::enqueue_style();
+		}
+	}
+
+	/**
+	 * Posts → Agent requests: whose page it is, which of the two kinds of request can arrive now, and what is waiting,
+	 * as two cards. The two switches are the site-wide values: code on the site can decide per post, and a post that
+	 * already has a held edit keeps routing edits into it. So the page speaks about the settings and never says that
+	 * something cannot happen.
 	 */
 	private static function render_list(): void {
-		$publish_on = 'off' !== Spoko_Content_MCP_Publishing::mode();
-		$held_on    = Spoko_Content_MCP_Held::enabled();
-		$publishing = self::open_requests();
-		$edits      = self::open_edits();
+		$publish_on   = 'off' !== Spoko_Content_MCP_Publishing::mode();
+		$held_on      = Spoko_Content_MCP_Held::enabled();
+		$publishing   = self::open_requests();
+		$edits        = self::open_edits();
+		$publish_code = (bool) has_filter( 'spoko_content_mcp_publish_mode' );
+		$held_code    = (bool) has_filter( 'spoko_content_mcp_hold_live_edits' );
 
-		echo '<h1>' . esc_html__( 'Agent requests', 'spoko-content-mcp' ) . '</h1>';
+		echo '<header class="page-head"><div><h1>' . esc_html__( 'Agent requests', 'spoko-content-mcp' ) . '</h1>';
 		self::render_lede();
-		if ( ! $publish_on && ! $held_on ) {
-			echo '<div class="notice notice-info inline"><p><strong>' . esc_html__( 'No request can arrive with the current settings:', 'spoko-content-mcp' ) . '</strong> '
-				. esc_html__( 'agents cannot ask to publish, and their edits to published posts are not held.', 'spoko-content-mcp' ) . '</p></div>';
+		echo '</div></header><hr class="wp-header-end">';
+
+		if ( ! $publish_on && ! $held_on && ! $publishing && ! $edits ) {
+			$text = '<strong>' . esc_html__( 'Both kinds of request are switched off in the settings:', 'spoko-content-mcp' ) . '</strong> '
+				. esc_html__( 'agents cannot ask to publish, and their new edits to published posts are not held.', 'spoko-content-mcp' );
+			if ( $publish_code || $held_code ) {
+				$text .= ' ' . esc_html__( 'Code on this site decides some of this per post, so a request can still arrive for some posts.', 'spoko-content-mcp' );
+			}
+			echo Spoko_Content_MCP_Settings::callout( 'info', $text ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- built from escaped parts.
 		}
 
-		echo '<h2>' . esc_html__( 'Posts waiting to be published', 'spoko-content-mcp' ) . ' <span class="description">(' . esc_html( $publish_on ? __( 'On', 'spoko-content-mcp' ) : __( 'Off', 'spoko-content-mcp' ) ) . ')</span></h2>';
+		// A table inside a card needs the whole width: with something waiting the two cards stand one under the other.
+		echo '<div class="kinds' . ( $publishing || $edits ? ' has-items' : '' ) . '">';
+
+		// Posts waiting to be published.
+		$text = '';
 		if ( $publish_on ) {
-			echo '<p>' . esc_html__( 'When an agent has prepared a post, it asks to publish it and the request appears here. You can preview the post, see its broken links, approve it (the post is then published or scheduled under your account) or send it back with a comment.', 'spoko-content-mcp' );
+			$text = esc_html__( 'When an agent has prepared a post, it asks to publish it and the request appears here. You can preview the post, see its broken links, approve it (the post is then published or scheduled under your account) or send it back with a comment.', 'spoko-content-mcp' );
 			if ( 'direct' !== Spoko_Content_MCP_Publishing::mode() ) {
-				echo ' ' . esc_html__( 'Nothing goes live until someone approves it here.', 'spoko-content-mcp' );
+				$text .= ' ' . esc_html__( 'Nothing goes live until someone approves it here.', 'spoko-content-mcp' );
 			}
-			echo '</p>';
 		} else {
-			echo '<p>' . esc_html__( 'Publishing is switched off for agents, so they cannot ask to publish. A person publishes in WordPress, as before.', 'spoko-content-mcp' ) . '</p>';
-		}
-		if ( $publishing ) {
-			if ( ! $publish_on ) {
-				echo '<p>' . esc_html__( 'Requests made before it was switched off are listed below.', 'spoko-content-mcp' ) . '</p>';
+			$text = esc_html__( 'Publishing is switched off in the settings, so agents cannot ask to publish. A person publishes in WordPress, as before.', 'spoko-content-mcp' );
+			if ( $publish_code ) {
+				$text .= ' ' . esc_html__( 'Code on this site uses the filter spoko_content_mcp_publish_mode, which can allow it for some posts.', 'spoko-content-mcp' );
 			}
-			self::render_request_table( $publishing );
-		} elseif ( $publish_on ) {
-			echo '<p><em>' . esc_html__( 'Nothing waiting: no post is waiting to be published.', 'spoko-content-mcp' ) . '</em></p>';
+			if ( $publishing ) {
+				$text .= ' ' . esc_html__( 'Requests made before it was switched off are listed below.', 'spoko-content-mcp' );
+			}
 		}
+		self::render_kind(
+			'spoko-content-mcp-publish-requests',
+			__( 'Posts waiting to be published', 'spoko-content-mcp' ),
+			$publish_on,
+			$text,
+			$publishing,
+			array( __CLASS__, 'render_request_table' ),
+			__( 'No post is waiting to be published.', 'spoko-content-mcp' )
+		);
 
-		echo '<h2>' . esc_html__( 'Edits to published posts', 'spoko-content-mcp' ) . ' <span class="description">(' . esc_html( $held_on ? __( 'On', 'spoko-content-mcp' ) : __( 'Off', 'spoko-content-mcp' ) ) . ')</span></h2>';
+		// Edits to published posts.
 		if ( $held_on ) {
-			echo '<p>' . esc_html__( 'When an agent changes a published, private or scheduled post, the post stays as it is and the change waits here. You can preview the change, compare it with the published post, approve it or send it back with a comment.', 'spoko-content-mcp' ) . '</p>';
+			$text = esc_html__( 'When an agent changes a published, private or scheduled post, the post stays as it is and the change waits here. You can preview the change, compare it with the published post, approve it or send it back with a comment.', 'spoko-content-mcp' );
 		} else {
-			echo '<p>' . esc_html__( 'An agent\'s edits to published posts are saved at once, so nothing new waits here.', 'spoko-content-mcp' ) . '</p>';
-		}
-		if ( $edits ) {
-			if ( ! $held_on ) {
-				echo '<p>' . esc_html__( 'Edits held before it was switched off are listed below.', 'spoko-content-mcp' ) . '</p>';
+			$text = esc_html__( 'Holding edits is switched off in the settings, so an agent\'s new edits to published posts are saved at once.', 'spoko-content-mcp' );
+			if ( $held_code ) {
+				$text .= ' ' . esc_html__( 'Code on this site uses the filter spoko_content_mcp_hold_live_edits, which can hold the edits of some posts.', 'spoko-content-mcp' );
 			}
-			self::render_held_table( $edits );
-		} elseif ( $held_on ) {
-			echo '<p><em>' . esc_html__( 'Nothing waiting: no edit is waiting for approval.', 'spoko-content-mcp' ) . '</em></p>';
+			if ( $edits ) {
+				$text .= ' ' . esc_html__( 'Edits held before it was switched off are listed below. Further edits an agent makes to those posts keep going into the held edit until someone decides.', 'spoko-content-mcp' );
+			}
 		}
+		self::render_kind(
+			'spoko-content-mcp-held-edits',
+			__( 'Edits to published posts', 'spoko-content-mcp' ),
+			$held_on,
+			$text,
+			$edits,
+			array( __CLASS__, 'render_held_table' ),
+			__( 'No edit is waiting for approval.', 'spoko-content-mcp' )
+		);
+
+		echo '</div>';
+	}
+
+	/**
+	 * One kind of request as a card: its name and whether it is on in the settings, what it is, and either what is
+	 * waiting or, for a kind that is on, its own "nothing waiting" line. A kind that is off and has nothing waiting
+	 * has no such line.
+	 *
+	 * @param string   $id      Id of the heading.
+	 * @param string   $title   The kind's name.
+	 * @param bool     $on      Whether it is switched on.
+	 * @param string   $text    What it is, already escaped.
+	 * @param WP_Post[] $posts  What is waiting.
+	 * @param callable $table   Prints the table of what is waiting.
+	 * @param string   $nothing The "nothing waiting" line.
+	 */
+	private static function render_kind( string $id, string $title, bool $on, string $text, array $posts, callable $table, string $nothing ): void {
+		echo '<section class="card kind' . ( $on ? '' : ' is-off' ) . '" aria-labelledby="' . esc_attr( $id ) . '">';
+		echo '<div class="card-head"><h2 id="' . esc_attr( $id ) . '">' . esc_html( $title ) . '</h2>';
+		echo $on
+			? '<span class="badge ok">' . esc_html__( 'On', 'spoko-content-mcp' ) . '</span>'
+			: '<span class="badge outline">' . esc_html__( 'Off in the settings', 'spoko-content-mcp' ) . '</span>';
+		echo '</div><div class="card-body"><p>' . $text . '</p>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped by the caller.
+		if ( $posts ) {
+			$table( $posts );
+		} elseif ( $on ) {
+			echo Spoko_Content_MCP_Settings::empty_state( __( 'Nothing waiting', 'spoko-content-mcp' ), esc_html( $nothing ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- built from escaped parts.
+		}
+		echo '</div></section>';
 	}
 
 	/**
@@ -284,7 +367,7 @@ final class Spoko_Content_MCP_Review {
 	 * to them; everybody else is told who sets this.
 	 */
 	private static function render_lede(): void {
-		echo '<p>';
+		echo '<p class="lede">';
 		if ( current_user_can( 'manage_options' ) ) {
 			$link = '<a href="' . esc_url( admin_url( 'options-general.php?page=' . Spoko_Content_MCP_Settings::PAGE ) ) . '">' . esc_html__( 'Settings → Spoko Content Editor', 'spoko-content-mcp' ) . '</a>';
 			echo wp_kses(
@@ -317,9 +400,10 @@ final class Spoko_Content_MCP_Review {
 	 *
 	 * @param WP_Post[] $posts The posts with an open request.
 	 */
-	private static function render_request_table( array $posts ): void {
+	public static function render_request_table( array $posts ): void {
 		?>
-		<table class="widefat striped" style="max-width:60rem;margin-bottom:2em">
+		<div class="table-wrap">
+		<table class="table">
 			<thead>
 				<tr>
 					<th scope="col"><?php esc_html_e( 'Title', 'spoko-content-mcp' ); ?></th>
@@ -334,14 +418,15 @@ final class Spoko_Content_MCP_Review {
 					$request = Spoko_Content_MCP_Publishing::get_request( $post->ID );
 					?>
 					<tr>
-						<td><a href="<?php echo esc_url( Spoko_Content_MCP_Publishing::review_url( $post->ID ) ); ?>"><strong><?php echo esc_html( '' === $post->post_title ? __( '(no title)', 'spoko-content-mcp' ) : $post->post_title ); ?></strong></a></td>
-						<td><?php echo esc_html( self::by( (int) $request['user'], (int) $request['requested'] ) ); ?></td>
-						<td><?php echo esc_html( self::goes_live( $request ) ); ?></td>
-						<td><?php echo esc_html( (string) count( $request['links'] ) ); ?></td>
+						<td><a class="user" href="<?php echo esc_url( Spoko_Content_MCP_Publishing::review_url( $post->ID ) ); ?>"><?php echo esc_html( '' === $post->post_title ? __( '(no title)', 'spoko-content-mcp' ) : $post->post_title ); ?></a></td>
+						<td data-label="<?php echo esc_attr__( 'Requested by', 'spoko-content-mcp' ); ?>"><?php echo esc_html( self::by( (int) $request['user'], (int) $request['requested'] ) ); ?></td>
+						<td data-label="<?php echo esc_attr__( 'Goes live', 'spoko-content-mcp' ); ?>"><?php echo esc_html( self::goes_live( $request ) ); ?></td>
+						<td data-label="<?php echo esc_attr__( 'Problems', 'spoko-content-mcp' ); ?>"><?php echo esc_html( (string) count( $request['links'] ) ); ?></td>
 					</tr>
 				<?php endforeach; ?>
 			</tbody>
 		</table>
+		</div>
 		<?php
 	}
 
@@ -457,9 +542,10 @@ final class Spoko_Content_MCP_Review {
 	 *
 	 * @param WP_Post[] $posts The posts with a held edit.
 	 */
-	private static function render_held_table( array $posts ): void {
+	public static function render_held_table( array $posts ): void {
 		?>
-		<table class="widefat striped" style="max-width:60rem;margin-bottom:2em">
+		<div class="table-wrap">
+		<table class="table">
 			<thead>
 				<tr>
 					<th scope="col"><?php esc_html_e( 'Title', 'spoko-content-mcp' ); ?></th>
@@ -476,13 +562,14 @@ final class Spoko_Content_MCP_Review {
 					}
 					?>
 					<tr>
-						<td><a href="<?php echo esc_url( Spoko_Content_MCP_Held::review_url( $post->ID ) ); ?>"><strong><?php echo esc_html( '' === $post->post_title ? __( '(no title)', 'spoko-content-mcp' ) : $post->post_title ); ?></strong></a></td>
-						<td><?php echo esc_html( self::by( $record['author'], $record['updated'] ) ); ?></td>
-						<td><?php echo esc_html( self::held_state( $record, Spoko_Content_MCP_Held::live_changed( $post, $record ) ) ); ?></td>
+						<td><a class="user" href="<?php echo esc_url( Spoko_Content_MCP_Held::review_url( $post->ID ) ); ?>"><?php echo esc_html( '' === $post->post_title ? __( '(no title)', 'spoko-content-mcp' ) : $post->post_title ); ?></a></td>
+						<td data-label="<?php echo esc_attr__( 'Proposed by', 'spoko-content-mcp' ); ?>"><?php echo esc_html( self::by( $record['author'], $record['updated'] ) ); ?></td>
+						<td data-label="<?php echo esc_attr__( 'State', 'spoko-content-mcp' ); ?>"><?php echo esc_html( self::held_state( $record, Spoko_Content_MCP_Held::live_changed( $post, $record ) ) ); ?></td>
 					</tr>
 				<?php endforeach; ?>
 			</tbody>
 		</table>
+		</div>
 		<?php
 	}
 
