@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mockups: Settings → Spoko Content Editor: tabs under the status, designed look (revision 2)</title>
+<style>
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; background: #f5f6f8; color: #1c2430; font: 15px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif; }
+main { max-width: 1080px; margin: 0 auto; padding: 40px 16px 64px; }
+h1 { margin: 0 0 6px; font-size: 1.6rem; line-height: 1.25; font-weight: 650; }
+h2 { margin: 0; font-size: 1.1rem; line-height: 1.3; font-weight: 650; }
+p { margin: 0; }
+a { color: #2457d6; }
+:focus-visible { outline: 2px solid #2457d6; outline-offset: 2px; }
+.eyebrow { color: #5b6675; font-size: 0.82rem; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+.question { max-width: 46rem; margin-bottom: 8px; font-size: 1.05rem; }
+.note { max-width: 46rem; margin-bottom: 28px; color: #5b6675; font-size: 0.9rem; }
+.variants { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 20px; }
+.variant { display: flex; flex-direction: column; overflow: hidden; border: 1px solid #d9dee5; border-radius: 10px; background: #fff;
+  box-shadow: 0 1px 2px rgb(16 24 40 / 5%); }
+.variant > a:first-child, .variant > img:first-child { display: block; border-bottom: 1px solid #d9dee5; background: #eceef2; }
+.variant img { display: block; width: 100%; aspect-ratio: 16 / 10; object-fit: cover; object-position: top; }
+.variant div { display: flex; flex: 1; flex-direction: column; gap: 10px; padding: 16px 18px 18px; }
+.variant h2 a { color: inherit; text-decoration: none; }
+.variant h2 a:hover { text-decoration: underline; }
+.variant.before { background: #f5f6f8; box-shadow: none; }
+.letter { display: inline-grid; width: 1.6em; height: 1.6em; margin-right: 6px; place-items: center; border-radius: 6px; background: #1c2430;
+  color: #fff; font-size: 0.9em; }
+.states { display: flex; flex-wrap: wrap; gap: 6px; margin: auto 0 0; padding: 0; list-style: none; }
+.states a { display: block; padding: 2px 10px; border: 1px solid #d9dee5; border-radius: 999px; color: #1c2430; font-size: 0.85rem; text-decoration: none; }
+.states a:hover { border-color: #5b6675; }
+footer { max-width: 46rem; margin-top: 28px; color: #5b6675; font-size: 0.9rem; }
+</style>
+</head>
+<body>
+<main>
+  <p class="eyebrow">Mockups · Settings → Spoko Content Editor · revision 2</p>
+  <h1>Tabs under the status, as a designed screen</h1>
+  <p class="question">The owner picked tabs (variant B of decision D3) in revision 1 and asked for an established, consistent look. Is this the look: status tiles, tabs with counts, settings in cards, tools in grouped cards?</p>
+  <p class="note">Made-up data. Same texts, data and states as variant B of revision 1; only the look differs. The dark bar at the top of each mockup switches states; it is not part of the design.</p>
+
+  <div class="variants">
+    <article class="variant">
+      <a href="variant-b.html"><img src="shots/variant-b-typical-1440-fold.png" alt="Variant B in the new look, first screen" loading="lazy"></a>
+      <div>
+        <h2><a href="variant-b.html"><span class="letter">B</span>Tabs under the status</a></h2>
+        <p>A header with the adapter's state, the warning, five status tiles, then four tabs with counts. The Settings tab holds both groups as cards, one row per setting, and ends with Save.</p>
+        <ul class="states" aria-label="States of variant B">
+          <li><a href="variant-b.html?state=typical">typical</a></li>
+          <li><a href="variant-b.html?state=first-visit">first-visit</a></li>
+          <li><a href="variant-b.html?state=saved">saved</a></li>
+          <li><a href="variant-b.html?state=tools">tools</a></li>
+        </ul>
+      </div>
+    </article>
+    <article class="variant">
+      <a href="agent-requests.html"><img src="shots/agent-requests-both-on-1440-fold.png" alt="Agent requests in the new look, first screen" loading="lazy"></a>
+      <div>
+        <h2><a href="agent-requests.html">Extra page: Agent requests with nothing waiting</a></h2>
+        <p>Not a variant. The two kinds of request as two cards, each with an On or Off badge, what happens, and its own empty state.</p>
+        <ul class="states" aria-label="States of the Agent requests page">
+          <li><a href="agent-requests.html?state=both-on">both-on</a></li>
+          <li><a href="agent-requests.html?state=publishing-off">publishing-off</a></li>
+          <li><a href="agent-requests.html?state=both-off">both-off</a></li>
+          <li><a href="agent-requests.html?state=no-settings-access">no-settings-access</a></li>
+        </ul>
+      </div>
+    </article>
+    <article class="variant before">
+      <img src="extra/revision-001-variant-b-typical-1440-fold.png" alt="Variant B as it looked in revision 1, first screen" loading="lazy">
+      <div>
+        <h2>For comparison: variant B in revision 1</h2>
+        <p>The same screen, texts and data as a plain WordPress form table. A picture only; the pages of revision 1 are in the folder next to this one.</p>
+      </div>
+    </article>
+  </div>
+
+  <footer>The states: typical is the owner's site (24 tools, one off, two accounts, one warning); first-visit is a site with nothing saved and no application password; saved is the page after Save; tools is the Tools tab. The Accounts and Connection tabs are one click away in the mockup. What changed, what is made up and what the look needs from the spec: README.md in this folder.</footer>
+</main>
+</body>
+</html>

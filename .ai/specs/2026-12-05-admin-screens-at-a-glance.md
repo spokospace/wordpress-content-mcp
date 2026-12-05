@@ -1,6 +1,7 @@
 # Settings and Agent requests that can be read at a glance
 
-Issue: #78 · Status: draft (D4, D8, D9 and D11 answered and D6, D7 and D13 confirmed by the owner on 2026-12-05; D3 waits for mockups) · Date: 2026-12-05
+Issue: #78 · Status: draft (D4, D8, D9 and D11 answered and D6, D7 and D13 confirmed and D3 and D15 picked from the mockups by the owner on 2026-12-05; no decision is open) · Date: 2026-12-05
+Prototype: .ai/prototypes/2026-12-05-admin-screens-at-a-glance/revision-002/variant-b.html
 Research: .ai/specs/research/2026-12-05-admin-screens-at-a-glance.md
 Extends: .ai/specs/2026-12-01-settings-screen-and-publishing.md
 
@@ -77,7 +78,7 @@ One thing the issue names as a risk is sharper than it looks: the screen saves a
 5. **Accounts with an application password**, as today.
 6. **Connection**: the instructions and the configuration, with a **Copy** button.
 
-How these groups are laid out (one page with a section menu, or tabs) is decided from mockups: decision D3.
+The groups sit in tabs under the status (D3): Settings (Permissions and Media with Save), Tools, Accounts, Connection.
 
 The tool groups (D7), with the setting that switches a tool on or off where there is one:
 
@@ -141,7 +142,7 @@ Alternatives considered:
 |---|---|---|---|
 | D1 | Presentation only: nothing stored, no capability, no page address and no tool changes | decided | Issue #78 (acceptance criteria and "Out of scope") and the compatibility document, which protects the option, its keys and both page addresses |
 | D2 | All six fields stay in one form with one Save, on one view | decided | An unticked checkbox is simply not sent by the browser, so saving has to read "not sent" as "off". A form with only some of the switches would therefore switch off the rest. Changing how saving works is ruled out by D1 |
-| D3 | Layout of the groups. A: one page with a one-line section menu (Permissions, Media, Tools, Accounts, Connection). B: tabs under the status (Settings with both groups and Save, Tools, Accounts, Connection), each tab a page load. C: as A, with Tools and Connection folded shut until opened (the browser's own fold, no script) | owner | To be picked from mockups of A, B and C at 375, 768 and 1440 px, filled with the owner's real numbers. Recommendation: A, it needs no script and no new page address, and every group is one scroll or one link away. Blocks Phase 4; Phases 1 to 3 are the same under all three |
+| D3 | Tabs under the status: Settings (Permissions and Media, with Save), Tools, Accounts, Connection. Each tab is a page load of the same screen | decided | Owner, 2026-12-05, from the mockups of three layouts (one page with a section menu, tabs, one page with Tools and Connection folded shut): "B mi się podoba ze względu na tabs". Both settings groups stay on one tab, so D2 holds |
 | D4 | Both screens stay server-rendered. The only JavaScript is the copy button: the clipboard script that WordPress ships, loaded on this screen only, with a few lines to wire the button. No build step and no new file in the plugin | decided | Owner, 2026-12-05: a small script for the copy button and nothing more (no live preview of the switches). The issue asks for one-click copy and rules out a build step. No new file, because the release script (`bin/release.sh`) builds its two archives from a list of file names each, and a file missing from a list is not shipped. Changing it later costs one file name added to both lists |
 | D5 | "Off" means "not available to agents right now": the screen asks WordPress which tools exist at that moment and does not work it out again from the switches | decided | It is what the table means today and what the accepted settings spec says ("the tools as they are registered now"); it also stays right when a constant or code on the site decides |
 | D6 | The settings screen carries its own list of the plugin's 24 tools with group and controlling setting, and a test keeps it equal to what the plugin registers | decided | Owner, 2026-12-05: confirmed. Smallest change: the place where the plugin defines its tools (and decides which to offer) is left as it is, so nothing agents see can change by accident. Cost of changing later: move the group and the setting next to each tool's definition and delete the list |
@@ -152,6 +153,7 @@ Alternatives considered:
 | D11 | No Polish translation in this change; every new text is translatable | decided | Owner, 2026-12-05: a separate issue after this ships, because most texts change here anyway. Shipping translations is new ground for the plugin (see Scope) |
 | D12 | Agent requests keeps its title, menu place, address and capability. The settings link is shown only to people who can open the settings; others read that an administrator sets this | decided | The accepted settings spec put the page under Posts because approvers often cannot open Settings; the address is a compatibility promise |
 | D13 | The explanation on Agent requests tells everyone who can open the page which of the two kinds of request is switched on, and nothing else about the settings | decided | Owner, 2026-12-05: confirmed. Without it the empty page cannot say why nothing arrives. It gives away nothing new: a person who approves already sees from the requests themselves whether publishing needs approval and whether edits are held. Removing the sentence for non-administrators later is a one-line change |
+| D15 | Both screens get the look of the second revision of the mockups: status as tiles, settings in cards, tools in grouped cards with badges. Its style rules are the plugin's own and are printed in the page on these two screens only: no new file in the release archives and no build step | decided | Owner, 2026-12-05, after seeing the second revision: the look is accepted, and its rules are printed in the page rather than shipped as a CSS file in both archives. The first mockups used only WordPress's own styles and looked, in the owner's words, like "kiepski tekst z lat 90". Printing the rules changes neither the list of shipped files nor the build, so D4 holds. Phases 1 to 3 change wording, order and grouping and ship in WordPress's own styles; Phase 4 adds the look. Cost of changing later: moving the rules into a file is one file name added to both lists of the release script |
 | D14 | Each phase adds an "Unreleased" changelog entry; when to release is the owner's call | decided | Project rule: a user-visible change bumps no version by itself, and `main` already carries unreleased entries |
 
 ## Interface
@@ -167,8 +169,8 @@ Alternatives considered:
 
 **Without scrolling, once Phase 4 is in:**
 
-- 1440 px: title, warnings, the five status lines, the section menu or tabs, the start of Permissions.
-- 768 px: title, warnings, the five status lines, the section menu or tabs.
+- 1440 px: title, warnings, the five status lines, the tabs, the start of Permissions.
+- 768 px: title, warnings, the five status lines, the tabs.
 - 375 px: title, warnings and the first status lines; the menu wraps onto its own lines. The mockups have to show
   that this is still readable.
 
@@ -199,15 +201,17 @@ Alternatives considered:
 
 **Keyboard and screen readers.** Not worse than today is the minimum. Better: the three publishing options get a
 group name that is read out (today the group has none); the page has one main heading and group headings in order;
-"Off" and every warning are words, not only a colour; the section menu or tabs are ordinary links in reading
+"Off" and every warning are words, not only a colour; the tabs are ordinary links in reading
 order; the copy button is a real button, works with Enter and Space, and "Copied" is shown as text and announced.
 With JavaScript off the configuration can still be selected and copied by hand.
 
-**What the mockups have to settle (D3):** one page with a section menu, tabs, or one page with Tools and
-Connection folded shut? Three static mockups of the settings screen, built from WordPress's own admin styles, at
-375, 768 and 1440 px, with the numbers of the owner's site (24 tools, one of them off, two accounts, one warning). They are made in the design step before Phase 4 and kept in the repository's prototypes folder; the
-accepted one is then named in the header of this spec. One mockup of the empty Agent requests page goes with them,
-for the wording.
+**What the mockups settled.** Three layouts were mocked up with the numbers of the owner's site (24 tools, one of
+them off, two accounts, one warning) at 375, 768 and 1440 px, together with the empty Agent requests page; the
+owner picked the tabs (D3). The first mockups used only WordPress's own admin styles and read as a plain form;
+the second revision keeps the tabs and shows a designed look, which the owner accepted (D15). The mockups are in
+the repository's prototypes folder; the accepted one is named in the header of this spec. It is a picture of the
+arrangement and the look. Where it differs from this spec in a text or a detail (it has a second Copy button, for
+the endpoint), the spec decides.
 
 ## WordPress plugin
 
@@ -217,9 +221,13 @@ for the wording.
   update from the previous release needs nothing.
 - **Entry points.** No REST route, tool, hook or filter is added, removed or changed. Both page addresses and both
   capabilities stay. New in wp-admin only: the plugin asks WordPress to load its bundled clipboard script on the
-  settings screen (D4). Variant B of D3 would add a `tab` argument to the settings address; variant A adds none.
+  settings screen (D4). The tabs (D3) add a `tab` argument to the settings address; the address without it keeps
+  opening the first tab.
 - **Admin screens.** Only WordPress's own admin styles and components (notices, form tables, list tables, the tab
-  strip, buttons); no external asset. Every new text is translatable and every printed value escaped. The settings
+  strip, buttons) in Phases 1 to 3. Phase 4 adds the plugin's own style rules for the accepted look (D15; about
+  230 lines in the mockup): printed in a `<style>` element on these two screens only, and every rule limited to
+  the plugin's own wrapper on the page, so that nothing else in wp-admin changes. No external asset. Every new
+  text is translatable and every printed value escaped. The settings
   form keeps WordPress's own nonce; the copy button sends nothing to the server.
 - **Distribution.** No new file in either release archive. A changelog entry in README and readme.txt for each
   phase. Screenshots 6 and 7 of the WordPress.org listing show the settings screen and are retaken, with their
@@ -280,11 +288,14 @@ screenshots at the three widths attached to the pull request.
 - AC9: A tool that another plugin registers in the same category is not listed on the screen and not counted in
   any total.
 - AC10: One click, or Enter or Space, on Copy puts the exact client configuration on the clipboard; "Copied" is
-  shown as text and announced to screen readers (checked by hand with a screen reader); with JavaScript off the
-  text can still be selected by hand.
+  shown as text and announced to screen readers (checked by hand with a screen reader); when the browser refuses
+  the clipboard, the text says that copying failed and does not begin with "Copied"; with JavaScript off the text
+  can still be selected by hand.
 - AC11: The screen is arranged in the groups Permissions, Media, Tools, Accounts and Connection and matches the
-  mockup named in this spec's header once D3 is answered; every group can be reached from the menu or tabs with
-  the keyboard; no line of help text is longer than 100 characters at 1440 px.
+  mockup named in this spec's header in arrangement and look; the Agent requests page, with its two cards and
+  their empty states, matches `agent-requests.html` of the same mockup revision in look; every group can be
+  reached from the tabs with the keyboard; no line of help text is longer than 100 characters at 1440 px; the plugin's style rules are
+  printed on the settings screen and on Agent requests and on no other admin page.
 - AC12: The Agent requests list names Spoko Content Editor for MCP under its title, with a link to the settings
   that is shown only to people who can open them.
 - AC13: For each of the two kinds of request the list says whether it is switched on, how a request arrives and
@@ -302,7 +313,8 @@ screenshots at the three widths attached to the pull request.
 ## Phases
 
 AC6, AC14 and AC15 hold for every phase; each phase names them because each can break them. Phase 1 touches only
-Agent requests and can go before, after or beside the others.
+Agent requests and can go before, after or beside Phases 2 and 3. Phase 4 comes last: it gives both screens the
+accepted look (D15), so everything the earlier phases put on them has to be there.
 
 ### Phase 1: Agent requests says whose it is and when requests arrive
 
@@ -336,11 +348,12 @@ Agent requests and can go before, after or beside the others.
 ### Phase 4: The final arrangement, shorter help texts, documents and screenshots
 
 - User-visible: yes
-- Depends on: Phase 3
+- Depends on: Phase 1, Phase 3
 - Covers: AC11, AC16, AC6, AC14, AC15
-- Done when: the screen matches the mockup accepted under D3 at 375, 768 and 1440 px on a real site, every group
-  is reachable by keyboard, README and readme.txt describe it, and screenshots 6 and 7 are retaken. Blocked until
-  D3 is answered.
+- Done when: the settings screen matches the accepted mockup (tabs, D3; look, D15) and the Agent requests page,
+  cards and empty states included, matches its mockup in look, both at 375, 768 and 1440 px on a real site,
+  every tab is reachable by keyboard, another admin page (the posts list) carries none of the plugin's style
+  rules, README and readme.txt describe it, and screenshots 6 and 7 are retaken.
 
 ## Risks
 
@@ -351,6 +364,7 @@ Agent requests and can go before, after or beside the others.
 | A new file is added after all and is missing from the release script's lists | Copy does nothing after the update, or, for a PHP file, the site shows a fatal error | D4: no new file. If one is added, both lists get it in the same pull request, and both archives are built and installed once before merging |
 | The administrator warning is permanent for an owner who keeps such a password for other tooling | A warning on every visit that stops being read | D9 is the owner's decision (2026-12-05); the notice names the account, so it is at least specific; a per-account mark is a separate issue |
 | The look cannot be checked where the code is written | Overlapping or cut-off parts at narrow widths, found after merge | The layout is accepted as a mockup first; every pull request carries `needs-qa` with screenshots at three widths from a real site |
+| The plugin's own style rules meet WordPress's admin styles, which the mockup was never placed next to | A tile, badge or tab that looks different from the mockup, or a WordPress control on the screen that changes its look | D15: every rule is limited to the plugin's wrapper; Phase 4 is checked on a real site with the oldest supported WordPress (6.9) and the current one, at three widths. The mockup's colours were read from WordPress 7.1 |
 | Somebody looks for the other plugin's tools on this screen after the update | 19 rows that were in the table are gone | The changelog entry says that the list now shows this plugin's tools only, and why (D8) |
 | A WordPress call added where the screens are hooked up breaks the settings test, which stubs very little | The local gate fails with a fatal error | The gate is run before every merge; the test gains the stand-in it needs in the same pull request |
 | Copying is refused by the browser on a site without HTTPS | A click with no effect | The script WordPress ships has a fallback; QA tries a plain-HTTP site; the text stays selectable by hand |

@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mockups: Settings → Spoko Content Editor: section menu, tabs or folds</title>
+<style>
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; background: #f5f6f8; color: #1c2430; font: 15px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif; }
+main { max-width: 1080px; margin: 0 auto; padding: 40px 16px 64px; }
+h1 { margin: 0 0 6px; font-size: 1.6rem; line-height: 1.25; font-weight: 650; }
+h2 { margin: 0; font-size: 1.1rem; line-height: 1.3; font-weight: 650; }
+p { margin: 0; }
+a { color: #2457d6; }
+:focus-visible { outline: 2px solid #2457d6; outline-offset: 2px; }
+.eyebrow { color: #5b6675; font-size: 0.82rem; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+.question { max-width: 46rem; margin-bottom: 8px; font-size: 1.05rem; }
+.note { max-width: 46rem; margin-bottom: 28px; color: #5b6675; font-size: 0.9rem; }
+.variants { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 20px; }
+.variant { display: flex; flex-direction: column; overflow: hidden; border: 1px solid #d9dee5; border-radius: 10px; background: #fff;
+  box-shadow: 0 1px 2px rgb(16 24 40 / 5%); }
+.variant > a:first-child { display: block; border-bottom: 1px solid #d9dee5; background: #eceef2; }
+.variant img { display: block; width: 100%; aspect-ratio: 16 / 10; object-fit: cover; object-position: top; }
+.variant div { display: flex; flex: 1; flex-direction: column; gap: 10px; padding: 16px 18px 18px; }
+.variant h2 a { color: inherit; text-decoration: none; }
+.variant h2 a:hover { text-decoration: underline; }
+.letter { display: inline-grid; width: 1.6em; height: 1.6em; margin-right: 6px; place-items: center; border-radius: 6px; background: #1c2430;
+  color: #fff; font-size: 0.9em; }
+.states { display: flex; flex-wrap: wrap; gap: 6px; margin: auto 0 0; padding: 0; list-style: none; }
+.states a { display: block; padding: 2px 10px; border: 1px solid #d9dee5; border-radius: 999px; color: #1c2430; font-size: 0.85rem; text-decoration: none; }
+.states a:hover { border-color: #5b6675; }
+.extra { margin-top: 28px; padding: 16px 18px 18px; border: 1px solid #d9dee5; border-radius: 10px; background: #fff; }
+.extra p { max-width: 46rem; margin: 6px 0 12px; }
+footer { margin-top: 28px; color: #5b6675; font-size: 0.9rem; }
+</style>
+</head>
+<body>
+<main>
+  <p class="eyebrow">Mockups · Settings → Spoko Content Editor</p>
+  <h1>Section menu, tabs or folds?</h1>
+  <p class="question">How are the groups of the settings screen laid out under the status: one page with a one-line section menu, tabs, or one page with Tools and Connection folded shut (decision D3 of the spec for issue #78)?</p>
+  <p class="note">Made-up data. The dark bar at the top of each mockup switches variants and states; it is not part of the design. The first screens below are nearly the same in all three: the variants differ further down the page, so open them, or see the full-page pictures in README.md.</p>
+
+  <div class="variants">
+    <article class="variant">
+      <a href="variant-a.html"><img src="shots/variant-a-typical-1440-fold.png" alt="Variant A, first screen" loading="lazy"></a>
+      <div>
+        <h2><a href="variant-a.html"><span class="letter">A</span>One page with a section menu</a></h2>
+        <p>Everything is on one long page. A line of links under the status jumps to Permissions, Media, Tools, Accounts and Connection.</p>
+        <ul class="states" aria-label="States of variant A">
+          <li><a href="variant-a.html?state=typical">typical</a></li>
+          <li><a href="variant-a.html?state=first-visit">first-visit</a></li>
+          <li><a href="variant-a.html?state=saved">saved</a></li>
+          <li><a href="variant-a.html?state=tools">tools</a></li>
+        </ul>
+      </div>
+    </article>
+    <article class="variant">
+      <a href="variant-b.html"><img src="shots/variant-b-typical-1440-fold.png" alt="Variant B, first screen" loading="lazy"></a>
+      <div>
+        <h2><a href="variant-b.html"><span class="letter">B</span>Tabs under the status</a></h2>
+        <p>Four tabs: Settings, Tools, Accounts, Connection. The Settings tab ends right after Save; every other tab is a page load.</p>
+        <ul class="states" aria-label="States of variant B">
+          <li><a href="variant-b.html?state=typical">typical</a></li>
+          <li><a href="variant-b.html?state=first-visit">first-visit</a></li>
+          <li><a href="variant-b.html?state=saved">saved</a></li>
+          <li><a href="variant-b.html?state=tools">tools</a></li>
+        </ul>
+      </div>
+    </article>
+    <article class="variant">
+      <a href="variant-c.html"><img src="shots/variant-c-typical-1440-fold.png" alt="Variant C, first screen" loading="lazy"></a>
+      <div>
+        <h2><a href="variant-c.html"><span class="letter">C</span>One page with two folds</a></h2>
+        <p>As A, but Tools and Connection are closed lines after Save that open on a click, so the page is half as long.</p>
+        <ul class="states" aria-label="States of variant C">
+          <li><a href="variant-c.html?state=typical">typical</a></li>
+          <li><a href="variant-c.html?state=first-visit">first-visit</a></li>
+          <li><a href="variant-c.html?state=saved">saved</a></li>
+          <li><a href="variant-c.html?state=tools">tools</a></li>
+        </ul>
+      </div>
+    </article>
+  </div>
+
+  <section class="extra">
+    <h2>One more page, for the wording: Agent requests with nothing waiting</h2>
+    <p>The spec also asks for one mockup of the empty Posts → Agent requests page. It is not a variant and has no part in the question above.</p>
+    <ul class="states" aria-label="States of the Agent requests page">
+      <li><a href="agent-requests.html?state=both-on">both-on</a></li>
+      <li><a href="agent-requests.html?state=publishing-off">publishing-off</a></li>
+      <li><a href="agent-requests.html?state=both-off">both-off</a></li>
+      <li><a href="agent-requests.html?state=no-settings-access">no-settings-access</a></li>
+    </ul>
+  </section>
+
+  <footer>The states: typical is the owner's site (24 tools, one off, two accounts, one warning); first-visit is a site with nothing saved and no application password; saved is the page after Save; tools is the moment somebody reads the tool list (A: the same page, B: the Tools tab, C: the Tools fold opened). What each variant is better and worse at, and the recommendation: README.md in this folder.</footer>
+</main>
+</body>
+</html>
