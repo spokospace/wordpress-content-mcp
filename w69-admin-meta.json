@@ -1,0 +1,92 @@
+{
+ "focusSelector": null,
+ "mask": null,
+ "signedIn": true,
+ "pages": {
+  "http://127.0.0.1:8889/wp-admin/options-general.php?page=spoko-content-mcp": {
+   "slug": "wp-admin_options-general_php-hbcfd8d37",
+   "widths": {
+    "375": {
+     "height": 2988,
+     "focus": null
+    },
+    "768": {
+     "height": 2258,
+     "focus": null
+    },
+    "1440": {
+     "height": 1946,
+     "focus": null
+    }
+   }
+  },
+  "http://127.0.0.1:8889/wp-admin/options-general.php?page=spoko-content-mcp&tab=tools": {
+   "slug": "wp-admin_options-general_php-h9b176c3f",
+   "widths": {
+    "375": {
+     "height": 2863,
+     "focus": null
+    },
+    "768": {
+     "height": 1839,
+     "focus": null
+    },
+    "1440": {
+     "height": 1365,
+     "focus": null
+    }
+   }
+  },
+  "http://127.0.0.1:8889/wp-admin/options-general.php?page=spoko-content-mcp&tab=accounts": {
+   "slug": "wp-admin_options-general_php-h9f901104",
+   "widths": {
+    "375": {
+     "height": 1760,
+     "focus": null
+    },
+    "768": {
+     "height": 1243,
+     "focus": null
+    },
+    "1440": {
+     "height": 1041,
+     "focus": null
+    }
+   }
+  },
+  "http://127.0.0.1:8889/wp-admin/options-general.php?page=spoko-content-mcp&tab=connection": {
+   "slug": "wp-admin_options-general_php-h2eb19bb0",
+   "widths": {
+    "375": {
+     "height": 2015,
+     "focus": null
+    },
+    "768": {
+     "height": 1579,
+     "focus": null
+    },
+    "1440": {
+     "height": 1397,
+     "focus": null
+    }
+   }
+  },
+  "http://127.0.0.1:8889/wp-admin/edit.php?page=spoko-content-review": {
+   "slug": "wp-admin_edit_php-hff080a48",
+   "widths": {
+    "375": {
+     "height": 1028,
+     "focus": null
+    },
+    "768": {
+     "height": 950,
+     "focus": null
+    },
+    "1440": {
+     "height": 900,
+     "focus": null
+    }
+   }
+  }
+ }
+}

@@ -1,0 +1,24 @@
+{
+ "focusSelector": null,
+ "mask": null,
+ "signedIn": true,
+ "pages": {
+  "http://127.0.0.1:8889/wp-admin/edit.php?page=spoko-content-review": {
+   "slug": "wp-admin_edit_php-hff080a48",
+   "widths": {
+    "375": {
+     "height": 900,
+     "focus": null
+    },
+    "768": {
+     "height": 900,
+     "focus": null
+    },
+    "1440": {
+     "height": 900,
+     "focus": null
+    }
+   }
+  }
+ }
+}

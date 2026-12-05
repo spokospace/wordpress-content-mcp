@@ -1,0 +1,41 @@
+{
+ "focusSelector": null,
+ "mask": null,
+ "signedIn": true,
+ "pages": {
+  "http://127.0.0.1:8889/wp-admin/edit.php": {
+   "slug": "wp-admin_edit_php-h3101e4ac",
+   "widths": {
+    "375": {
+     "height": 900,
+     "focus": null
+    },
+    "768": {
+     "height": 900,
+     "focus": null
+    },
+    "1440": {
+     "height": 900,
+     "focus": null
+    }
+   }
+  },
+  "http://127.0.0.1:8889/wp-admin/plugins.php": {
+   "slug": "wp-admin_plugins_php-h7957b55a",
+   "widths": {
+    "375": {
+     "height": 1649,
+     "focus": null
+    },
+    "768": {
+     "height": 1402,
+     "focus": null
+    },
+    "1440": {
+     "height": 900,
+     "focus": null
+    }
+   }
+  }
+ }
+}
