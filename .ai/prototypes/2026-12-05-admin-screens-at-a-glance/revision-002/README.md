@@ -6,6 +6,7 @@ Date: 2026-12-05
 Previous: .ai/prototypes/2026-12-05-admin-screens-at-a-glance/revision-001
 States: typical, first-visit, saved, tools
 Verification: passed
+Chosen: variant-b (owner, 2026-12-05: the look is accepted; its rules are printed in the page, D15 in the spec)
 
 ## The question
 
