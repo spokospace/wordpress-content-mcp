@@ -5,7 +5,7 @@ Requires at least: 6.9
 Tested up to: 7.1
 Requires PHP: 8.1
 Requires Plugins: mcp-adapter
-Stable tag: 2.9.1
+Stable tag: 2.9.2
 License: MIT
 License URI: https://opensource.org/license/mit
 
@@ -160,6 +160,11 @@ The tools work on block content. Classic (freeform) content is reported as such 
 
 == Changelog ==
 
+= 2.9.2 =
+* Changed: the warning about an administrator account with an application password names the account first, by its display name with the user name labelled as one. It used to print the user name right after "application password:", where a random-looking user name read like the password itself. The Accounts tab names accounts the same way.
+* Changed: the public media address moved from the Settings tab to the Connection tab, under Headless site, in a form with its own Save. Saving either tab leaves the other tab's settings as they are. The option, the `SPOKO_CONTENT_MCP_MEDIA_BASE` constant and the filters are unchanged.
+* Nothing stored and nothing an agent may do changed, so MCP clients need no restart.
+
 = 2.9.1 =
 * Fixed: on a site that filters `rest_url()` down to a path (`/wp-json/...`), `prepare-media-upload` returned an `upload_url` without scheme and host, so the agent could not send the file to it. The URL is now always a full address.
 * Fixed: on such a site the endpoint on Settings > Spoko Content Editor, and in the configuration copied from the Connection tab, was a path as well. It is now a full address.
@@ -257,6 +262,9 @@ The tools work on block content. Classic (freeform) content is reported as such 
 * First public release.
 
 == Upgrade Notice ==
+
+= 2.9.2 =
+The administrator warning names the account before the words "application password", and the public media address moved to the Connection tab. Nothing stored changed.
 
 = 2.9.1 =
 Fixes the upload URL of prepare-media-upload and the endpoint on the settings screen on sites where rest_url() returns a path without scheme and host.
