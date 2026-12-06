@@ -315,7 +315,7 @@ check( 'the tab counts: tools on of all, accounts', false !== strpos( $html, '<s
 foreach ( array( 'tools' => 'Tools', 'accounts' => 'Accounts', 'connection' => 'Connection' ) as $tab => $name ) {
 	$page = run_case( array( 'tab' => $tab ) );
 	check( "tab $tab: only that tab says it is current", 1 === substr_count( $page, 'aria-current="page"' ) && 1 === preg_match( '/<a href="[^"]*tab=' . $tab . '" aria-current="page">' . $name . '/', $page ) );
-	check( "tab $tab: the settings form is not on it", false === strpos( $page, '<form' ) && false === strpos( $page, 'type="submit"' ) );
+	check( "tab $tab: the settings form is not on it", false === strpos( $page, '[_form]" value="settings"' ) && false === strpos( $page, '[create_drafts]' ) && ( 'connection' === $tab || ( false === strpos( $page, '<form' ) && false === strpos( $page, 'type="submit"' ) ) ) );
 	check( "tab $tab: the warnings and the status are still above it", false !== strpos( $page, 'id="spoko-content-mcp-status"' ) );
 }
 foreach ( array( '', 'nonsense', 'settings' ) as $tab ) {
@@ -323,13 +323,14 @@ foreach ( array( '', 'nonsense', 'settings' ) as $tab ) {
 	check( "tab '$tab': opens the first tab", false !== strpos( $page, '<form' ) && 1 === substr_count( $page, 'aria-current="page"' ) && 1 === preg_match( '/aria-current="page">Settings/', $page ) );
 }
 
-// The Settings tab: one form with all six fields and Save, nothing but fields between the first field and Save,
-// the switches under "Permissions" and "Media".
+// The Settings tab: one form with its five fields and Save, nothing but fields between the first field and Save,
+// the switches under "Permissions" and "Media". The public media address is on the Connection tab.
 $html  = run_case( array() );
 $form  = strpos( $html, '<form' );
 $close = strpos( $html, '</form>' );
 check( 'one form on the screen', 1 === substr_count( $html, '<form' ) && 1 === substr_count( $html, '</form>' ) && false !== $form && $form < $close );
-$keys = array( 'create_drafts' => 1, 'create_terms' => 1, 'publish_mode' => 3, 'hold_live_edits' => 1, 'media_upload' => 1, 'media_base' => 1 );
+check( 'the form says it is the Settings form', false !== strpos( $html, 'name="spoko_content_mcp_settings[_form]" value="settings"' ) );
+$keys = array( 'create_drafts' => 1, 'create_terms' => 1, 'publish_mode' => 3, 'hold_live_edits' => 1, 'media_upload' => 1 );
 $all_inside = true;
 foreach ( $keys as $key => $times ) {
 	$all_inside = $all_inside && $times === substr_count( $html, 'name="spoko_content_mcp_settings[' . $key . ']"' );
@@ -339,18 +340,32 @@ foreach ( $keys as $key => $times ) {
 		$offset     = $at + 1;
 	}
 }
-check( 'each of the six fields is in the form: one box or field each, the three publishing options for the mode', $all_inside );
+check( 'each of the five fields is in the form: one box each, the three publishing options for the mode', $all_inside );
+check( 'the public media address is not on the Settings tab', false === strpos( $html, '[media_base]' ) && false === strpos( $html, 'Public media address' ) );
 $save = strpos( $html, 'type="submit"' );
 check( 'Save is in the form, once', 1 === substr_count( $html, 'type="submit"' ) && $save > $form && $save < $close );
 $first = strpos( $html, 'name="spoko_content_mcp_settings[create_drafts]"' );
-$last  = strpos( $html, 'name="spoko_content_mcp_settings[media_base]"' );
-check( 'the media address is the last field and Save follows it', $last > $first && $last < $save && ! preg_match( '/name="spoko_content_mcp_settings\[/', substr( $html, $save ) ) );
+$last  = strpos( $html, 'name="spoko_content_mcp_settings[media_upload]"' );
+check( 'upload is the last field and Save follows it', $last > $first && $last < $save && ! preg_match( '/name="spoko_content_mcp_settings\[/', substr( $html, $save ) ) );
 $between = substr( $html, $first, $save - $first );
 check( 'no tool or account table between the first field and Save', false === strpos( $between, '<table' ) && false === strpos( $between, '<code>find-posts</code>' ) && false === strpos( $between, 'application password' ) );
 check( 'Permissions heading before the first field, Media after the publishing fields', strpos( $html, '>Permissions</h2>' ) < $first && strpos( $html, '>Media</h2>' ) > strpos( $html, 'name="spoko_content_mcp_settings[hold_live_edits]"' ) && strpos( $html, '>Media</h2>' ) < $last );
 check( 'no tool name on the Settings tab except as what a switch adds', false === strpos( $html, '<code>get-blocks</code>' ) && false !== strpos( $html, '<code>create-draft</code>' ) );
 check( 'the publishing options have a group name that is read out', false !== strpos( $html, '<fieldset><legend class="screen-reader-text">Publishing</legend>' ) );
-check( 'every field has a label', 6 <= substr_count( $html, '<label' ) && false !== strpos( $html, '<label for="spoko-content-mcp-media-base">' ) && 3 === preg_match_all( '/<label for="spoko-content-mcp-publish-[a-z]+">/', $html ) );
+check( 'every field has a label', 5 <= substr_count( $html, '<label' ) && 3 === preg_match_all( '/<label for="spoko-content-mcp-publish-[a-z]+">/', $html ) );
+
+// The Connection tab: the public media address in a form of its own, under "Headless site", after the connection steps.
+$html  = run_case( array( 'tab' => 'connection' ) );
+$form  = strpos( $html, '<form' );
+$close = strpos( $html, '</form>' );
+$field = strpos( $html, 'name="spoko_content_mcp_settings[media_base]"' );
+$save  = strpos( $html, 'type="submit"' );
+check( 'connection tab: one form, the media address and Save inside it', 1 === substr_count( $html, '<form' ) && 1 === substr_count( $html, 'name="spoko_content_mcp_settings[media_base]"' ) && $form < $field && $field < $save && $save < $close );
+check( 'connection tab: the form says it is the Connection form and posts no other setting', false !== strpos( $html, 'name="spoko_content_mcp_settings[_form]" value="connection"' ) && 2 === preg_match_all( '/name="spoko_content_mcp_settings\[/', $html ) );
+check( 'connection tab: under "Headless site", after the client configuration, with its label', strpos( $html, '>Headless site</h2>' ) > strpos( $html, 'MCP client configuration' ) && strpos( $html, '>Headless site</h2>' ) < $field && false !== strpos( $html, '<label for="spoko-content-mcp-media-base">Public media address</label>' ) );
+$html = run_case( array( 'tab' => 'connection', 'constants' => array( 'SPOKO_CONTENT_MCP_MEDIA_BASE' => 'https://const.example.com/img' ) ) );
+check( 'connection tab: the constant locks the field and says so', false !== strpos( $html, 'Set in wp-config.php (<code>SPOKO_CONTENT_MCP_MEDIA_BASE</code>)' ) && 1 === preg_match( '/id="spoko-content-mcp-media-base"[^>]*disabled/', $html ) );
+$html = run_case( array() );
 check( 'one main heading', 1 === substr_count( $html, '<h1' ) );
 check( 'the Settings tab does not list the tools', false === strpos( $html, 'class="tool-grid"' ) );
 

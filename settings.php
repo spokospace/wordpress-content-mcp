@@ -17,6 +17,15 @@ final class Spoko_Content_MCP_Settings {
 	const GROUP = 'spoko_content_mcp';
 
 	/**
+	 * The forms of the screen and the SETTINGS keys each one posts: the Settings tab's switches, and the Connection
+	 * tab's public media address. Every key belongs to exactly one form (tests/settings.php checks it).
+	 */
+	const FORMS = array(
+		'settings'   => array( 'create_drafts', 'create_terms', 'publish_mode', 'hold_live_edits', 'media_upload' ),
+		'connection' => array( 'media_base' ),
+	);
+
+	/**
 	 * Capabilities no tool needs, with what they allow. The application password works for the whole REST API with
 	 * the user's role, so an account that has them can do this outside the plugin's checks. The owner decides
 	 * whether that is acceptable (an Editor publishes and deletes); only manage_options is never right for an agent.
@@ -416,9 +425,15 @@ JS;
 		$previous = is_array( $previous ) ? $previous : array();
 		$output   = array();
 
+		// The screen has two forms (FORMS). Each posts its name in "_form" and only its own keys; the other keys keep
+		// what was saved, so an unticked box that is not in the posted form is not read as off. A save without "_form"
+		// (code calling update_option()) covers every key, as before.
+		$form  = isset( $input['_form'] ) && is_string( $input['_form'] ) && isset( self::FORMS[ $input['_form'] ] ) ? $input['_form'] : '';
+		$owned = '' === $form ? array_keys( Spoko_Content_MCP::SETTINGS ) : self::FORMS[ $form ];
+
 		// Each key is handled by name: a new setting gets its own branch here, never a generic one.
 		foreach ( array_keys( Spoko_Content_MCP::SETTINGS ) as $key ) {
-			if ( Spoko_Content_MCP::setting_locked( $key ) ) {
+			if ( Spoko_Content_MCP::setting_locked( $key ) || ! in_array( $key, $owned, true ) ) {
 				if ( array_key_exists( $key, $previous ) ) {
 					$output[ $key ] = $previous[ $key ];
 				}
@@ -746,6 +761,7 @@ JS;
 				self::render_accounts( $users, $more );
 			} elseif ( 'connection' === $tab ) {
 				self::render_connection( $endpoint );
+				self::render_headless_form();
 			} else {
 				self::render_form();
 			}
@@ -787,14 +803,16 @@ JS;
 	}
 
 	/**
-	 * The Settings tab: one form with all six fields, in two cards, and Save right after the last field. An unticked
-	 * checkbox is not sent, so saving reads "not sent" as off: every field has to stay inside this one form.
+	 * The Settings tab: one form with the five fields of FORMS['settings'], in two cards, and Save right after the last
+	 * field. An unticked checkbox is not sent, so saving reads "not sent" as off: every switch has to stay inside this
+	 * one form. The public media address is on the Connection tab (render_headless_form()).
 	 */
 	private static function render_form(): void {
 		$option = Spoko_Content_MCP::SETTINGS_OPTION;
 		?>
 		<form method="post" action="options.php" class="panel">
 			<?php settings_fields( self::GROUP ); ?>
+			<input type="hidden" name="<?php echo esc_attr( $option ); ?>[_form]" value="settings">
 
 			<section class="card" aria-labelledby="spoko-content-mcp-permissions">
 				<div class="card-head"><h2 id="spoko-content-mcp-permissions"><?php esc_html_e( 'Permissions', 'spoko-content-mcp' ); ?></h2></div>
@@ -860,6 +878,29 @@ JS;
 					array( 'prepare-media-upload', 'upload-media' )
 				);
 				?>
+			</section>
+
+			<div class="save-bar">
+				<?php submit_button( '', 'primary', 'submit', false ); ?>
+				<span class="muted"><?php esc_html_e( 'Saves Permissions and Media together.', 'spoko-content-mcp' ); ?></span>
+			</div>
+		</form>
+		<?php
+	}
+
+	/**
+	 * The Connection tab's form: the public media address for headless sites, the only key of FORMS['connection'],
+	 * with its own Save. The other settings keep what was saved (sanitize() reads "_form").
+	 */
+	private static function render_headless_form(): void {
+		$option = Spoko_Content_MCP::SETTINGS_OPTION;
+		?>
+		<form method="post" action="options.php" class="panel">
+			<?php settings_fields( self::GROUP ); ?>
+			<input type="hidden" name="<?php echo esc_attr( $option ); ?>[_form]" value="connection">
+
+			<section class="card" aria-labelledby="spoko-content-mcp-headless">
+				<div class="card-head"><h2 id="spoko-content-mcp-headless"><?php esc_html_e( 'Headless site', 'spoko-content-mcp' ); ?></h2></div>
 
 				<div class="setting">
 					<h3><label for="spoko-content-mcp-media-base"><?php esc_html_e( 'Public media address', 'spoko-content-mcp' ); ?></label></h3>
@@ -886,7 +927,7 @@ JS;
 
 			<div class="save-bar">
 				<?php submit_button( '', 'primary', 'submit', false ); ?>
-				<span class="muted"><?php esc_html_e( 'Saves Permissions and Media together.', 'spoko-content-mcp' ); ?></span>
+				<span class="muted"><?php esc_html_e( 'Saves the public media address only.', 'spoko-content-mcp' ); ?></span>
 			</div>
 		</form>
 		<?php
