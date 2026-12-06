@@ -905,6 +905,13 @@ Passed on MariaDB 11.8 and MySQL 9.4 for 2.6.0. All exit 0 when everything passe
 
 ## Changelog
 
+- **2.9.2**: The warning about an administrator account with an application password names the account first, by its
+  display name with the user name labelled as one, before the words "application password". It used to print the user
+  name right after "application password:", and a random-looking user name read like the password itself. The Accounts
+  tab names accounts the same way. The public media address moved from the Settings tab to the Connection tab, under
+  Headless site, in a form with its own Save: saving either tab leaves the other tab's settings as they are. The
+  option, the constant `SPOKO_CONTENT_MCP_MEDIA_BASE` and the filters are unchanged. Nothing stored and nothing an
+  agent may do changed, so MCP clients need no restart.
 - **2.9.1**: On a site that filters `rest_url()` down to a path (`/wp-json/...`), `prepare-media-upload`
   returned an `upload_url` without scheme and host, so the agent could not send the file to it, and the endpoint
   on Settings → Spoko Content Editor (also in the configuration copied from the Connection tab) was a path as
