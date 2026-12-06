@@ -30,6 +30,7 @@ if ( false !== getenv( 'SPOKO_TEST_CASE' ) ) {
 		$GLOBALS['users'][] = (object) array(
 			'ID'         => $i + 1,
 			'user_login' => $user['login'],
+			'display_name' => isset( $user['name'] ) ? $user['name'] : $user['login'],
 			'roles'      => array( $user['role'] ),
 			'allcaps'    => $user['caps'],
 			// An empty application-password row (the last password was revoked), and an account of the network
@@ -276,13 +277,21 @@ check( 'held: no sentence about edits held before', false === strpos( status_of(
 
 // Accounts with an application password.
 $html = run_case( array( 'users' => array( $admin, $editor ) ) );
-check( 'an administrator with an application password: one warning, naming the account and linking to its profile', 1 === substr_count( warnings_of( $html ), 'notice-warning' ) && false !== strpos( warnings_of( $html ), 'An administrator account has an application password: <a href="https://cms.example.com/wp-admin/user-edit.php?user_id=1">marta</a>.' ) );
+check( 'an administrator with an application password: one warning, naming the account and linking to its profile', 1 === substr_count( warnings_of( $html ), 'notice-warning' ) && false !== strpos( warnings_of( $html ), 'The administrator account <a href="https://cms.example.com/wp-admin/user-edit.php?user_id=1">marta</a> has an application password.' ) );
 check( 'the warning links to the Accounts tab', false !== strpos( warnings_of( $html ), 'page=spoko-content-mcp&amp;tab=accounts' ) );
 check( 'the other account is not named in the warning', false === strpos( warnings_of( $html ), 'content-agent' ) );
 check( 'the status counts accounts, administrators and accounts that can do more than the tools need', false !== strpos( tile( $html, 'Accounts' ), '<p class="tile-value">2 accounts</p>' ) && false !== strpos( tile( $html, 'Accounts' ), 'Administrators: 1.' ) && false !== strpos( tile( $html, 'Accounts' ), 'Can do more than the tools need: 2.' ) );
 check( 'the warning cannot be dismissed (no dismiss class)', false === strpos( warnings_of( $html ), 'is-dismissible' ) );
 $html = run_case( array( 'users' => array( $admin, $other_admin ) ) );
-check( 'two administrators: both named in one warning', 1 === substr_count( warnings_of( $html ), 'notice-warning' ) && false !== strpos( warnings_of( $html ), 'Administrator accounts have an application password:' ) && false !== strpos( warnings_of( $html ), '>marta</a>, <a' ) && false !== strpos( warnings_of( $html ), '>piotr</a>' ) );
+check( 'two administrators: both named in one warning', 1 === substr_count( warnings_of( $html ), 'notice-warning' ) && false !== strpos( warnings_of( $html ), 'The administrator accounts <a' ) && false !== strpos( warnings_of( $html ), '>marta</a>, <a' ) && false !== strpos( warnings_of( $html ), '>piotr</a>' ) );
+// A random-looking login is named as the account's user name, before the words "application password", never
+// after them, so it cannot be read as the password itself.
+$random_admin = array( 'login' => 'gtHu6xPW2PGh36eD', 'name' => 'Szymon', 'role' => 'administrator', 'caps' => array( 'manage_options' ) );
+$html         = run_case( array( 'users' => array( $random_admin ) ) );
+check( 'an administrator with a display name: the warning names the account and labels the login as its user name', false !== strpos( warnings_of( $html ), 'The administrator account <a href="https://cms.example.com/wp-admin/user-edit.php?user_id=1">Szymon</a> (user name: <span class="login">gtHu6xPW2PGh36eD</span>) has an application password.' ) );
+check( 'no account name right after "application password:"', false === strpos( $html, 'application password:' ) );
+$html = run_case( array( 'tab' => 'accounts', 'users' => array( $random_admin ) ) );
+check( 'accounts tab: display name linked, login labelled as the user name', false !== strpos( $html, '<a class="user" href="https://cms.example.com/wp-admin/user-edit.php?user_id=1">Szymon</a> (user name: <span class="login">gtHu6xPW2PGh36eD</span>)' ) );
 $html = run_case( array( 'users' => array( $editor, $author ) ) );
 check( 'an Editor and an Author with application passwords: no warning (D9)', 0 === substr_count( warnings_of( $html ), 'notice-warning' ) );
 check( 'but the status still counts what the Editor can do', false !== strpos( tile( $html, 'Accounts' ), 'Administrators: 0.' ) && false !== strpos( tile( $html, 'Accounts' ), 'Can do more than the tools need: 1.' ) );
@@ -383,7 +392,7 @@ check( 'accounts tab: what each can also do is listed', false !== strpos( $html,
 
 // More accounts than the list shows (#88): the administrator past the limit is still warned about and listed.
 $html = run_case( array( 'filler' => 101, 'users' => array( $admin ) ) );
-check( 'an administrator after 101 other accounts: the warning names it', 1 === substr_count( warnings_of( $html ), 'notice-warning' ) && false !== strpos( warnings_of( $html ), 'An administrator account has an application password: <a href="https://cms.example.com/wp-admin/user-edit.php?user_id=102">marta</a>.' ) );
+check( 'an administrator after 101 other accounts: the warning names it', 1 === substr_count( warnings_of( $html ), 'notice-warning' ) && false !== strpos( warnings_of( $html ), 'The administrator account <a href="https://cms.example.com/wp-admin/user-edit.php?user_id=102">marta</a> has an application password.' ) );
 check( 'the status says the totals are a lower bound and counts the administrator exactly', false !== strpos( tile( $html, 'Accounts' ), '<p class="tile-value">101 or more accounts</p>' ) && false !== strpos( tile( $html, 'Accounts' ), 'Administrators: 1.' ) && false !== strpos( tile( $html, 'Accounts' ), 'Can do more than the tools need: at least 101.' ) );
 check( 'the Accounts tab count says there are more', false !== strpos( $html, '<span class="count">101+</span>' ) );
 $html = run_case( array( 'tab' => 'accounts', 'filler' => 101, 'users' => array( $admin ) ) );

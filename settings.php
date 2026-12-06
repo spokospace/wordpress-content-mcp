@@ -1144,20 +1144,46 @@ JS;
 
 		$links = array();
 		foreach ( self::administrators( $users ) as $user ) {
-			$links[] = '<a href="' . esc_url( get_edit_user_link( $user->ID ) ) . '">' . esc_html( $user->user_login ) . '</a>';
+			$links[] = self::account_label( $user );
 		}
 		if ( array() !== $links ) {
+			// The account goes before the words "application password", never after them: a random-looking user name
+			// printed after "application password:" reads like the password itself.
 			echo self::callout( // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- built from escaped parts.
 				'warning',
 				'<strong class="lead-line">' . sprintf(
-					/* translators: %s: the account names, each a link to the profile */
-					esc_html( _n( 'An administrator account has an application password: %s.', 'Administrator accounts have an application password: %s.', count( $links ), 'spoko-content-mcp' ) ),
-					implode( ', ', $links ) // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- links built above from escaped parts.
+					/* translators: %s: the accounts (display name and user name), each a link to the profile */
+					esc_html( _n( 'The administrator account %s has an application password.', 'The administrator accounts %s have an application password.', count( $links ), 'spoko-content-mcp' ) ),
+					implode( ', ', $links ) // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- labels built from escaped parts.
 				) . '</strong> '
-				. esc_html__( 'A client that signs in with it can change settings, plugins and users, not only content. Give the agent its own account with a smaller role.', 'spoko-content-mcp' ),
+				. esc_html__( 'A client that signs in with such a password can change settings, plugins and users, not only content. Give the agent its own account with a smaller role.', 'spoko-content-mcp' ),
 				'<a href="' . esc_url( self::tab_url( 'accounts' ) ) . '">' . esc_html__( 'Review accounts', 'spoko-content-mcp' ) . '</a>'
 			);
 		}
+	}
+
+	/**
+	 * An account as the screen names it: the display name linked to the profile, then the user name labelled as one
+	 * when it differs ("Szymon (user name: gtHu6xPW)"), so a random-looking login is never mistaken for a password.
+	 *
+	 * @param WP_User $user  The account.
+	 * @param string  $class Optional class for the link.
+	 * @return string Escaped HTML.
+	 */
+	public static function account_label( $user, string $class = '' ): string {
+		$login = (string) $user->user_login;
+		$name  = isset( $user->display_name ) ? trim( (string) $user->display_name ) : '';
+		$link  = '<a' . ( '' === $class ? '' : ' class="' . esc_attr( $class ) . '"' ) . ' href="' . esc_url( get_edit_user_link( $user->ID ) ) . '">'
+			. esc_html( '' === $name ? $login : $name ) . '</a>';
+		if ( '' === $name || $name === $login ) {
+			return $link;
+		}
+		return sprintf(
+			/* translators: 1: the account's display name, a link to its profile; 2: the account's user name (login) */
+			esc_html__( '%1$s (user name: %2$s)', 'spoko-content-mcp' ),
+			$link,
+			'<span class="login">' . esc_html( $login ) . '</span>'
+		);
 	}
 
 	/**
@@ -1706,7 +1732,7 @@ JS;
 									?>
 									<tr<?php echo $is_admin ? ' class="row-warn"' : ''; ?>>
 										<td>
-											<a class="user" href="<?php echo esc_url( get_edit_user_link( $user->ID ) ); ?>"><?php echo esc_html( $user->user_login ); ?></a>
+											<?php echo self::account_label( $user, 'user' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- built from escaped parts. ?>
 											<?php if ( $is_admin ) : ?>
 												<span class="row-flag"><?php echo self::icon( 'warn' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- fixed markup. ?><?php esc_html_e( 'Named in the warning above', 'spoko-content-mcp' ); ?></span>
 											<?php endif; ?>
