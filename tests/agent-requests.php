@@ -2,7 +2,8 @@
 /**
  * Tests for the Posts → Agent requests list page: which explanation and which "nothing waiting" line it gives for
  * each combination of publishing mode and holding edits, that the settings link is there only for a person who can
- * open the settings, and that the "No open requests." line is gone. Each case renders the page in a child process
+ * open the settings, and that the "No open requests." line is gone. Also the toolbar item: the same count as the menu
+ * and the list for none, one and several waiting, and nothing for a user who cannot approve. Each case renders the page in a child process
  * (the page caches what is waiting for the length of a request) with stand-ins for WordPress's output functions.
  *
  * Run: php tests/agent-requests.php
@@ -40,7 +41,7 @@ if ( false !== getenv( 'SPOKO_TEST_CASE' ) ) {
 	function wp_register_style( $handle, $src, $deps = array(), $ver = false ) { $GLOBALS['enqueued'][] = array( 'register_style', $handle ); }
 	function wp_enqueue_style( $handle ) { $GLOBALS['enqueued'][] = array( 'enqueue_style', $handle ); }
 	function wp_add_inline_style( $handle, $css ) { $GLOBALS['enqueued'][] = array( 'inline_style', $handle, 0 === strpos( $css, '.wrap.spoko-mcp' ) ); }
-	function add_submenu_page( $parent, $title, $label, $cap, $slug, $callback ) { return 'posts_page_' . $slug; }
+	function add_submenu_page( $parent, $title, $label, $cap, $slug, $callback ) { $GLOBALS['menu_label'] = $label; return 'posts_page_' . $slug; }
 	function esc_url( $s ) { return htmlspecialchars( (string) $s ); }
 	function wp_kses( $s ) { return $s; }
 	function admin_url( $path = '' ) { return 'https://cms.example.com/wp-admin/' . $path; }
@@ -50,7 +51,10 @@ if ( false !== getenv( 'SPOKO_TEST_CASE' ) ) {
 	function get_userdata( $id ) { return (object) array( 'display_name' => 'Agent' ); }
 	function get_post_thumbnail_id() { return 0; }
 	function get_post_meta( $id, $key, $single = false ) { return $GLOBALS['posts'][ $id ]->meta[ $key ] ?? ''; }
+	function _n( $one, $many, $count ) { return 1 === $count ? $one : $many; }
+	function number_format_i18n( $number ) { return number_format( $number ); }
 	function get_posts( $args ) {
+		$GLOBALS['queries'] = ( $GLOBALS['queries'] ?? 0 ) + 1;
 		$found = array();
 		foreach ( $GLOBALS['posts'] as $post ) {
 			if ( isset( $post->meta[ $args['meta_key'] ] ) && in_array( $post->post_status, (array) $args['post_status'], true ) ) {
@@ -97,8 +101,47 @@ if ( false !== getenv( 'SPOKO_TEST_CASE' ) ) {
 			),
 		);
 	}
+	// More held edits: posts 100, 101, ...
+	for ( $i = 0; $i < ( $case['more'] ?? 0 ); $i++ ) {
+		$GLOBALS['posts'][ 100 + $i ] = (object) array(
+			'ID'           => 100 + $i,
+			'post_title'   => 0 === $i ? '<b>Bold</b> & co' : ( 1 === $i ? '' : "Edit $i" ),
+			'post_type'    => 'post',
+			'post_status'  => 'publish',
+			'post_content' => 'Live',
+			'meta'         => array( Spoko_Content_MCP_Held::META => array( 'id' => "m$i", 'content' => 'Proposed', 'author' => 7, 'base_hash' => '' ) ),
+		);
+	}
+	if ( 'decided' === ( $case['state'] ?? '' ) ) {
+		$GLOBALS['posts'][5]->meta[ Spoko_Content_MCP_Publishing::REQUEST_META ]['state'] = 'approved';
+	}
+	if ( 'expired' === ( $case['state'] ?? '' ) ) {
+		$GLOBALS['posts'][5]->meta[ Spoko_Content_MCP_Publishing::REQUEST_META ]['requested'] = 1;
+	}
 	$GLOBALS['enqueued'] = array();
 	$_GET = array();
+	if ( 'bar' === $case['action'] ) {
+		$bar = new class() {
+			public $nodes = array();
+			public function add_node( $node ) { $this->nodes[] = $node; }
+		};
+		Spoko_Content_MCP_Review::menu();
+		Spoko_Content_MCP_Review::enqueue_bar_style();
+		Spoko_Content_MCP_Review::admin_bar( $bar );
+		ob_start();
+		Spoko_Content_MCP_Review::render();
+		$page = ob_get_clean();
+		echo json_encode(
+			array(
+				'nodes'   => $bar->nodes,
+				'menu'    => $GLOBALS['menu_label'],
+				'rows'    => substr_count( $page, '<a class="user"' ),
+				'styles'  => array_column( $GLOBALS['enqueued'], 1 ),
+				'queries' => $GLOBALS['queries'] ?? 0,
+			)
+		);
+		exit( 0 );
+	}
 	if ( 'enqueue' === $case['action'] ) {
 		Spoko_Content_MCP_Review::menu();
 		Spoko_Content_MCP_Review::enqueue( 'edit.php' );
@@ -119,7 +162,7 @@ function check( $name, $ok ) {
 }
 
 // Renders the page for a case and returns its HTML.
-function page( array $settings, array $caps, bool $request = false, bool $held = false, string $per_post = '', string $action = 'render' ): string {
+function page( array $settings, array $caps, bool $request = false, bool $held = false, string $per_post = '', string $action = 'render', array $extra = array() ): string {
 	$case = array(
 		'settings' => $settings,
 		'caps'     => $caps,
@@ -127,7 +170,7 @@ function page( array $settings, array $caps, bool $request = false, bool $held =
 		'held'     => $held,
 		'per_post' => $per_post,
 		'action'   => $action,
-	);
+	) + $extra;
 	$cmd  = escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( __FILE__ );
 	// putenv() instead of a `VAR=value` prefix: cmd.exe on Windows does not understand the prefix.
 	putenv( 'SPOKO_TEST_CASE=' . json_encode( $case ) );
@@ -226,6 +269,48 @@ $html = page( array( 'publish_mode' => 'approval', 'hold_live_edits' => true ), 
 check( 'something waiting: the table is inside its card and the cards stand one under the other', false !== strpos( $html, '<div class="kinds has-items">' ) && false !== strpos( $html, '<table class="table">' ) && false === strpos( $html, 'widefat' ) );
 $loaded = json_decode( page( array(), $admin, false, false, '', 'enqueue' ), true );
 check( 'the style rules are loaded on the Agent requests page and on no other', array( array( 'register_style', 'spoko-content-mcp-admin' ), array( 'enqueue_style', 'spoko-content-mcp-admin' ), array( 'inline_style', 'spoko-content-mcp-admin', true ) ) === $loaded );
+
+// The toolbar item.
+function bar( array $caps, bool $request = false, bool $held = false, array $extra = array() ): array {
+	$html = page( array( 'publish_mode' => 'approval', 'hold_live_edits' => true ), $caps, $request, $held, '', 'bar', $extra );
+	$data = json_decode( $html, true );
+	if ( ! is_array( $data ) ) {
+		echo $html . "\n";
+		return array( 'nodes' => null, 'menu' => '', 'rows' => -1, 'styles' => null, 'queries' => -1 );
+	}
+	return $data;
+}
+// Whether the toolbar, the menu and the list all say $count.
+function bar_counts( array $bar, int $count ): bool {
+	return $count === $bar['rows']
+		&& false !== strpos( $bar['menu'], '<span class="pending-count">' . $count . '</span>' )
+		&& false !== strpos( $bar['nodes'][0]['title'] ?? '', 'aria-hidden="true">' . $count . '</span><span class="screen-reader-text">' . $count . ' waiting for a decision</span>' );
+}
+$review = 'https://cms.example.com/wp-admin/admin.php?page=spoko-content-review&post=';
+
+$bar = bar( $editor );
+check( 'toolbar, nothing waiting: no item, no style', array() === $bar['nodes'] && array() === $bar['styles'] && 0 === $bar['rows'] );
+$bar = bar( $editor, true );
+check( 'toolbar, one waiting: the count of the menu and the list', bar_counts( $bar, 1 ) );
+check( 'toolbar, one waiting: links to the list, its entry to the request', 2 === count( $bar['nodes'] ) && 'https://cms.example.com/wp-admin/edit.php?page=spoko-content-review' === $bar['nodes'][0]['href'] && $review . '5' === $bar['nodes'][1]['href'] && 'Publish: Waiting post' === $bar['nodes'][1]['title'] && $bar['nodes'][0]['id'] === $bar['nodes'][1]['parent'] );
+check( 'toolbar, one waiting: its style is added to core\'s toolbar style', array( 'admin-bar' ) === $bar['styles'] );
+$bar = bar( $editor, true, true, array( 'more' => 2 ) );
+check( 'toolbar, several waiting: the count of the menu and the list', bar_counts( $bar, 4 ) && 5 === count( $bar['nodes'] ) );
+check( 'toolbar: a held edit links to its own review', $review . '12&kind=edit' === $bar['nodes'][2]['href'] && 'Edit: Held post' === $bar['nodes'][2]['title'] );
+check( 'toolbar: a title is escaped, an empty one is named', 'Edit: &lt;b&gt;Bold&lt;/b&gt; &amp; co' === $bar['nodes'][3]['title'] && 'Edit: (no title)' === $bar['nodes'][4]['title'] );
+check( 'toolbar, menu and list together read each kind once', 2 === $bar['queries'] );
+$bar = bar( $editor, false, false, array( 'more' => 10 ) );
+check( 'toolbar, ten waiting: all named, no "Show all"', bar_counts( $bar, 10 ) && 11 === count( $bar['nodes'] ) && false === strpos( end( $bar['nodes'] )['title'], 'Show all' ) );
+$bar = bar( $editor, false, false, array( 'more' => 11 ) );
+check( 'toolbar, eleven waiting: ten named, then "Show all 11"', bar_counts( $bar, 11 ) && 12 === count( $bar['nodes'] ) && 'Show all 11' === end( $bar['nodes'] )['title'] && $bar['nodes'][0]['href'] === end( $bar['nodes'] )['href'] );
+foreach ( array( 'decided', 'expired' ) as $state ) {
+	$bar = bar( $editor, true, false, array( 'state' => $state ) );
+	check( "toolbar: a request that is $state does not count", array() === $bar['nodes'] && 0 === $bar['rows'] );
+}
+$bar = bar( array( 'edit_post', 'edit_posts' ), true, true );
+check( 'toolbar, a user who cannot publish: no item, no style, no count in the menu', array() === $bar['nodes'] && array() === $bar['styles'] && false === strpos( $bar['menu'], 'pending-count' ) );
+$bar = bar( array( 'publish_posts' ), true, true );
+check( 'toolbar, a user who may not decide on these posts: no item', array() === $bar['nodes'] );
 
 echo "\n$pass passed, $fail failed\n";
 exit( $fail ? 1 : 0 );
