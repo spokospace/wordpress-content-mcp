@@ -908,6 +908,11 @@ Passed on MariaDB 11.8 and MySQL 9.4 for 2.6.0. All exit 0 when everything passe
 
 ## Changelog
 
+- **2.10.0**: While an agent's request waits for your decision, the wp-admin toolbar shows **Agent requests** with the
+  count. It opens Posts → Agent requests, and its submenu opens each request: posts to publish and edits to published
+  posts, the first ten by title. Only people who can decide on a request see it, and with nothing waiting there is
+  no item. On a phone it is an icon with the count. Nothing stored and nothing an agent may do changed, so MCP
+  clients need no restart.
 - **2.9.2**: The warning about an administrator account with an application password names the account first, by its
   display name with the user name labelled as one, before the words "application password". It used to print the user
   name right after "application password:", and a random-looking user name read like the password itself. The Accounts
