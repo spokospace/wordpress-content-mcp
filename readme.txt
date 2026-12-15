@@ -63,7 +63,7 @@ or with the `spoko_content_mcp_create_drafts` filter.
 
 = Review and publishing =
 
-By default an agent can prepare a post and ask; a person approves in WordPress. `request-publish` checks the post, sets it to Pending Review and returns a review link, which the agent hands to the person. The review page (Posts > Agent requests) shows what goes live: title, slug, excerpt, terms, featured image, the agent's note, broken links and images, and links to the preview and the editor. Approve publishes or schedules the post under the approving person's own account, so the agent's user never needs `publish_posts`; if the post changed after the page was loaded, nothing is approved. Send back returns it to draft with a comment the agent reads with `find-posts`.
+By default an agent can prepare a post and ask; a person approves in WordPress. `request-publish` checks the post, sets it to Pending Review and returns a review link, which the agent hands to the person. The review page (Posts > Agent requests) shows what goes live: title, slug, excerpt, terms, featured image, the agent's note, broken links and images, and links to the preview and the editor. Approve publishes or schedules the post under the approving person's own account, so the agent's user never needs `publish_posts`; if the post changed after the page was loaded, nothing is approved. Send back returns it to draft with a comment the agent reads with `find-posts`. While something waits for you, the toolbar in wp-admin shows Agent requests with the count and a link to each request.
 
 The publish mode is set under Settings > Spoko Content Editor or in `wp-config.php`:
 

@@ -5,6 +5,7 @@
  * Send back. The decision itself is Spoko_Content_MCP_Publishing::decide(), run under the approver's own rights.
  * With &kind=edit the page shows an edit to a live post held for approval (held.php): the diff against the published
  * content, Approve and apply, Send back and Discard, decided by Spoko_Content_MCP_Held::decide().
+ * The menu's count and the toolbar item in wp-admin show the same requests as the list (waiting()).
  *
  * Plain server-rendered admin, no JavaScript. Everything the agent wrote (title, excerpt, note) is escaped; the
  * content is shown only through the preview link, never inline.
@@ -20,6 +21,16 @@ final class Spoko_Content_MCP_Review {
 	 * admin-post.php action of the review form.
 	 */
 	const ACTION = 'spoko_content_review';
+
+	/**
+	 * Id of the toolbar item; its entries are <id>-publish-<post ID>, <id>-edit-<post ID> and <id>-all.
+	 */
+	const BAR_ID = 'spoko-content-review';
+
+	/**
+	 * Requests named in the toolbar item's submenu; with more waiting, its last entry opens the whole list.
+	 */
+	const BAR_LIMIT = 10;
 
 	/**
 	 * Messages shown after a decision, by the code in the redirect.
@@ -55,6 +66,9 @@ final class Spoko_Content_MCP_Review {
 	public static function init(): void {
 		add_action( 'admin_menu', array( __CLASS__, 'menu' ) );
 		add_action( 'admin_enqueue_scripts', array( __CLASS__, 'enqueue' ) );
+		add_action( 'admin_enqueue_scripts', array( __CLASS__, 'enqueue_bar_style' ) );
+		// After core's Comments (60), before New (70).
+		add_action( 'admin_bar_menu', array( __CLASS__, 'admin_bar' ), 65 );
 		add_action( 'admin_post_' . self::ACTION, array( __CLASS__, 'handle_post' ) );
 		add_filter( 'post_row_actions', array( __CLASS__, 'row_action' ), 10, 2 );
 		add_filter( 'page_row_actions', array( __CLASS__, 'row_action' ), 10, 2 );
@@ -64,13 +78,121 @@ final class Spoko_Content_MCP_Review {
 	 * Posts → Agent requests, with a count of the requests the user can approve.
 	 */
 	public static function menu(): void {
-		$count = current_user_can( 'publish_posts' ) ? count( self::open_requests() ) + count( self::open_edits() ) : 0;
+		$count = count( self::waiting() );
 		$label = __( 'Agent requests', 'spoko-content-mcp' );
 		if ( $count ) {
 			$label .= sprintf( ' <span class="awaiting-mod count-%1$d"><span class="pending-count">%1$d</span></span>', $count );
 		}
 		$hook = add_submenu_page( 'edit.php', __( 'Agent requests', 'spoko-content-mcp' ), $label, 'publish_posts', Spoko_Content_MCP_Publishing::REVIEW_PAGE, array( __CLASS__, 'render' ) );
 		self::$hook = is_string( $hook ) ? $hook : '';
+	}
+
+	/**
+	 * Everything the Agent requests page lists for the current user, in its order: publish requests, then held edits.
+	 * Empty for a user who cannot open the page. Costs no query of its own: both lists are read once per request.
+	 *
+	 * @return array[] Each with kind (publish, edit) and post (WP_Post).
+	 */
+	private static function waiting(): array {
+		if ( ! current_user_can( 'publish_posts' ) ) {
+			return array();
+		}
+		$items = array();
+		foreach ( self::open_requests() as $post ) {
+			$items[] = array(
+				'kind' => 'publish',
+				'post' => $post,
+			);
+		}
+		foreach ( self::open_edits() as $post ) {
+			$items[] = array(
+				'kind' => 'edit',
+				'post' => $post,
+			);
+		}
+		return $items;
+	}
+
+	/**
+	 * "Agent requests" in the wp-admin toolbar while something waits for the current user: the count, a link to the
+	 * list, and a submenu that opens each request. Nothing waiting, no item.
+	 *
+	 * @param WP_Admin_Bar $bar The toolbar.
+	 */
+	public static function admin_bar( $bar ): void {
+		$items = self::waiting();
+		$count = count( $items );
+		if ( ! $count ) {
+			return;
+		}
+		$list = admin_url( 'edit.php?page=' . Spoko_Content_MCP_Publishing::REVIEW_PAGE );
+		/* translators: Hidden accessibility text, read after "Agent requests". %s: number of requests */
+		$text = sprintf( _n( '%s waiting for a decision', '%s waiting for a decision', $count, 'spoko-content-mcp' ), number_format_i18n( $count ) );
+		$bar->add_node(
+			array(
+				'id'    => self::BAR_ID,
+				'title' => '<span class="ab-icon" aria-hidden="true"></span><span class="ab-label">' . esc_html__( 'Agent requests', 'spoko-content-mcp' ) . '</span> '
+					. '<span class="spoko-bar-count" aria-hidden="true">' . esc_html( number_format_i18n( $count ) ) . '</span>'
+					. '<span class="screen-reader-text">' . esc_html( $text ) . '</span>',
+				'href'  => $list,
+			)
+		);
+		foreach ( array_slice( $items, 0, self::BAR_LIMIT ) as $item ) {
+			$post = $item['post'];
+			if ( 'edit' === $item['kind'] ) {
+				/* translators: %s: post title */
+				$label = sprintf( __( 'Edit: %s', 'spoko-content-mcp' ), self::title( $post ) );
+				$url   = Spoko_Content_MCP_Held::review_url( $post->ID );
+			} else {
+				/* translators: %s: post title */
+				$label = sprintf( __( 'Publish: %s', 'spoko-content-mcp' ), self::title( $post ) );
+				$url   = Spoko_Content_MCP_Publishing::review_url( $post->ID );
+			}
+			$bar->add_node(
+				array(
+					'parent' => self::BAR_ID,
+					'id'     => self::BAR_ID . '-' . $item['kind'] . '-' . $post->ID,
+					'title'  => esc_html( $label ), // The toolbar prints titles as they are.
+					'href'   => $url,
+				)
+			);
+		}
+		if ( $count > self::BAR_LIMIT ) {
+			$bar->add_node(
+				array(
+					'parent' => self::BAR_ID,
+					'id'     => self::BAR_ID . '-all',
+					/* translators: %s: number of requests */
+					'title'  => esc_html( sprintf( __( 'Show all %s', 'spoko-content-mcp' ), number_format_i18n( $count ) ) ),
+					'href'   => $list,
+				)
+			);
+		}
+	}
+
+	/**
+	 * The toolbar item's few rules, added to core's toolbar style only while the item is there. On a phone core hides
+	 * the toolbar items it does not know and clips .ab-label, so the item is shown there as its icon and count.
+	 */
+	public static function enqueue_bar_style(): void {
+		if ( ! self::waiting() ) {
+			return;
+		}
+		$item = '#wpadminbar #wp-admin-bar-' . self::BAR_ID;
+		wp_add_inline_style(
+			'admin-bar',
+			$item . ' > .ab-item .ab-icon:before{content:"\\f12a";top:2px}'
+			. $item . ' .spoko-bar-count{display:inline-block;min-width:18px;height:18px;margin-left:4px;padding:0 5px;box-sizing:border-box;border-radius:9px;background:#d63638;color:#fff;font-size:11px;line-height:18px;text-align:center;vertical-align:middle;position:relative;top:-1px}'
+			. $item . ' .ab-submenu .ab-item{max-width:480px;overflow:hidden;text-overflow:ellipsis}'
+			. '@media screen and (max-width:782px){'
+			. '#wpadminbar li#wp-admin-bar-' . self::BAR_ID . '{display:block;position:static}'
+			. $item . ' > .ab-sub-wrapper{left:0;right:0}'
+			. $item . ' .ab-submenu .ab-item{max-width:none;height:auto;white-space:normal}'
+			. $item . ' > .ab-item{position:relative}'
+			. $item . ' > .ab-item .ab-icon:before{font-size:32px;top:5px}'
+			. $item . ' .spoko-bar-count{position:absolute;top:4px;right:2px;margin:0}'
+			. '}'
+		);
 	}
 
 	/**
@@ -418,7 +540,7 @@ final class Spoko_Content_MCP_Review {
 					$request = Spoko_Content_MCP_Publishing::get_request( $post->ID );
 					?>
 					<tr>
-						<td><a class="user" href="<?php echo esc_url( Spoko_Content_MCP_Publishing::review_url( $post->ID ) ); ?>"><?php echo esc_html( '' === $post->post_title ? __( '(no title)', 'spoko-content-mcp' ) : $post->post_title ); ?></a></td>
+						<td><a class="user" href="<?php echo esc_url( Spoko_Content_MCP_Publishing::review_url( $post->ID ) ); ?>"><?php echo esc_html( self::title( $post ) ); ?></a></td>
 						<td data-label="<?php echo esc_attr__( 'Requested by', 'spoko-content-mcp' ); ?>"><?php echo esc_html( self::by( (int) $request['user'], (int) $request['requested'] ) ); ?></td>
 						<td data-label="<?php echo esc_attr__( 'Goes live', 'spoko-content-mcp' ); ?>"><?php echo esc_html( self::goes_live( $request ) ); ?></td>
 						<td data-label="<?php echo esc_attr__( 'Problems', 'spoko-content-mcp' ); ?>"><?php echo esc_html( (string) count( $request['links'] ) ); ?></td>
@@ -562,7 +684,7 @@ final class Spoko_Content_MCP_Review {
 					}
 					?>
 					<tr>
-						<td><a class="user" href="<?php echo esc_url( Spoko_Content_MCP_Held::review_url( $post->ID ) ); ?>"><?php echo esc_html( '' === $post->post_title ? __( '(no title)', 'spoko-content-mcp' ) : $post->post_title ); ?></a></td>
+						<td><a class="user" href="<?php echo esc_url( Spoko_Content_MCP_Held::review_url( $post->ID ) ); ?>"><?php echo esc_html( self::title( $post ) ); ?></a></td>
 						<td data-label="<?php echo esc_attr__( 'Proposed by', 'spoko-content-mcp' ); ?>"><?php echo esc_html( self::by( $record['author'], $record['updated'] ) ); ?></td>
 						<td data-label="<?php echo esc_attr__( 'State', 'spoko-content-mcp' ); ?>"><?php echo esc_html( self::held_state( $record, Spoko_Content_MCP_Held::live_changed( $post, $record ) ) ); ?></td>
 					</tr>
@@ -851,6 +973,15 @@ final class Spoko_Content_MCP_Review {
 	private static function user_name( int $user_id ): string {
 		$user = $user_id ? get_userdata( $user_id ) : false;
 		return $user ? $user->display_name : __( 'unknown user', 'spoko-content-mcp' );
+	}
+
+	/**
+	 * The post's title for a list, not escaped.
+	 *
+	 * @param WP_Post $post The post.
+	 */
+	private static function title( $post ): string {
+		return '' === $post->post_title ? __( '(no title)', 'spoko-content-mcp' ) : $post->post_title;
 	}
 
 	private static function status_label( string $status ): string {

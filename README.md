@@ -83,7 +83,8 @@ tools.
 `manage_options`) opens with its warnings and its status, and has four tabs under them: **Settings**, **Tools**,
 **Accounts** and **Connection**. Each tab is a page load of the same screen (`&tab=tools`, `&tab=accounts`,
 `&tab=connection`; the address without a tab opens Settings). The screen has the plugin's own look, whose style
-rules are printed in the page on this screen and on Posts → Agent requests only.
+rules are printed in the page on this screen and on Posts → Agent requests only (the toolbar item for waiting
+requests brings a few rules of its own).
 
 ![Settings → Spoko Content Editor: the status tiles, the four tabs, and the top of the Permissions card with the switches for drafts and for categories and tags](art/wporg/screenshot-6.png)
 
@@ -514,7 +515,8 @@ for another. An unknown value counts as `approval`.
    open the link itself.
 4. The person opens the **review page**, `wp-admin/admin.php?page=spoko-content-review&post=<ID>`,
    also listed under **Posts → Agent requests** (with a count of open requests) and as "Review agent
-   request" in the posts list. It needs a login with `edit_post` and `publish_post` on that post, and
+   request" in the posts list. While something waits for the signed-in person, the wp-admin toolbar has an
+   **Agent requests** item with the same count; its submenu opens each request, held edits included. It needs a login with `edit_post` and `publish_post` on that post, and
    shows what goes live: title, slug, excerpt, categories, tags, featured image, the agent's note, the
    block structure check, the broken links and images, and buttons for the preview, the editor and the
    revisions screen. The date can be changed there.
@@ -884,7 +886,8 @@ the screen's sanitizer, the client configuration and the capabilities listed per
 `settings-status.php` renders the settings screen and each of its tabs: the warning notices, the status of what is
 in effect, the notices next to their fields, the Copy button and where its script is loaded.
 `agent-requests.php` renders Posts → Agent requests for each combination of publishing mode and holding edits: the
-explanation, the "nothing waiting" line and who gets the settings link.
+explanation, the "nothing waiting" line and who gets the settings link, and the toolbar item against the menu's count
+and the list.
 `updater.php` checks the updater against stubbed GitHub responses. `media-usage.php` covers
 `find-media-usage` and `delete-media` with a stub `$wpdb` that applies the plugin's `LIKE` filters to
 sample rows: every kind of place, revisions and longer names that must not count, and each skip
