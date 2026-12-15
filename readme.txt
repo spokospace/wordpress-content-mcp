@@ -5,7 +5,7 @@ Requires at least: 6.9
 Tested up to: 7.1
 Requires PHP: 8.1
 Requires Plugins: mcp-adapter
-Stable tag: 2.9.2
+Stable tag: 2.10.0
 License: MIT
 License URI: https://opensource.org/license/mit
 
@@ -160,6 +160,10 @@ The tools work on block content. Classic (freeform) content is reported as such 
 
 == Changelog ==
 
+= 2.10.0 =
+* New: while an agent's request waits for your decision, the toolbar in wp-admin shows Agent requests with the count. It opens Posts > Agent requests, and its submenu opens each request: posts to publish and edits to published posts, the first ten by title. Only people who can decide on a request see it, and with nothing waiting there is no item.
+* Nothing stored and nothing an agent may do changed, so MCP clients need no restart.
+
 = 2.9.2 =
 * Changed: the warning about an administrator account with an application password names the account first, by its display name with the user name labelled as one. It used to print the user name right after "application password:", where a random-looking user name read like the password itself. The Accounts tab names accounts the same way.
 * Changed: the public media address moved from the Settings tab to the Connection tab, under Headless site, in a form with its own Save. Saving either tab leaves the other tab's settings as they are. The option, the `SPOKO_CONTENT_MCP_MEDIA_BASE` constant and the filters are unchanged.
@@ -262,6 +266,9 @@ The tools work on block content. Classic (freeform) content is reported as such 
 * First public release.
 
 == Upgrade Notice ==
+
+= 2.10.0 =
+The wp-admin toolbar shows how many agent requests wait for your decision, with a link to each. Nothing stored changed.
 
 = 2.9.2 =
 The administrator warning names the account before the words "application password", and the public media address moved to the Connection tab. Nothing stored changed.
