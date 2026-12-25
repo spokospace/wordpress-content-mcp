@@ -5,7 +5,7 @@ Requires at least: 6.9
 Tested up to: 7.1
 Requires PHP: 8.1
 Requires Plugins: mcp-adapter
-Stable tag: 2.10.0
+Stable tag: 2.11.0
 License: MIT
 License URI: https://opensource.org/license/mit
 
@@ -161,7 +161,7 @@ The tools work on block content. Classic (freeform) content is reported as such 
 
 == Changelog ==
 
-= Unreleased =
+= 2.11.0 =
 * New tool `update-live-fields`: an agent proposes a title, excerpt and SEO fields for a published post, and a person approves them together with the content edit. Only while edits to published posts are held.
 * New: an `seo` object (Rank Math title, description and focus keyword) in `get-outline`, `create-draft` and `update-draft`. Another SEO plugin can be mapped with the filter `spoko_content_mcp_seo_meta`.
 * Fixed: an edit by an account without `unfiltered_html` emptied PDF previews from another host and removed iframes elsewhere in the post. Embeds the post already has are now kept; new addresses are filtered as before.
@@ -273,6 +273,9 @@ The tools work on block content. Classic (freeform) content is reported as such 
 * First public release.
 
 == Upgrade Notice ==
+
+= 2.11.0 =
+Agents can propose the title, excerpt and Rank Math fields of a published post, held for your approval. Edits no longer empty PDF previews already in a post. Restart the MCP client to see the new tool.
 
 = 2.10.0 =
 The wp-admin toolbar shows how many agent requests wait for your decision, with a link to each. Nothing stored changed.
