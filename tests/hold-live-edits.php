@@ -126,15 +126,18 @@ function delete_post_meta( $id, $key ) { unset( $GLOBALS['posts'][ $id ]->meta[ 
 function get_post_thumbnail_id( $post ) { return (int) ( ( is_object( $post ) ? $post : get_post( $post ) )->meta['_thumbnail_id'] ?? 0 ); }
 function wp_get_object_terms( $id, $taxonomies, $args ) { return $GLOBALS['posts'][ $id ]->meta['terms'] ?? array(); }
 function wp_update_post( $postarr, $wp_error = false ) {
+	if ( ! empty( $GLOBALS['update_fails'] ) ) {
+		return new WP_Error( 'db_update_error', 'Could not update post in the database.' );
+	}
 	$GLOBALS['updates'][] = $postarr + array( 'by' => $GLOBALS['user'] );
 	$post                 = $GLOBALS['posts'][ $postarr['ID'] ];
-	foreach ( array( 'post_status', 'post_date', 'post_date_gmt', 'post_content' ) as $field ) {
+	foreach ( array( 'post_status', 'post_date', 'post_date_gmt', 'post_content', 'post_title', 'post_excerpt' ) as $field ) {
 		if ( isset( $postarr[ $field ] ) ) {
 			$post->$field = $postarr[ $field ];
 		}
 	}
-	if ( isset( $postarr['post_content'] ) ) {
-		// WordPress keeps a revision of every content change: newest first.
+	if ( array_intersect_key( $postarr, array_flip( array( 'post_content', 'post_title', 'post_excerpt' ) ) ) ) {
+		// WordPress keeps a revision of every content, title or excerpt change: newest first.
 		$GLOBALS['revisions'][ $postarr['ID'] ] = array( 1000 + count( $GLOBALS['updates'] ) => true ) + ( $GLOBALS['revisions'][ $postarr['ID'] ] ?? array() );
 	}
 	return $postarr['ID'];
@@ -538,6 +541,86 @@ $GLOBALS['uneditable'] = array();
 unset( $_GET['spoko_held'] );
 check( 'without the query argument nothing changes', array( $original ) === Spoko_Content_MCP_Held::preview_posts( array( $original ), new Fake_Query() ) );
 check( 'Polylang and Duplicate Post do not copy a held edit', array( 'a' ) === Spoko_Content_MCP_Held::without_meta( array( 'a', Spoko_Content_MCP_Held::META ) ) && in_array( Spoko_Content_MCP_Held::META, Spoko_Content_MCP_Held::with_meta( array() ), true ) );
+
+// ---------------------------------------------------------------------------------------------------------
+// update-live-fields: title, excerpt and SEO fields
+// ---------------------------------------------------------------------------------------------------------
+
+function fields( $id, $input ) {
+	return Spoko_Content_MCP_Fields::update_live( $input + array( 'post_id' => $id, 'expected_hash' => read_hash( $id ) ) );
+}
+function outline_of( $id, $version = 'held' ) {
+	return Spoko_Content_MCP::get_outline( array( 'post_id' => $id, 'version' => $version ) );
+}
+$tool = abilities()['spoko-content/update-live-fields'] ?? null;
+check( 'update-live-fields is registered while edits are held, not destructive, closed schema', $tool && false === $tool['meta']['annotations']['destructive'] && false === $tool['input_schema']['additionalProperties'] );
+hold( false );
+check( 'and only then', ! isset( abilities()['spoko-content/update-live-fields'] ) );
+hold( true );
+
+live( 60 );
+$r = fields( 60, array( 'seo' => array( 'title' => 'T' ) ) );
+check( 'no SEO plugin: seo_inactive, nothing held, seo reads null', 'seo_inactive' === code( $r ) && null === record( 60 ) && null === outline_of( 60 )['seo'] );
+$GLOBALS['filters']['spoko_content_mcp_seo_meta'] = function () { return Spoko_Content_MCP_Fields::RANK_MATH + array( 'robots' => 'rank_math_robots' ); };
+check( 'no field but the three', array( 'title', 'description', 'focus_keyword' ) === array_keys( Spoko_Content_MCP_Fields::seo_map() ) );
+$GLOBALS['posts'][60]->meta['rank_math_description'] = 'Old description';
+$GLOBALS['posts'][60]->post_excerpt                  = 'Old excerpt';
+check( 'nothing sent: nothing_to_update', 'nothing_to_update' === code( fields( 60, array() ) ) );
+check( 'an empty title is refused', 'no_title' === code( fields( 60, array( 'title' => ' <b></b> ' ) ) ) );
+check( 'a stale hash is refused', 'stale_hash' === code( fields( 60, array( 'title' => 'X', 'expected_hash' => 'old' ) ) ) );
+add_post( 61, array( 'post_status' => 'draft', 'post_content' => para( 'Draft' ) ) );
+check( 'a draft is not for this tool', 'not_held' === code( fields( 61, array( 'title' => 'X' ) ) ) && 'A title' === $GLOBALS['posts'][61]->post_title );
+
+$change = array( 'title' => 'New <i>title</i>', 'seo' => array( 'title' => '%title% | %category%', 'description' => 'New description' ) );
+$r      = fields( 60, $change + array( 'dry_run' => true ) );
+check( 'dry run: previous and current, nothing held', true === $r['dry_run'] && 'Old description' === $r['previous']['seo']['description'] && 'New title' === $r['current']['title'] && array( 'title', 'seo.title', 'seo.description' ) === $r['changed'] && null === record( 60 ) );
+$r = fields( 60, $change );
+check( 'held with a review link, the published post unchanged', true === $r['held'] && ! empty( $r['review_url'] ) && 'A title' === $GLOBALS['posts'][60]->post_title && 'Old description' === $GLOBALS['posts'][60]->meta['rank_math_description'] && ! isset( $GLOBALS['posts'][60]->meta['rank_math_title'] ) );
+check( 'a Rank Math variable is kept whole', '%title% | %category%' === $r['current']['seo']['title'] );
+$held = outline_of( 60 );
+$pub  = outline_of( 60, 'live' );
+check( 'reads show the held fields, version live the published ones', 'New title' === $held['title'] && 'New description' === $held['seo']['description'] && 'Old excerpt' === $held['excerpt'] && 'A title' === $pub['title'] && 'Old description' === $pub['seo']['description'] && '' === $pub['seo']['title'] );
+replace( 60, 'With content' );
+check( 'a content edit joins the same held edit', 'New title' === record( 60 )['fields']['title'] && para( 'With content' ) === record( 60 )['content'] );
+fields( 60, array( 'title' => 'A title' ) );
+check( 'the published value again withdraws that field only', array( 'seo.title', 'seo.description' ) === array_keys( record( 60 )['fields'] ) && array( 'seo.title', 'seo.description' ) === array_keys( record( 60 )['base_fields'] ) );
+fields( 60, array( 'title' => 'New title', 'excerpt' => '' ) );
+
+$form = edit_form( 60 );
+$GLOBALS['posts'][60]->meta['rank_math_description'] = 'Changed by a person';
+check( 'a field changed live meanwhile: live_changed, and the old page is refused', true === outline_of( 60 )['held']['live_changed'] && 'changed' === code( as_user( 3, function () use ( $form ) { return Spoko_Content_MCP_Held::decide( 60, 'apply', $form ); } ) ) );
+check( 'approving then needs the tick', 'live_changed' === code( as_user( 3, function () { return Spoko_Content_MCP_Held::decide( 60, 'apply', edit_form( 60 ) ); } ) ) );
+$GLOBALS['posts'][60]->meta['rank_math_description'] = 'Old description';
+$GLOBALS['update_fails'] = true;
+$r                       = as_user( 3, function () { return Spoko_Content_MCP_Held::decide( 60, 'apply', edit_form( 60 ) ); } );
+check( 'a failed save leaves the SEO fields as published and the edit held', 'db_update_error' === code( $r ) && 'Old description' === $GLOBALS['posts'][60]->meta['rank_math_description'] && ! isset( $GLOBALS['posts'][60]->meta['rank_math_title'] ) && null !== record( 60 ) );
+unset( $GLOBALS['update_fails'] );
+$r    = as_user( 3, function () { return Spoko_Content_MCP_Held::decide( 60, 'apply', edit_form( 60 ) ); } );
+$post = $GLOBALS['posts'][60];
+check( 'approved: content, title, excerpt and SEO fields saved in one update', 'applied' === $r && 'New title' === $post->post_title && '' === $post->post_excerpt && para( 'With content' ) === $post->post_content && 'New description' === $post->meta['rank_math_description'] && '%title% | %category%' === $post->meta['rank_math_title'] && 1 === count( array_filter( $GLOBALS['updates'], function ( $u ) { return 60 === $u['ID']; } ) ) );
+check( 'the hold is gone', null === record( 60 ) );
+
+$before = $GLOBALS['revision_meta'];
+fields( 60, array( 'seo' => array( 'title' => '' ) ) );
+$r = as_user( 3, function () { return Spoko_Content_MCP_Held::decide( 60, 'apply', edit_form( 60 ) ); } );
+check( 'SEO alone: an empty value deletes the meta, the post is saved, no older revision is marked', 'applied' === $r && ! array_key_exists( 'rank_math_title', $GLOBALS['posts'][60]->meta ) && $before === $GLOBALS['revision_meta'] && 2 === count( array_filter( $GLOBALS['updates'], function ( $u ) { return 60 === $u['ID']; } ) ) );
+fields( 60, array( 'seo' => array( 'title' => 'Waiting' ) ) );
+$map = $GLOBALS['filters']['spoko_content_mcp_seo_meta'];
+unset( $GLOBALS['filters']['spoko_content_mcp_seo_meta'] );
+$r = as_user( 3, function () { return Spoko_Content_MCP_Held::decide( 60, 'apply', edit_form( 60 ) ); } );
+check( 'SEO plugin turned off before the approval: refused, the edit stays held', 'seo_inactive' === code( $r ) && 'Waiting' === record( 60 )['fields']['seo.title'] );
+$GLOBALS['filters']['spoko_content_mcp_seo_meta'] = $map;
+$r = as_user( 3, function () { return Spoko_Content_MCP_Held::decide( 60, 'apply', edit_form( 60 ) ); } );
+check( 'turned on again: the same edit applies', 'applied' === $r && 'Waiting' === $GLOBALS['posts'][60]->meta['rank_math_title'] );
+fields( 60, array( 'title' => 'Again' ) );
+$r = fields( 60, array( 'title' => 'New title' ) );
+check( 'back to the published values: nothing is held', false === $r['held'] && null === record( 60 ) );
+unset( $GLOBALS['filters']['spoko_content_mcp_seo_meta'] );
+
+// A record from before this version has no fields.
+live( 62 );
+$GLOBALS['posts'][62]->meta[ Spoko_Content_MCP_Held::META ] = array( 'id' => 'old', 'content' => para( 'Old hold' ), 'base_hash' => hash_of( 62 ), 'base_thumb' => 0, 'author' => 7, 'updated_by' => 7, 'created' => 1, 'updated' => 1, 'note' => '', 'review' => array( 'state' => 'open', 'comment' => '' ) );
+check( 'an edit held by an older version still applies', 'applied' === as_user( 3, function () { return Spoko_Content_MCP_Held::decide( 62, 'apply', edit_form( 62 ) ); } ) && para( 'Old hold' ) === $GLOBALS['posts'][62]->post_content );
 
 // A held edit stays held after the switch goes off, until a person decides.
 hold( false );

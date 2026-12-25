@@ -878,5 +878,13 @@ define( 'SPOKO_CONTENT_MCP_CREATE_DRAFTS', false );
 check( 'the constant turns it off', ! isset( private_call( 'abilities' )['spoko-content/create-draft'] ) );
 check( 'the other tools stay', isset( private_call( 'abilities' )['spoko-content/replace-block'] ) );
 
+// SEO fields.
+$count = count( $GLOBALS['posts'] );
+check( 'no SEO plugin: seo_inactive, no draft made', 'seo_inactive' === create( array( 'seo' => array( 'title' => 'T' ) ) )->get_error_code() && $count === count( $GLOBALS['posts'] ) );
+$GLOBALS['filters']['spoko_content_mcp_seo_meta'] = function () { return Spoko_Content_MCP_Fields::RANK_MATH; };
+$r = create( array( 'seo' => array( 'title' => 'T', 'description' => '' ) ) );
+check( 'SEO fields are saved with the draft, an empty one is left out', array( 'title' => 'T', 'description' => '' ) === $r['seo'] && 'T' === $GLOBALS['posts'][ $r['post_id'] ]->meta['rank_math_title'] && ! isset( $GLOBALS['posts'][ $r['post_id'] ]->meta['rank_math_description'] ) );
+unset( $GLOBALS['filters']['spoko_content_mcp_seo_meta'] );
+
 echo "\n$pass passed, $fail failed\n";
 exit( $fail ? 1 : 0 );

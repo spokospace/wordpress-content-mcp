@@ -335,7 +335,7 @@ foreach ( array( true, false ) as $drafts ) {
 					$served  = server_tools();
 					sort( $on );
 					sort( $served );
-					$all_ok  = $all_ok && $on === $served && ! in_array( 'spoko/posts-get', $on, true ) && 24 === count( $map );
+					$all_ok  = $all_ok && $on === $served && ! in_array( 'spoko/posts-get', $on, true ) && 25 === count( $map );
 					foreach ( off_tools() as $name ) {
 						$off_has_reason = $off_has_reason && '' !== $map[ $name ]['reason'];
 					}
@@ -354,7 +354,7 @@ $all_names = array_map( function ( $name ) { return str_replace( 'spoko-content/
 $listed    = array_keys( Spoko_Content_MCP_Settings::TOOLS );
 sort( $all_names );
 sort( $listed );
-check( 'the screen lists every tool the plugin can register, and no other', 24 === count( $listed ) && $all_names === $listed );
+check( 'the screen lists every tool the plugin can register, and no other', 25 === count( $listed ) && $all_names === $listed );
 $definitions = ( new ReflectionMethod( 'Spoko_Content_MCP', 'abilities' ) )->invoke( null );
 $access_ok = true;
 foreach ( Spoko_Content_MCP_Settings::TOOLS as $name => $spec ) {
@@ -371,8 +371,8 @@ check( 'six groups in the order of the spec', array( 'posts', 'blocks', 'media',
 check( 'Posts and pages: find-posts, create-draft, update-draft', array( 'find-posts', 'create-draft', 'update-draft' ) === $in_group['posts'] );
 check( 'Blocks: eight tools', array( 'get-outline', 'get-blocks', 'validate-post', 'insert-blocks', 'move-blocks', 'replace-block', 'delete-block', 'unwrap-block' ) === $in_group['blocks'] );
 check( 'Media: eight tools', array( 'find-media', 'find-media-usage', 'link-images', 'replace-media', 'set-featured-image', 'delete-media', 'prepare-media-upload', 'upload-media' ) === $in_group['media'] );
-check( 'Categories and tags, Links and Publishing and approval', array( 'create-term' ) === $in_group['terms'] && array( 'check-links' ) === $in_group['links'] && array( 'request-publish', 'publish-post', 'discard-held-edit' ) === $in_group['publishing'] );
-check( 'no tool is in two groups', 24 === count( array_unique( array_merge( ...array_values( $in_group ) ) ) ) );
+check( 'Categories and tags, Links and Publishing and approval', array( 'create-term' ) === $in_group['terms'] && array( 'check-links' ) === $in_group['links'] && array( 'request-publish', 'publish-post', 'update-live-fields', 'discard-held-edit' ) === $in_group['publishing'] );
+check( 'no tool is in two groups', 25 === count( array_unique( array_merge( ...array_values( $in_group ) ) ) ) );
 
 // Each switch, turned off from everything on, takes exactly its tools off.
 $off_cases = array(
@@ -380,7 +380,7 @@ $off_cases = array(
 	'categories and tags off' => array( array( true, false, 'direct', true, true ), array( 'create-term' ) ),
 	'publishing Approval'   => array( array( true, true, 'approval', true, true ), array( 'publish-post' ) ),
 	'publishing Off'        => array( array( true, true, 'off', true, true ), array( 'request-publish', 'publish-post' ) ),
-	'published posts off'   => array( array( true, true, 'direct', false, true ), array( 'discard-held-edit' ) ),
+	'published posts off'   => array( array( true, true, 'direct', false, true ), array( 'update-live-fields', 'discard-held-edit' ) ),
 	'media upload off'      => array( array( true, true, 'direct', true, false ), array( 'prepare-media-upload', 'upload-media' ) ),
 );
 set_switches( true, true, 'direct', true, true );
@@ -410,12 +410,12 @@ $counts = array();
 foreach ( Spoko_Content_MCP_Settings::tool_groups() as $group ) {
 	$counts[ $group['key'] ] = $group['on'] . '/' . $group['total'];
 }
-check( 'group counts for the defaults', array( 'posts' => '3/3', 'blocks' => '8/8', 'media' => '6/8', 'terms' => '1/1', 'links' => '1/1', 'publishing' => '1/3' ) === $counts );
-check( 'totals for the defaults: 20 of 24, 7 read, 9 write, 4 can replace or delete', array( 'on' => 20, 'total' => 24, 'read' => 7, 'write' => 9, 'replace' => 4 ) === Spoko_Content_MCP_Settings::tool_totals() );
+check( 'group counts for the defaults', array( 'posts' => '3/3', 'blocks' => '8/8', 'media' => '6/8', 'terms' => '1/1', 'links' => '1/1', 'publishing' => '1/4' ) === $counts );
+check( 'totals for the defaults: 20 of 25, 7 read, 9 write, 4 can replace or delete', array( 'on' => 20, 'total' => 25, 'read' => 7, 'write' => 9, 'replace' => 4 ) === Spoko_Content_MCP_Settings::tool_totals() );
 set_switches( true, true, 'direct', true, true );
-check( 'totals with everything on: 24 of 24, 7 read, 11 write, 6 can replace or delete', array( 'on' => 24, 'total' => 24, 'read' => 7, 'write' => 11, 'replace' => 6 ) === Spoko_Content_MCP_Settings::tool_totals() );
+check( 'totals with everything on: 25 of 25, 7 read, 12 write, 6 can replace or delete', array( 'on' => 25, 'total' => 25, 'read' => 7, 'write' => 12, 'replace' => 6 ) === Spoko_Content_MCP_Settings::tool_totals() );
 set_switches( true, true, 'approval', true, true );
-check( 'totals on the owner\'s site (only publish-post off): 23 of 24, 7 read, 11 write, 5 can replace or delete', array( 'on' => 23, 'total' => 24, 'read' => 7, 'write' => 11, 'replace' => 5 ) === Spoko_Content_MCP_Settings::tool_totals() );
+check( 'totals on the owner\'s site (only publish-post off): 24 of 25, 7 read, 12 write, 5 can replace or delete', array( 'on' => 24, 'total' => 25, 'read' => 7, 'write' => 12, 'replace' => 5 ) === Spoko_Content_MCP_Settings::tool_totals() );
 
 // Code on the site decides: the reason says so.
 set_switches( true, true, 'direct', true, false );

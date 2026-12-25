@@ -311,7 +311,7 @@ check( 'the risk of Direct stands inside the Direct option, and the field points
 
 // The tabs: four ordinary links, the current one says so, each opens its own part.
 check( 'four tab links in order, the first without an argument', 1 === preg_match( '/<nav class="tabs" aria-label="Sections"><a href="[^"]*page=spoko-content-mcp" aria-current="page">Settings<\/a> <a href="[^"]*&amp;tab=tools">Tools.*?<\/a><a href="[^"]*&amp;tab=accounts">Accounts.*?<\/a><a href="[^"]*&amp;tab=connection">Connection<\/a><\/nav>/s', preg_replace( '/>\s+</', '> <', $html ) ) || 1 === preg_match( '/<nav class="tabs"[^>]*><a [^>]*aria-current="page">Settings<\/a><a [^>]*tab=tools[^>]*>Tools.*?<\/a><a [^>]*tab=accounts[^>]*>Accounts.*?<\/a><a [^>]*tab=connection[^>]*>Connection<\/a><\/nav>/s', $html ) );
-check( 'the tab counts: tools on of all, accounts', false !== strpos( $html, '<span aria-hidden="true">20/24</span><span class="screen-reader-text">20 of 24 on</span>' ) );
+check( 'the tab counts: tools on of all, accounts', false !== strpos( $html, '<span aria-hidden="true">20/25</span><span class="screen-reader-text">20 of 25 on</span>' ) );
 foreach ( array( 'tools' => 'Tools', 'accounts' => 'Accounts', 'connection' => 'Connection' ) as $tab => $name ) {
 	$page = run_case( array( 'tab' => $tab ) );
 	check( "tab $tab: only that tab says it is current", 1 === substr_count( $page, 'aria-current="page"' ) && 1 === preg_match( '/<a href="[^"]*tab=' . $tab . '" aria-current="page">' . $name . '/', $page ) );
@@ -373,14 +373,14 @@ check( 'the Settings tab does not list the tools', false === strpos( $html, 'cla
 $html = run_case( array( 'tab' => 'tools' ) );
 check( 'the Tools heading heads the list', false !== strpos( $html, '<h2 id="spoko-content-mcp-tools">Tools</h2>' ) && 1 === substr_count( $html, '>Tools</h2>' ) );
 preg_match_all( '/<h3>([^<]+)<\/h3>\s*<span class="muted">\s*(\d+ of \d+ on)\s*<\/span>/s', $html, $groups, PREG_SET_ORDER );
-check( 'six group headings in order, each with "n of m on"', array( 'Posts and pages', 'Blocks', 'Media', 'Categories and tags', 'Links', 'Publishing and approval' ) === array_column( $groups, 1 ) && array( '3 of 3 on', '8 of 8 on', '6 of 8 on', '1 of 1 on', '1 of 1 on', '1 of 3 on' ) === array_column( $groups, 2 ) );
-check( 'all 24 tools are listed once, the other plugin\'s tool is not', 24 === preg_match_all( '/<li>\s*<code>[a-z-]+<\/code>/', $html ) && false === strpos( $html, 'posts-get' ) );
+check( 'six group headings in order, each with "n of m on"', array( 'Posts and pages', 'Blocks', 'Media', 'Categories and tags', 'Links', 'Publishing and approval' ) === array_column( $groups, 1 ) && array( '3 of 3 on', '8 of 8 on', '6 of 8 on', '1 of 1 on', '1 of 1 on', '1 of 4 on' ) === array_column( $groups, 2 ) );
+check( 'all 25 tools are listed once, the other plugin\'s tool is not', 25 === preg_match_all( '/<li>\s*<code>[a-z-]+<\/code>/', $html ) && false === strpos( $html, 'posts-get' ) );
 check( 'a tool that is off says "Off" in words, with its setting', false !== strpos( preg_replace( '/\s+/', ' ', $html ), '<span class="badge outline">Off</span> <span class="why">Setting: Media → Upload.</span>' ) && false !== strpos( $html, 'Setting: Permissions → Publishing (Direct).' ) && false !== strpos( $html, 'Setting: Permissions → Published posts.' ) );
-check( 'access is a word on each tool: 7 read, 11 write, 6 can replace or delete (the status counts only those on)', 7 === substr_count( $html, '>reads</span>' ) && 11 === substr_count( $html, '>writes</span>' ) && 6 === substr_count( $html, '>can replace or delete</span>' ) );
-check( 'the status says how many tools are on, by kind of access', false !== strpos( tile( $html, 'Tools' ), '<p class="tile-value">20 of 24 on</p>' ) && false !== strpos( tile( $html, 'Tools' ), '7 read, 9 write, 4 can replace or delete content.' ) );
+check( 'access is a word on each tool: 7 read, 12 write, 6 can replace or delete (the status counts only those on)', 7 === substr_count( $html, '>reads</span>' ) && 12 === substr_count( $html, '>writes</span>' ) && 6 === substr_count( $html, '>can replace or delete</span>' ) );
+check( 'the status says how many tools are on, by kind of access', false !== strpos( tile( $html, 'Tools' ), '<p class="tile-value">20 of 25 on</p>' ) && false !== strpos( tile( $html, 'Tools' ), '7 read, 9 write, 4 can replace or delete content.' ) );
 
 $html = run_case( array( 'tab' => 'tools', 'settings' => array( 'publish_mode' => 'direct', 'hold_live_edits' => true, 'media_upload' => true ) ) );
-check( 'everything on: no tool says Off, the status says 24 of 24', false === strpos( $html, '>Off</span>' ) && false !== strpos( tile( $html, 'Tools' ), '<p class="tile-value">24 of 24 on</p>' ) && false !== strpos( tile( $html, 'Tools' ), '7 read, 11 write, 6 can replace or delete content.' ) );
+check( 'everything on: no tool says Off, the status says 25 of 25', false === strpos( $html, '>Off</span>' ) && false !== strpos( tile( $html, 'Tools' ), '<p class="tile-value">25 of 25 on</p>' ) && false !== strpos( tile( $html, 'Tools' ), '7 read, 12 write, 6 can replace or delete content.' ) );
 $html = run_case( array( 'tab' => 'tools', 'constants' => array( 'SPOKO_CONTENT_MCP_PUBLISH' => 'off' ) ) );
 $listed = substr( $html, strpos( $html, 'class="tool-grid"' ) );
 check( 'publishing fixed to Off in wp-config.php: both publishing tools say Off and name the constant', 2 === substr_count( $listed, 'Fixed in wp-config.php (SPOKO_CONTENT_MCP_PUBLISH).' ) );

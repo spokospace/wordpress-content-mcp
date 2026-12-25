@@ -71,6 +71,7 @@ final class Spoko_Content_MCP_Settings {
 		'check-links'          => array( 'group' => 'links', 'access' => 'read' ),
 		'request-publish'      => array( 'group' => 'publishing', 'access' => 'write', 'setting' => 'publish_mode', 'when' => array( 'approval', 'direct' ) ),
 		'publish-post'         => array( 'group' => 'publishing', 'access' => 'replace', 'setting' => 'publish_mode', 'when' => array( 'direct' ) ),
+		'update-live-fields'   => array( 'group' => 'publishing', 'access' => 'write', 'setting' => 'hold_live_edits', 'when' => true ),
 		'discard-held-edit'    => array( 'group' => 'publishing', 'access' => 'replace', 'setting' => 'hold_live_edits', 'when' => true ),
 	);
 
@@ -1486,6 +1487,7 @@ JS;
 				return __( 'Permissions → Publishing (Approval or Direct)', 'spoko-content-mcp' );
 			case 'publish-post':
 				return __( 'Permissions → Publishing (Direct)', 'spoko-content-mcp' );
+			case 'update-live-fields':
 			case 'discard-held-edit':
 				return __( 'Permissions → Published posts', 'spoko-content-mcp' );
 			default:

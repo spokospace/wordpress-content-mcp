@@ -26,6 +26,7 @@ $GLOBALS['filters'] = array();
 function apply_filters( $tag, $value, ...$args ) { return isset( $GLOBALS['filters'][ $tag ] ) ? $GLOBALS['filters'][ $tag ]( $value, ...$args ) : $value; }
 function add_action() {}
 function add_filter() {}
+function remove_filter() {}
 function get_option( $name, $default = false ) { return $GLOBALS['options'][ $name ] ?? $default; }
 function is_admin() { return false; }
 function taxonomy_exists( $taxonomy ) { return in_array( $taxonomy, array( 'category', 'post_tag' ), true ); }
@@ -61,7 +62,7 @@ function current_user_can( $cap, ...$args ) {
 }
 $GLOBALS['unreadable'] = array();
 class WP_Error { public $code; public $message; public $data; function __construct( $c = '', $m = '', $d = '' ) { $this->code = $c; $this->message = $m; $this->data = $d; } function get_error_code() { return $this->code; } function get_error_message() { return $this->message; } }
-class WP_Post { public $ID; public $post_type = 'post'; public $post_status = 'publish'; public $post_content; public $post_title = ''; public $post_parent = 0; public $post_mime_type = ''; }
+class WP_Post { public $ID; public $post_type = 'post'; public $post_status = 'publish'; public $post_content; public $post_title = ''; public $post_excerpt = ''; public $post_parent = 0; public $post_mime_type = ''; }
 
 // kses: WordPress filters every save of a user without unfiltered_html (wp_update_post() below removes <script>
 // while it is on); the plugin must not switch it. wp_kses_post() stands in for kses on the markup an agent

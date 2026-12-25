@@ -53,6 +53,7 @@ final class Spoko_Content_MCP_Review {
 		'edit_sent_back' => array( 'success', 'Sent back: the edit stays held and the agent can read your comment.' ),
 		'discarded'      => array( 'success', 'Discarded: the published post is unchanged.' ),
 		'no_held'        => array( 'warning', 'This edit was already decided, or the agent changed it after you loaded this page. Review it again.' ),
+		'seo_inactive'   => array( 'error', 'This edit changes SEO fields, but the SEO plugin is not active, so nothing was saved. Turn it on and approve again, or send the edit back.' ),
 		'live_changed'   => array( 'warning', 'The published post changed after the agent started this edit. Tick the box to replace those changes, or send the edit back.' ),
 	);
 
@@ -711,6 +712,9 @@ final class Spoko_Content_MCP_Review {
 			return;
 		}
 		$changed = Spoko_Content_MCP_Held::live_changed( $post, $record );
+		if ( Spoko_Content_MCP_Fields::seo_missing( $record['fields'] ) ) {
+			echo '<div class="notice notice-error inline"><p>' . esc_html__( 'This edit changes SEO fields, but the SEO plugin is not active. Turn it on before you approve, or send the edit back.', 'spoko-content-mcp' ) . '</p></div>';
+		}
 		?>
 		<p><?php esc_html_e( 'An AI agent proposed this change to a published post. The published post stays as it is until you approve the change here.', 'spoko-content-mcp' ); ?></p>
 		<table class="form-table" role="presentation">
@@ -729,6 +733,7 @@ final class Spoko_Content_MCP_Review {
 					</td>
 				</tr>
 			<?php endif; ?>
+			<?php self::render_field_rows( $post, $record['fields'] ); ?>
 			<tr>
 				<th scope="row"><?php esc_html_e( 'Content', 'spoko-content-mcp' ); ?></th>
 				<td>
@@ -795,6 +800,32 @@ final class Spoko_Content_MCP_Review {
 			</p>
 		</form>
 		<?php
+	}
+
+	/**
+	 * A row for every title, excerpt or SEO field the held edit changes: what is published and what is proposed.
+	 *
+	 * @param WP_Post               $post   The post as it is published.
+	 * @param array<string, string> $fields The held fields (fields.php).
+	 */
+	private static function render_field_rows( $post, array $fields ): void {
+		$published = Spoko_Content_MCP_Fields::stored( $post, array_keys( $fields ) );
+		foreach ( $fields as $name => $value ) {
+			?>
+			<tr>
+				<th scope="row">
+					<?php
+					/* translators: %s: field name, e.g. "SEO title" */
+					echo esc_html( sprintf( __( 'New: %s', 'spoko-content-mcp' ), Spoko_Content_MCP_Fields::label( $name ) ) );
+					?>
+				</th>
+				<td>
+					<p><?php esc_html_e( 'Published:', 'spoko-content-mcp' ); ?> <?php echo esc_html( '' === $published[ $name ] ? __( '(empty)', 'spoko-content-mcp' ) : $published[ $name ] ); ?></p>
+					<p><?php esc_html_e( 'Proposed:', 'spoko-content-mcp' ); ?> <strong><?php echo esc_html( '' === $value ? __( '(empty)', 'spoko-content-mcp' ) : $value ); ?></strong></p>
+				</td>
+			</tr>
+			<?php
+		}
 	}
 
 	/**

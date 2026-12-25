@@ -100,6 +100,14 @@ final class Spoko_Content_MCP {
 	);
 
 	/**
+	 * Embeds whose address is checked, and the attribute that holds it.
+	 */
+	const EMBED_ATTRIBUTES = array(
+		'object' => 'data',
+		'iframe' => 'src',
+	);
+
+	/**
 	 * Seconds after which a write lock counts as left behind by a request that died.
 	 */
 	const LOCK_TTL = 60;
@@ -708,6 +716,7 @@ final class Spoko_Content_MCP {
 							'description' => 'Attachment ID of an image from the media library.',
 							'minimum'     => 1,
 						),
+						'seo'            => Spoko_Content_MCP_Fields::seo_schema(),
 						'lang'           => array(
 							'type'        => 'string',
 							'description' => 'Polylang language slug, e.g. "pl". Ignored when Polylang is not active.',
@@ -744,7 +753,7 @@ final class Spoko_Content_MCP {
 		if ( $post_types ) {
 			$abilities['spoko-content/update-draft'] = array(
 				'label'               => 'Update a draft',
-				'description'         => 'Change the title, slug, excerpt, categories, tags or featured image of a DRAFT (a post, page or custom post type entry with status draft). Send only the fields to change; the others stay as they are. Categories and tags are the complete new list, as existing terms by name, slug or ID (unknown_term otherwise; create-term makes new ones when it is on; a name that fits more than one term is refused with ambiguous_term and the candidates, so send the ID or the slug of the one you mean): [] removes them all (a post is then back in the default category). featured_media is an attachment ID from find-media, 0 removes the image; slug "" lets WordPress make it from the title when the draft is published. The content is not touched: use the block tools for it. expected_hash is the content_hash of your latest read and guards the content only, so a change made to the title or terms in the meantime is overwritten; the response has previous and current values of every field sent, so a change can be undone with another call (the content revision is in revision_id). Published, pending, scheduled and private posts are refused (not_a_draft), and so is a post with an edit held for approval. Run with dry_run first.',
+				'description'         => 'Change the title, slug, excerpt, categories, tags, featured image or SEO fields (seo) of a DRAFT (a post, page or custom post type entry with status draft). Send only the fields to change; the others stay as they are. Categories and tags are the complete new list, as existing terms by name, slug or ID (unknown_term otherwise; create-term makes new ones when it is on; a name that fits more than one term is refused with ambiguous_term and the candidates, so send the ID or the slug of the one you mean): [] removes them all (a post is then back in the default category). featured_media is an attachment ID from find-media, 0 removes the image; slug "" lets WordPress make it from the title when the draft is published. The content is not touched: use the block tools for it. expected_hash is the content_hash of your latest read and guards the content only, so a change made to the title or terms in the meantime is overwritten; the response has previous and current values of every field sent, so a change can be undone with another call (the content revision is in revision_id). Published, pending, scheduled and private posts are refused (not_a_draft), and so is a post with an edit held for approval.' . ( $holds ? ' For a published post use update-live-fields.' : '' ) . ' Run with dry_run first.',
 				'input_schema'        => array(
 					'type'                 => 'object',
 					'properties'           => array(
@@ -774,6 +783,7 @@ final class Spoko_Content_MCP {
 							'description' => 'Attachment ID of an image from the media library, or 0 to remove the featured image.',
 							'minimum'     => 0,
 						),
+						'seo'            => Spoko_Content_MCP_Fields::seo_schema(),
 						'dry_run'        => $dry_run,
 					),
 					'required'             => array( 'post_id', 'expected_hash' ),
@@ -841,6 +851,7 @@ final class Spoko_Content_MCP {
 		}
 
 		if ( $holds ) {
+			$abilities['spoko-content/update-live-fields'] = Spoko_Content_MCP_Fields::ability( $post_id, $hash, $dry_run, self::write( false, true ) );
 			$abilities['spoko-content/discard-held-edit'] = array(
 				'label'               => 'Discard a held edit',
 				'description'         => 'Throw away the edit held for approval on a published post (read its content_hash with get-outline first). The published post is not touched; the response has its content_hash, so you can start again from it. Use it after held.live_changed (a person changed the published post meanwhile) or when the person sent the edit back and it cannot be fixed.',
@@ -1190,8 +1201,10 @@ final class Spoko_Content_MCP {
 		return self::read_result(
 			$post,
 			array(
-				'title'  => get_the_title( $post ),
-				'blocks' => self::outline( $blocks, $prefix, $max_depth ),
+				'title'   => get_the_title( $post ),
+				'excerpt' => (string) $post->post_excerpt,
+				'seo'     => Spoko_Content_MCP_Fields::seo( $post->ID, Spoko_Content_MCP_Held::fields( $post->ID, $input ) ),
+				'blocks'  => self::outline( $blocks, $prefix, $max_depth ),
 			)
 		);
 	}
@@ -2461,6 +2474,11 @@ final class Spoko_Content_MCP {
 			return new WP_Error( 'no_title', 'The title is empty.' );
 		}
 
+		$seo = Spoko_Content_MCP_Fields::from_input( $input, array( 'seo' ) );
+		if ( is_wp_error( $seo ) ) {
+			return $seo;
+		}
+
 		// The post as it will be, for the HTML filter and its filters, which take a WP_Post.
 		$draft    = new WP_Post(
 			(object) array(
@@ -2567,7 +2585,7 @@ final class Spoko_Content_MCP {
 		self::collect_block_warnings( $tree, array(), $warnings );
 		self::collect_link_warnings( $content, $featured, ! empty( $input['check_external'] ), $warnings );
 
-		$meta = array( self::CREATED_META => time() );
+		$meta = array( self::CREATED_META => time() ) + array_filter( Spoko_Content_MCP_Fields::seo_meta( $seo ), 'strlen' );
 		if ( '' !== $source_key ) {
 			$meta[ self::SOURCE_KEY_META ] = $source_key;
 		}
@@ -2598,6 +2616,7 @@ final class Spoko_Content_MCP {
 			'categories'               => $terms['category'] ?? array(),
 			'tags'                     => $terms['post_tag'] ?? array(),
 			'featured_media'           => $featured ? $featured : null,
+			'seo'                      => $seo ? Spoko_Content_MCP_Fields::nested( $seo )['seo'] : null,
 			'lang'                     => '' === $lang ? null : $lang,
 			'translation_of'           => $original ? $original : null,
 			'translations'             => $original ? (object) ( array( $lang => 0 ) + pll_get_post_translations( $original ) ) : null,
@@ -2695,13 +2714,17 @@ final class Spoko_Content_MCP {
 	 */
 	public static function update_draft( $input = array() ) {
 		$fields = array_intersect_key( $input, array_flip( array( 'title', 'slug', 'excerpt', 'categories', 'tags', 'featured_media' ) ) );
-		if ( ! $fields ) {
-			return new WP_Error( 'nothing_to_update', 'Send at least one of title, slug, excerpt, categories, tags or featured_media.' );
+		$seo    = Spoko_Content_MCP_Fields::from_input( $input, array( 'seo' ) );
+		if ( is_wp_error( $seo ) ) {
+			return $seo;
+		}
+		if ( ! $fields && ! $seo ) {
+			return new WP_Error( 'nothing_to_update', 'Send at least one of title, slug, excerpt, categories, tags, featured_media or seo.' );
 		}
 		$dry_run = ! empty( $input['dry_run'] );
 		return self::locked_write(
 			$input,
-			static function ( $post, bool $held ) use ( $input, $fields, $dry_run ) {
+			static function ( $post, bool $held ) use ( $input, $fields, $seo, $dry_run ) {
 				if ( $held || null !== Spoko_Content_MCP_Held::get( $post->ID ) ) {
 					return new WP_Error( 'held_edit', 'This post has an edit held for approval. A person decides it on the review page (or discard-held-edit throws it away) before its fields can be changed.' );
 				}
@@ -2821,6 +2844,11 @@ final class Spoko_Content_MCP {
 				}
 				$thumbnail = isset( $fields['featured_media'] ) && $previous['featured_media'] !== $current['featured_media'];
 
+				if ( $seo ) {
+					$previous['seo'] = Spoko_Content_MCP_Fields::nested( Spoko_Content_MCP_Fields::stored( $post, array_keys( $seo ) ) )['seo'];
+					$current['seo']  = Spoko_Content_MCP_Fields::nested( $seo )['seo'];
+				}
+
 				$changed = array();
 				foreach ( $current as $field => $value ) {
 					if ( $value !== $previous[ $field ] ) {
@@ -2861,6 +2889,7 @@ final class Spoko_Content_MCP {
 						wp_set_post_terms( $post->ID, $ids, $taxonomy ); // IDs, so no term is created.
 					}
 				}
+				Spoko_Content_MCP_Fields::save_seo( $post->ID, $seo );
 				if ( $thumbnail ) {
 					if ( $current['featured_media'] ) {
 						set_post_thumbnail( $post->ID, $current['featured_media'] );
@@ -2882,6 +2911,9 @@ final class Spoko_Content_MCP {
 					'tags'           => self::post_term_ids( $post->ID, 'post_tag' ),
 					'featured_media' => (int) get_post_thumbnail_id( $post->ID ),
 				);
+				if ( $seo ) {
+					$actual['seo'] = Spoko_Content_MCP_Fields::nested( Spoko_Content_MCP_Fields::stored( $after, array_keys( $seo ) ) )['seo'];
+				}
 				foreach ( $current as $field => $wanted ) {
 					if ( $actual[ $field ] === $wanted ) {
 						continue;
@@ -3969,9 +4001,98 @@ final class Spoko_Content_MCP {
 				if ( $stale ) {
 					return $stale;
 				}
-				return $write( $post, $held );
+				return self::keeping_embeds(
+					(string) $post->post_content,
+					static function () use ( $write, $post, $held ) {
+						return $write( $post, $held );
+					}
+				);
 			}
 		);
+	}
+
+	/**
+	 * Runs $work while kses keeps the embeds $content already has. WordPress filters the whole post when a user without
+	 * unfiltered_html saves it, so a change to one paragraph would empty the PDF previews (<object>, allowed by core
+	 * only for the uploads host) and remove the iframes a trusted person put elsewhere in the post. An address counts
+	 * only when it is, exactly, already in the post: nobody can add a new one this way.
+	 *
+	 * @param string   $content The post before the change.
+	 * @param callable $work    Returns the result.
+	 * @return mixed What $work returned.
+	 */
+	public static function keeping_embeds( string $content, callable $work ) {
+		$known = self::embed_urls( $content );
+		if ( ! $known ) {
+			return $work();
+		}
+		$allow = static function ( $tags, $context ) use ( $known ) {
+			if ( 'post' !== $context || ! is_array( $tags ) ) {
+				return $tags;
+			}
+			foreach ( $known as $tag => $urls ) {
+				$attribute = self::EMBED_ATTRIBUTES[ $tag ];
+				$rule      = $tags[ $tag ][ $attribute ] ?? array();
+				if ( ! is_array( $rule ) ) {
+					continue; // The site allows any address here.
+				}
+				$own = $rule['value_callback'] ?? null;
+				// Users with unfiltered_html may also add addresses from the embed list (agent_html()).
+				if ( null === $own && 'iframe' === $tag && current_user_can( 'unfiltered_html' ) ) {
+					$own = static function ( $url ) {
+						return self::embed_allowed( (string) $url );
+					};
+				}
+				$rule['value_callback'] = static function ( $url ) use ( $urls, $own ) {
+					return in_array( html_entity_decode( (string) $url, ENT_QUOTES | ENT_HTML5, 'UTF-8' ), $urls, true ) || ( $own && $own( $url ) );
+				};
+				$tags[ $tag ]               = is_array( $tags[ $tag ] ?? null ) ? $tags[ $tag ] : array();
+				$tags[ $tag ][ $attribute ] = $rule;
+				$tags[ $tag ]              += self::embed_attributes( $tag );
+			}
+			return $tags;
+		};
+		add_filter( 'wp_kses_allowed_html', $allow, 20, 2 );
+		try {
+			return $work();
+		} finally {
+			remove_filter( 'wp_kses_allowed_html', $allow, 20 );
+		}
+	}
+
+	/**
+	 * The http(s) addresses of the <object> and <iframe> elements in $content, by tag; only tags that have any.
+	 *
+	 * @return array<string, string[]>
+	 */
+	private static function embed_urls( string $content ): array {
+		if ( false === stripos( $content, '<object' ) && false === stripos( $content, '<iframe' ) ) {
+			return array();
+		}
+		$urls = array();
+		$tags = new WP_HTML_Tag_Processor( $content );
+		while ( $tags->next_tag() ) {
+			$tag = strtolower( (string) $tags->get_tag() );
+			$url = isset( self::EMBED_ATTRIBUTES[ $tag ] ) ? $tags->get_attribute( self::EMBED_ATTRIBUTES[ $tag ] ) : null;
+			if ( is_string( $url ) && preg_match( '#^https?://#i', $url ) ) {
+				$urls[ $tag ][] = $url;
+			}
+		}
+		return $urls;
+	}
+
+	/**
+	 * The attributes an allowed <iframe> or <object> keeps besides its address. srcdoc is never one.
+	 *
+	 * @param string $tag iframe or object.
+	 * @return array<string, bool>
+	 */
+	private static function embed_attributes( string $tag ): array {
+		$names = array( 'width', 'height', 'class', 'style', 'aria-label' );
+		if ( 'iframe' === $tag ) {
+			$names = array_merge( $names, array( 'title', 'name', 'allow', 'allowfullscreen', 'loading', 'referrerpolicy', 'frameborder', 'sandbox' ) );
+		}
+		return array_fill_keys( $names, true );
 	}
 
 	/**
@@ -4145,12 +4266,15 @@ final class Spoko_Content_MCP {
 		$existing = self::describe_problems( $after );
 		$notes    = $existing ? array( 'existing_problems' => $existing ) : array();
 
+		// Stored as WordPress would have saved it for this user, so approving it later cannot bring in HTML the
+		// agent's account could not save.
+		$stored = $held ? Spoko_Content_MCP_Held::as_saved( $content ) : $content;
 		if ( $dry_run ) {
 			return array(
 				'dry_run'                  => true,
 				'saved'                    => false,
-				'content_hash'             => self::hash( $content ),
-				'content_filtered_on_save' => $markup_filtered,
+				'content_hash'             => self::hash( $stored ),
+				'content_filtered_on_save' => $markup_filtered || $stored !== $content,
 			) + ( $held ? array( 'held' => true ) : array() ) + $notes;
 		}
 
@@ -4160,9 +4284,6 @@ final class Spoko_Content_MCP {
 		}
 
 		if ( $held ) {
-			// Stored as WordPress would have saved it for this user, so approving it later cannot bring in HTML the
-			// agent's account could not save.
-			$stored = Spoko_Content_MCP_Held::as_saved( $content );
 			$result = Spoko_Content_MCP_Held::store( $post->ID, array( 'content' => $stored ) );
 			return is_wp_error( $result ) ? $result : $result + array( 'content_filtered_on_save' => $markup_filtered || $stored !== $content ) + $notes;
 		}
@@ -4289,14 +4410,13 @@ final class Spoko_Content_MCP {
 	 * @return array kses allowed-HTML array.
 	 */
 	private static function agent_html( $post ): array {
-		$tags   = wp_kses_allowed_html( 'post' );
-		$iframe = array_fill_keys( array( 'width', 'height', 'title', 'name', 'allow', 'allowfullscreen', 'loading', 'referrerpolicy', 'frameborder', 'class', 'style', 'aria-label' ), true );
-		$add    = array(
+		$tags = wp_kses_allowed_html( 'post' );
+		$add  = array(
 			// A closure, so kses can call the private check.
-			'iframe' => array( 'src' => array( 'value_callback' => static function ( $url ) { return self::embed_allowed( (string) $url ); } ) ) + $iframe,
-			'object' => array_fill_keys( array( 'width', 'height', 'class', 'style', 'aria-label' ), true ),
+			'iframe' => array( 'src' => array( 'value_callback' => static function ( $url ) { return self::embed_allowed( (string) $url ); } ) ) + self::embed_attributes( 'iframe' ),
+			'object' => self::embed_attributes( 'object' ),
 		);
-		$text   = array( 'x', 'y', 'dx', 'dy', 'text-anchor', 'dominant-baseline', 'font-size', 'font-family', 'font-weight' );
+		$text = array( 'x', 'y', 'dx', 'dy', 'text-anchor', 'dominant-baseline', 'font-size', 'font-family', 'font-weight' );
 		$draw = array_fill_keys(
 			array( 'id', 'class', 'style', 'fill', 'fill-rule', 'fill-opacity', 'clip-rule', 'clip-path', 'mask', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'stroke-miterlimit', 'stroke-dasharray', 'stroke-dashoffset', 'stroke-opacity', 'opacity', 'transform', 'role', 'aria-hidden', 'aria-label' ),
 			true
@@ -4797,6 +4917,8 @@ require_once __DIR__ . '/links.php';
 require_once __DIR__ . '/publishing.php';
 // Edits to live posts held for approval, and their preview.
 require_once __DIR__ . '/held.php';
+// Title, excerpt and SEO fields: update-live-fields and the seo object of the draft tools and get-outline.
+require_once __DIR__ . '/fields.php';
 Spoko_Content_MCP_Held::init();
 // Media upload: the one-time PUT endpoint and its two abilities (off unless the setting is on).
 require_once __DIR__ . '/media-upload.php';
