@@ -645,7 +645,8 @@ With [Rank Math](https://rankmath.com/) active, `get-outline` returns an `seo` o
 `description`, `focus_keyword`; `""` means the site's template applies), and `create-draft`,
 `update-draft` and `update-live-fields` take one. Send only the fields to change; `""` clears one.
 Values are plain text, and Rank Math variables such as `%title%` are kept. Without a supported SEO
-plugin `seo` reads `null` and sending it is refused (`seo_inactive`), before anything is saved.
+plugin `seo` reads `null` and sending it is refused (`seo_inactive`), before anything is saved. If
+the plugin is turned off while an edit waits, approving that edit is refused the same way.
 Robots, canonical and social fields are left out on purpose. Another SEO plugin can be mapped by its
 post meta keys:
 

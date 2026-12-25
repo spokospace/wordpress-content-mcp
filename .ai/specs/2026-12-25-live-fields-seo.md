@@ -34,6 +34,9 @@ written by an older version has neither key and reads as two empty lists.
 Approving writes the SEO meta first and then saves the post, so whatever runs on that save (cache purges, webhooks)
 reads the new values; when the save fails the old meta is put back and the edit stays held.
 
+When the SEO plugin is turned off between the proposal and the approval, approving is refused (`seo_inactive`), the
+review page says why, and the edit stays held: no part of an approved edit is dropped in silence.
+
 ## Not in this change
 
 Terms and slug of published posts, Rank Math `robots`/canonical/social fields, Yoast, SEO fields in the preview.

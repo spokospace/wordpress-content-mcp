@@ -559,6 +559,10 @@ final class Spoko_Content_MCP_Held {
 				if ( 'apply' !== $decision ) {
 					return new WP_Error( 'bad_decision', 'Unknown decision.' );
 				}
+				if ( Spoko_Content_MCP_Fields::seo_missing( $record['fields'] ) ) {
+					// Never drop part of what the person approves in silence.
+					return new WP_Error( 'seo_inactive', 'This edit changes SEO fields, but the SEO plugin is not active. Turn it on, or send the edit back.' );
+				}
 				if ( self::live_changed( $live, $record ) && empty( $form['replace_live'] ) ) {
 					return new WP_Error( 'live_changed', 'The published post changed after the agent started this edit. Tick the box to replace those changes, or send the edit back.' );
 				}

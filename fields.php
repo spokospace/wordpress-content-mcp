@@ -193,6 +193,16 @@ final class Spoko_Content_MCP_Fields {
 	}
 
 	/**
+	 * Whether a flat list has SEO fields this site cannot save now: the SEO plugin was turned off after the agent
+	 * proposed them.
+	 *
+	 * @param array<string, string> $fields Flat list.
+	 */
+	public static function seo_missing( array $fields ): bool {
+		return array() !== array_diff( array_keys( array_diff_key( $fields, self::POST_FIELDS ) ), self::seo_names() );
+	}
+
+	/**
 	 * A flat field list as the tools return it: the seo fields in an object.
 	 *
 	 * @param array<string, string> $fields Flat list.
