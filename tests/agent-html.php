@@ -128,6 +128,26 @@ foreach ( $drop as $name => list( $html, $needle ) ) {
 // Without unfiltered_html: the plain post rules (WordPress strips iframes on save for these users anyway).
 check( 'no unfiltered_html: iframe removed as for Authors', false === strpos( filter_as( $keep['Vimeo'][0], false ), 'vimeo' ) );
 
+// keeping_embeds(): embeds the post already has survive WordPress's filter of the whole post; new addresses do not.
+$off_host = '<object class="wp-block-file__embed" data="https://img.example/a.pdf" type="application/pdf" style="width:100%;height:600px" aria-label="A"></object>';
+$frame    = '<iframe src="https://old.example/w?a=1&amp;b=2" width="300" sandbox="allow-scripts"></iframe>';
+$has      = $off_host . $frame;
+$keeping  = function ( $post, $html, $unfiltered_html = false ) {
+	return Spoko_Content_MCP::keeping_embeds( $post, function () use ( $html, $unfiltered_html ) { return filter_as( $html, $unfiltered_html ); } );
+};
+check( 'core alone empties a PDF preview on another host', '<object></object>' === filter_as( $off_host, false ) );
+check( 'existing PDF preview kept, with its attributes', false !== strpos( $out = $keeping( $has, $has ), 'data="https://img.example/a.pdf"' ) && false !== strpos( $out, 'application/pdf' ) && false !== strpos( $out, 'aria-label="A"' ) );
+check( 'existing iframe kept, its address with & and its sandbox too', false !== strpos( $out, 'https://old.example/w?a=1&amp;b=2' ) && false !== strpos( $out, 'sandbox="allow-scripts"' ) );
+check( 'a new PDF address is still removed', false === strpos( $keeping( $has, str_replace( 'a.pdf', 'b.pdf', $has ) ), 'b.pdf' ) );
+check( 'a new iframe address is still removed', false === strpos( $keeping( $has, '<iframe src="https://evil.example/"></iframe>' ), 'evil.example' ) );
+check( 'an existing object may not become another type', false === strpos( $keeping( $has, str_replace( 'application/pdf', 'text/html', $off_host ) ), 'img.example' ) );
+check( 'srcdoc and event handlers never', false === strpos( $out = $keeping( $has, str_replace( '<iframe', '<iframe srcdoc="x" onload="y()"', $frame ) ), 'srcdoc' ) && false === strpos( $out, 'onload' ) );
+check( 'an address that is only text in the post does not count', false === strpos( $keeping( '<p>https://evil.example/ &lt;iframe</p>' . $off_host, '<iframe src="https://evil.example/"></iframe>' ), 'evil.example' ) );
+check( 'a javascript: address in the post does not count', false === strpos( $keeping( '<iframe src="javascript:alert(1)"></iframe>', '<iframe src="javascript:alert(1)"></iframe>' ), 'javascript' ) );
+check( 'with unfiltered_html: the embed list still works, the known address too', false !== strpos( $keeping( $has, $keep['Vimeo'][0], true ), 'vimeo' ) && false !== strpos( $keeping( $has, $frame, true ), 'old.example' ) );
+check( 'the site\'s own PDFs still work', false !== strpos( $keeping( $has, str_replace( 'https://img.example/a.pdf', $own_pdf, $off_host ) ), $own_pdf ) );
+check( 'nothing stays allowed afterwards', '<object></object>' === filter_as( $off_host, false ) );
+
 // Markup without embeds comes back exactly as wp_kses() returns it.
 $para = "<!-- wp:paragraph -->\n<p>Plain <strong>text</strong></p>\n<!-- /wp:paragraph -->";
 check( 'plain block unchanged', filter_as( $para ) === $para );

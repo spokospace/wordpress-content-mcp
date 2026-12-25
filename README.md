@@ -145,10 +145,11 @@ screen saves one option, `spoko_content_mcp_settings`. Raw HTML for the agent
 | `set-featured-image` | yes | Set, change or remove the featured image of an existing post. |
 | `delete-media` | yes | Permanently delete up to 100 attachments and their files, skipping any that are still used. |
 | `create-draft` | yes | Create a new post, page or custom post type entry as a draft, e.g. from a Markdown file. Never publishes. |
-| `update-draft` | yes | Change the title, slug, excerpt, categories, tags or featured image of a draft (drafts only; the content has the block tools). Returns the previous and the new value of each field. |
+| `update-draft` | yes | Change the title, slug, excerpt, categories, tags, featured image or [SEO fields](#seo-fields) of a draft (drafts only; the content has the block tools). Returns the previous and the new value of each field. |
 | `create-term` | yes | Create a category or tag (needs the right to create terms, an Editor; a term that already exists is returned, not duplicated). |
 | `request-publish` | status only | Ask a person to publish or schedule a prepared post: it becomes Pending Review and the agent gets a review link (`approval` and `direct` mode). |
 | `publish-post` | status only | Publish, schedule, reschedule or unschedule a post without a person (`direct` mode only, off by default). |
+| `update-live-fields` | held edit only | Propose a new title, excerpt or [SEO fields](#seo-fields) for a published post; a person approves it (only while [edits to published posts](#edits-to-published-posts) are held). |
 | `discard-held-edit` | held edit only | Throw away an edit held for approval; the published post is not touched (only while [edits to published posts](#edits-to-published-posts) are held). |
 
 `replace-block`, `unwrap-block`, `delete-block`, `delete-media`, `publish-post` and `discard-held-edit` are marked destructive (`destructiveHint`), so MCP
@@ -389,7 +390,7 @@ a particular agent from creating drafts, give its WordPress user a role without 
 
 ### update-draft
 
-Changes the **title, slug, excerpt, categories, tags and featured image** of a draft, and nothing else: the
+Changes the **title, slug, excerpt, categories, tags, featured image and SEO fields** of a draft, and nothing else: the
 content has the block tools, and the status, date and author have no field. It works on a post with status
 `draft` only (`not_a_draft` for `pending`, published, scheduled, private or trashed posts, and `held_edit` for a post
 that has an [edit held for approval](#edits-to-published-posts)). A person moves a pending post back to draft first.
@@ -404,6 +405,7 @@ sent.
 | `excerpt` | Plain text; `""` clears it. |
 | `categories`, `tags` | The **complete** new list, as existing terms by name, slug or ID (as in `create-draft`; `unknown_term` for the rest, naming every missing term, `ambiguous_term` for a name that fits more than one term, listing the candidates, and the whole call changes nothing). `[]` removes them all; a post is then back in the default category, and `previous`, `current` and the change detection use that effective set (`[]` on a draft that has only the default category changes nothing). With Polylang the terms are taken in the language of this post. |
 | `featured_media` | An image attachment ID from `find-media` (`bad_media` otherwise); `0` removes the image. |
+| `seo` | An object with `title`, `description` and `focus_keyword`, see [SEO fields](#seo-fields). |
 | `dry_run` | Runs every check and writes nothing. |
 
 Only the fields sent change, and a value the post already has is not a change (`changed` lists what differs; a call
@@ -637,6 +639,24 @@ used for repeated titles) and numbered for each repeat (`#title-2`). For other I
 add_filter( 'spoko_content_mcp_link_anchors', fn ( array $ids, string $content ) => [ ...$ids, 'comments' ], 10, 2 );
 ```
 
+## SEO fields
+
+With [Rank Math](https://rankmath.com/) active, `get-outline` returns an `seo` object (`title`,
+`description`, `focus_keyword`; `""` means the site's template applies), and `create-draft`,
+`update-draft` and `update-live-fields` take one. Send only the fields to change; `""` clears one.
+Values are plain text, and Rank Math variables such as `%title%` are kept. Without a supported SEO
+plugin `seo` reads `null` and sending it is refused (`seo_inactive`), before anything is saved.
+Robots, canonical and social fields are left out on purpose. Another SEO plugin can be mapped by its
+post meta keys:
+
+```php
+add_filter( 'spoko_content_mcp_seo_meta', fn ( array $map ) => [
+	'title'         => '_yoast_wpseo_title',
+	'description'   => '_yoast_wpseo_metadesc',
+	'focus_keyword' => '_yoast_wpseo_focuskw',
+] );
+```
+
 ## Edits to published posts
 
 Off by default. With it on, an agent's edit to a **published, private or scheduled** post does not
@@ -656,6 +676,11 @@ add_filter( 'spoko_content_mcp_hold_live_edits', fn ( bool $hold, ?WP_Post $post
   `live_changed`, `review_url`, `preview_link`); further edits build on it with the usual hash
   check, so they stack. `version: "live"` reads the published content. An edit that brings the post
   back to what is published drops the held edit. `find-posts` shows it as `held_edit`.
+- **Title, excerpt and SEO fields** go through `update-live-fields`, which joins the same held edit. The
+  review page shows each one as published and as proposed, and one approval saves everything. The
+  answer has `previous` (published) and `current` (proposed); sending the published value again
+  withdraws that field. The slug is not a field: changing it breaks the address. On a post whose
+  edits are not held the tool answers `not_held` and changes nothing.
 - **A person decides** on Posts → Agent requests ("Edits to published posts"), or the "Review agent
   edit" link in the posts list: the diff against the published content, the featured image before
   and after, the agent's note (`request-publish` with `note` adds one), a preview link. **Approve
@@ -687,7 +712,9 @@ add_filter( 'spoko_content_mcp_hold_live_edits', fn ( bool $hold, ?WP_Post $post
   a dry run too. Only what the agent sends is filtered by the plugin: for users with
   `unfiltered_html` the rest of the post, the title and the excerpt are left byte for byte. For
   users without it (Authors, Contributors) WordPress itself filters every save of the whole post,
-  as it always does. An agent that re-sends a block containing trusted HTML (a typo fix next to
+  as it always does, except that a PDF preview
+  (`<object>`) or `<iframe>` whose exact address the post already has is kept: a change to one
+  paragraph does not empty the embeds next to it, and no new address gets in this way. An agent that re-sends a block containing trusted HTML (a typo fix next to
   a script) loses that HTML.
 
   For users with `unfiltered_html` the filter also keeps what cannot run a script in the page:
@@ -908,6 +935,13 @@ Passed on MariaDB 11.8 and MySQL 9.4 for 2.6.0. All exit 0 when everything passe
 
 ## Changelog
 
+- **Unreleased**: New tool `update-live-fields` proposes a title, excerpt and SEO fields for a published post; a
+  person approves them together with the content edit (only while edits to published posts are held). New `seo`
+  object (Rank Math title, description, focus keyword) in `get-outline`, `create-draft` and `update-draft`, with the
+  filter `spoko_content_mcp_seo_meta`; `get-outline` also returns the `excerpt`. Fixed: an edit by an account without
+  `unfiltered_html` emptied PDF previews from another host and removed iframes elsewhere in the post. Embeds the post
+  already has are now kept; new addresses are filtered as before. A dry run on a held post now reports
+  `content_filtered_on_save` for the whole post. Restart the MCP client to see the new tool.
 - **2.10.0**: While an agent's request waits for your decision, the wp-admin toolbar shows **Agent requests** with the
   count. It opens Posts → Agent requests, and its submenu opens each request: posts to publish and edits to published
   posts, the first ten by title. Only people who can decide on a request see it, and with nothing waiting there is

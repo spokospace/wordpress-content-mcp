@@ -86,7 +86,7 @@ function get_post_type_object( $type ) {
 class WP_Error { public $code; public $message; public $data; function __construct( $c = '', $m = '', $d = '' ) { $this->code = $c; $this->message = $m; $this->data = $d; } function get_error_code() { return $this->code; } function get_error_message() { return $this->message; } function get_error_data() { return $this->data; } }
 class WP_Post {
 	public $ID = 0; public $post_type = 'post'; public $post_status = 'draft'; public $post_content = ''; public $post_title = '';
-	public $post_parent = 0; public $post_mime_type = ''; public $post_name = ''; public $post_author = 0; public $meta = array(); public $filter = '';
+	public $post_parent = 0; public $post_mime_type = ''; public $post_name = ''; public $post_excerpt = ''; public $post_author = 0; public $meta = array(); public $filter = '';
 	public $post_modified = '0000-00-00 00:00:00'; public $post_modified_gmt = '0000-00-00 00:00:00'; public $post_date_gmt = '0000-00-00 00:00:00';
 	public function __construct( $post = null ) { foreach ( $post ? get_object_vars( $post ) : array() as $k => $v ) { $this->$k = $v; } }
 }
@@ -279,6 +279,8 @@ function wp_parse_url( $url, $component = -1 ) { return parse_url( $url, $compon
 function url_to_postid( $url ) { return $GLOBALS['url_posts'][ $url ] ?? 0; }
 function get_attached_file( $id ) { return $GLOBALS['attached_files'][ $id ] ?? false; }
 function get_post_meta( $id, $key, $single = false ) { return $GLOBALS['posts'][ $id ]->meta[ $key ] ?? ''; }
+function update_post_meta( $id, $key, $value ) { $GLOBALS['posts'][ $id ]->meta[ $key ] = $value; return true; }
+function delete_post_meta( $id, $key ) { unset( $GLOBALS['posts'][ $id ]->meta[ $key ] ); return true; }
 function _doing_it_wrong() {}
 function __( $s ) { return $s; }
 
@@ -405,7 +407,7 @@ reset_draft();
 $tool = private_call( 'abilities' )['spoko-content/update-draft'] ?? null;
 check( 'update-draft is registered', null !== $tool );
 $props = array_keys( $tool['input_schema']['properties'] );
-check( 'its fields are the six, the post, the hash and dry_run', array( 'post_id', 'expected_hash', 'title', 'slug', 'excerpt', 'categories', 'tags', 'featured_media', 'dry_run' ) === $props );
+check( 'its fields are the seven, the post, the hash and dry_run', array( 'post_id', 'expected_hash', 'title', 'slug', 'excerpt', 'categories', 'tags', 'featured_media', 'seo', 'dry_run' ) === $props );
 check( 'no status, date, author or content field', ! array_intersect( array( 'status', 'post_status', 'date', 'author', 'content', 'markup' ), $props ) );
 check( 'fields outside the schema are refused', false === $tool['input_schema']['additionalProperties'] );
 check( 'post_id and expected_hash are required', array( 'post_id', 'expected_hash' ) === $tool['input_schema']['required'] );
@@ -670,6 +672,20 @@ $r = update( array( 'tags' => array( 'seo', 11 ) ) );
 check( 'a tag with no translation in the language of the post is unknown', 'unknown_term' === code( $r ) );
 check( 'the other translation is untouched', 'English' === $GLOBALS['posts'][21]->post_title && 'english' === $GLOBALS['posts'][21]->post_name && array( 10 ) === $GLOBALS['post_terms'][21]['post_tag'] && array( 3 ) === $GLOBALS['post_terms'][21]['category'] );
 check( 'the terms of every language are read to compare', array( '' ) === array_unique( array_column( $GLOBALS['term_reads'], 'lang' ) ) );
+
+// SEO fields.
+reset_draft();
+$GLOBALS['languages'] = array();
+$r = update( array( 'title' => 'With SEO', 'seo' => array( 'title' => 'T' ) ) );
+check( 'no SEO plugin: seo_inactive, and the title sent with it is not saved', 'seo_inactive' === code( $r ) && 'With SEO' !== $GLOBALS['posts'][20]->post_title );
+$GLOBALS['filters']['spoko_content_mcp_seo_meta'] = function () { return Spoko_Content_MCP_Fields::RANK_MATH; };
+$r = update( array( 'seo' => array( 'title' => 'T', 'focus_keyword' => 'abs, polo' ) ) );
+check( 'SEO fields alone are saved to the post meta', true === $r['saved'] && array( 'seo' ) === $r['changed'] && 'T' === $GLOBALS['posts'][20]->meta['rank_math_title'] && 'abs, polo' === $GLOBALS['posts'][20]->meta['rank_math_focus_keyword'] && array() === $r['warnings'] );
+$r = update( array( 'seo' => array( 'title' => 'T' ) ) );
+check( 'the same value is not a change', false === $r['saved'] && array() === $r['changed'] );
+$r = update( array( 'seo' => array( 'title' => '' ) ) );
+check( 'an empty value deletes the meta', 'T' === $r['previous']['seo']['title'] && ! isset( $GLOBALS['posts'][20]->meta['rank_math_title'] ) );
+unset( $GLOBALS['filters']['spoko_content_mcp_seo_meta'] );
 
 echo "\n$pass passed, $fail failed\n";
 exit( $fail ? 1 : 0 );

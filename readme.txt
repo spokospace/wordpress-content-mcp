@@ -39,10 +39,11 @@ An agent that rewrites a whole post to change one paragraph can break blocks it 
 * `replace-media`: point the images of a post from one attachment to another in one save, for example from duplicate copies back to the originals.
 * `set-featured-image`: set, change or remove the featured image of an existing post or page.
 * `create-draft`: create a new post, page or custom post type entry as a draft, for example from a Markdown file. It never publishes.
-* `update-draft`: change the title, slug, excerpt, categories, tags or featured image of a draft, and nothing else. It refuses posts that are not drafts and returns the previous and the new value of each field, so a change can be undone.
+* `update-draft`: change the title, slug, excerpt, categories, tags, featured image or SEO fields of a draft, and nothing else. It refuses posts that are not drafts and returns the previous and the new value of each field, so a change can be undone.
 * `create-term`: create a category or tag, for example one that `create-draft` refused as unknown. It needs the right to create terms (an Editor) and returns an existing term instead of a duplicate.
 * `request-publish`: ask a person to publish or schedule a prepared post. The post becomes Pending Review and the agent gets a link to a review page in wp-admin, where a person approves it.
 * `publish-post`: publish, schedule, reschedule or unschedule without a person. Only in `direct` mode, which is off by default.
+* `update-live-fields`: propose a new title, excerpt or SEO title, description and focus keyword (Rank Math) for a published post. A person approves it. Only while edits to published posts are held (off by default).
 * `discard-held-edit`: throw away an edit held for approval. Only while edits to published posts are held (off by default).
 
 The tools work on posts, pages and every custom post type the block editor can open (registered with an edit screen, `show_in_rest` and `editor` support). The `spoko_content_mcp_post_types` filter narrows or extends the list; attachments are always left out.
@@ -159,6 +160,12 @@ The tools work on block content. Classic (freeform) content is reported as such 
 7. The Tools tab: every tool an agent gets in six groups, with how many are on, whether each reads, writes or can replace or delete content, and the setting that turns on a tool that is off.
 
 == Changelog ==
+
+= Unreleased =
+* New tool `update-live-fields`: an agent proposes a title, excerpt and SEO fields for a published post, and a person approves them together with the content edit. Only while edits to published posts are held.
+* New: an `seo` object (Rank Math title, description and focus keyword) in `get-outline`, `create-draft` and `update-draft`. Another SEO plugin can be mapped with the filter `spoko_content_mcp_seo_meta`.
+* Fixed: an edit by an account without `unfiltered_html` emptied PDF previews from another host and removed iframes elsewhere in the post. Embeds the post already has are now kept; new addresses are filtered as before.
+* Changed: a dry run on a held post reports `content_filtered_on_save` for the whole post. Restart the MCP client to see the new tool.
 
 = 2.10.0 =
 * New: while an agent's request waits for your decision, the toolbar in wp-admin shows Agent requests with the count. It opens Posts > Agent requests, and its submenu opens each request: posts to publish and edits to published posts, the first ten by title. Only people who can decide on a request see it, and with nothing waiting there is no item.

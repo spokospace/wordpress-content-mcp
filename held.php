@@ -18,7 +18,8 @@ final class Spoko_Content_MCP_Held {
 	/**
 	 * Post meta: the held edit of a post (one per post). An array: id (new on every change), content, base_hash and
 	 * base_thumb (the live post when the hold started), author, updated_by, created, updated (Unix times), note,
-	 * review { state: open|sent_back, comment }. Protected (underscore), not registered for REST, not revisioned.
+	 * review { state: open|sent_back, comment }, and, when the edit changes them, fields and base_fields (flat lists,
+	 * fields.php). Protected (underscore), not registered for REST, not revisioned.
 	 */
 	const META = '_spoko_content_mcp_held_edit';
 
@@ -141,6 +142,9 @@ final class Spoko_Content_MCP_Held {
 				'state'   => 'open',
 				'comment' => '',
 			),
+			// Title, excerpt and SEO fields the edit changes, and what was published when each was first proposed.
+			'fields'      => array(),
+			'base_fields' => array(),
 		);
 	}
 
@@ -226,7 +230,7 @@ final class Spoko_Content_MCP_Held {
 	}
 
 	/**
-	 * The post as the agent works on it: a copy with the held content, or the post itself when it has none.
+	 * The post as the agent works on it: a copy with the held content, title and excerpt, or the post itself when it has none.
 	 *
 	 * @param WP_Post $post The post as it is in the database.
 	 * @return WP_Post
@@ -236,8 +240,21 @@ final class Spoko_Content_MCP_Held {
 		if ( ! $record ) {
 			return $post;
 		}
-		$copy               = clone $post;
+		return self::with_held( clone $post, $record );
+	}
+
+	/**
+	 * Puts the held content, title and excerpt into a copy of the post.
+	 *
+	 * @param WP_Post $copy   A copy, never the cached object.
+	 * @param array   $record The held edit.
+	 * @return WP_Post
+	 */
+	private static function with_held( $copy, array $record ) {
 		$copy->post_content = (string) $record['content'];
+		foreach ( Spoko_Content_MCP_Fields::postarr( $record['fields'] ) as $property => $value ) {
+			$copy->$property = $value;
+		}
 		return $copy;
 	}
 
@@ -250,6 +267,18 @@ final class Spoko_Content_MCP_Held {
 	 */
 	public static function view( $post, array $input ) {
 		return isset( $input['version'] ) && 'live' === $input['version'] ? $post : self::working( $post );
+	}
+
+	/**
+	 * The title, excerpt and SEO fields the held edit changes, as a read tool shows them: none for version "live".
+	 *
+	 * @param int   $post_id Post.
+	 * @param array $input   Ability input.
+	 * @return array<string, string>
+	 */
+	public static function fields( int $post_id, array $input ): array {
+		$record = isset( $input['version'] ) && 'live' === $input['version'] ? null : self::get( $post_id );
+		return $record ? $record['fields'] : array();
 	}
 
 	/**
@@ -292,14 +321,17 @@ final class Spoko_Content_MCP_Held {
 	}
 
 	/**
-	 * Whether the live post changed since the hold started: its content, or its featured image when the edit
-	 * changes that too.
+	 * Whether the live post changed since the hold started: its content, or a field or the featured image that the
+	 * edit changes too.
 	 *
 	 * @param WP_Post $live   The post as it is in the database.
 	 * @param array   $record Its held edit.
 	 */
 	public static function live_changed( $live, array $record ): bool {
 		if ( Spoko_Content_MCP::hash( (string) $live->post_content ) !== (string) $record['base_hash'] ) {
+			return true;
+		}
+		if ( Spoko_Content_MCP_Fields::stored( $live, array_keys( $record['base_fields'] ) ) !== $record['base_fields'] ) {
 			return true;
 		}
 		return array_key_exists( 'thumbnail', $record ) && (int) get_post_thumbnail_id( $live ) !== (int) $record['base_thumb'];
@@ -326,12 +358,12 @@ final class Spoko_Content_MCP_Held {
 	 * ------------------------------------------------------------------- */
 
 	/**
-	 * Stores a change in the post's held edit: new content, a new featured image (0 removes it), or both. Creates
-	 * the record on the first held write; drops it when the result is the live post again. The caller holds the
+	 * Stores a change in the post's held edit: new content, fields (fields.php), a new featured image (0 removes
+	 * it). Creates the record on the first held write; drops it when the result is the live post again. The caller holds the
 	 * post's write lock and has checked it (check_lock()).
 	 *
 	 * @param int   $post_id Post.
-	 * @param array $changes content (string, as WordPress would save it) and/or thumbnail (int).
+	 * @param array $changes content (string, as WordPress would save it), fields (flat list) and/or thumbnail (int).
 	 * @return array|WP_Error The write result: saved, held, post_id, content_hash, revision_id, review_url, preview_link.
 	 */
 	public static function store( int $post_id, array $changes ) {
@@ -353,6 +385,18 @@ final class Spoko_Content_MCP_Held {
 		if ( array_key_exists( 'thumbnail', $changes ) ) {
 			$record['thumbnail'] = (int) $changes['thumbnail'];
 		}
+		if ( ! empty( $changes['fields'] ) ) {
+			$published = Spoko_Content_MCP_Fields::stored( $live, array_keys( $changes['fields'] ) );
+			foreach ( $changes['fields'] as $name => $value ) {
+				if ( $value === $published[ $name ] ) {
+					// The published value again: the edit no longer changes this field.
+					unset( $record['fields'][ $name ], $record['base_fields'][ $name ] );
+					continue;
+				}
+				$record['fields'][ $name ]       = $value;
+				$record['base_fields'][ $name ] = $record['base_fields'][ $name ] ?? $published[ $name ];
+			}
+		}
 
 		$result = array(
 			'saved'       => true,
@@ -361,7 +405,7 @@ final class Spoko_Content_MCP_Held {
 			'revision_id' => null,
 		);
 		$same_thumb = ! array_key_exists( 'thumbnail', $record ) || (int) $record['thumbnail'] === $thumb;
-		if ( $record['content'] === (string) $live->post_content && $same_thumb ) {
+		if ( $record['content'] === (string) $live->post_content && $same_thumb && ! $record['fields'] ) {
 			// Back to what is live: nothing waits for approval.
 			self::drop( $post_id );
 			return $result + array(
@@ -378,7 +422,7 @@ final class Spoko_Content_MCP_Held {
 
 		$max = (int) apply_filters( 'spoko_content_mcp_held_max_bytes', self::MAX_BYTES );
 		// The content is nearly all of the record; the margin covers the other fields (the note is at most 1,000 chars).
-		if ( strlen( $record['content'] ) + 4096 > $max ) {
+		if ( strlen( $record['content'] ) + strlen( (string) wp_json_encode( array( $record['fields'], $record['base_fields'] ) ) ) + 4096 > $max ) {
 			return new WP_Error( 'held_too_large', sprintf( 'This edit is too large to hold for approval (over %d KB). Ask a person to make it in the editor.', (int) ( $max / 1024 ) ) );
 		}
 		self::put( $post_id, $record );
@@ -519,15 +563,25 @@ final class Spoko_Content_MCP_Held {
 					return new WP_Error( 'live_changed', 'The published post changed after the agent started this edit. Tick the box to replace those changes, or send the edit back.' );
 				}
 
+				$postarr = Spoko_Content_MCP_Fields::postarr( $record['fields'] );
 				if ( (string) $record['content'] !== (string) $live->post_content ) {
-					$updated = wp_update_post(
-						array(
-							'ID'           => $post_id,
-							'post_content' => wp_slash( (string) $record['content'] ),
-						),
-						true
+					$postarr['post_content'] = (string) $record['content'];
+				}
+				$before = Spoko_Content_MCP::latest_revision_id( $post_id );
+				if ( $postarr || $record['fields'] ) {
+					// SEO fields alone save the post too: its modified date moves and caches of the page are cleared. They
+					// go first, so what runs on that save already reads the new ones; put back when the save fails.
+					$seo = Spoko_Content_MCP_Fields::stored( $live, array_keys( $record['fields'] ) );
+					Spoko_Content_MCP_Fields::save_seo( $post_id, $record['fields'] );
+					// The approving person's own save must not remove a PDF or iframe the published post already has.
+					$updated = Spoko_Content_MCP::keeping_embeds(
+						(string) $live->post_content,
+						static function () use ( $post_id, $postarr ) {
+							return wp_update_post( wp_slash( array( 'ID' => $post_id ) + $postarr ), true );
+						}
 					);
 					if ( is_wp_error( $updated ) ) {
+						Spoko_Content_MCP_Fields::save_seo( $post_id, $seo );
 						return $updated;
 					}
 				}
@@ -541,7 +595,8 @@ final class Spoko_Content_MCP_Held {
 				self::drop( $post_id );
 
 				$revision = Spoko_Content_MCP::latest_revision_id( $post_id );
-				if ( $revision ) {
+				if ( $revision && $revision !== $before ) {
+					// Only on the revision this made: a featured image or SEO fields alone make none.
 					// update_post_meta() would write to the parent post: a revision takes update_metadata().
 					update_metadata(
 						'post',
@@ -563,7 +618,8 @@ final class Spoko_Content_MCP_Held {
 	}
 
 	/**
-	 * A fingerprint of what the review page shows: the held edit and the live post's content and featured image.
+	 * A fingerprint of what the review page shows: the held edit and the live post's content, featured image and the
+	 * fields the edit changes.
 	 *
 	 * @param WP_Post $live   The post as it is in the database.
 	 * @param array   $record Its held edit.
@@ -575,6 +631,7 @@ final class Spoko_Content_MCP_Held {
 					$record['id'],
 					Spoko_Content_MCP::hash( (string) $live->post_content ),
 					(int) get_post_thumbnail_id( $live ),
+					Spoko_Content_MCP_Fields::stored( $live, array_keys( $record['fields'] ) ),
 				)
 			)
 		);
@@ -607,8 +664,7 @@ final class Spoko_Content_MCP_Held {
 		self::$previewing = $post->ID;
 		// Only now: every other request skips the filter, which runs on each meta read.
 		add_filter( 'get_post_metadata', array( __CLASS__, 'preview_thumbnail' ), 10, 4 );
-		$copy               = new WP_Post( $post );
-		$copy->post_content = (string) $record['content'];
+		$copy = self::with_held( new WP_Post( $post ), $record );
 		if ( ! defined( 'DONOTCACHEPAGE' ) ) {
 			define( 'DONOTCACHEPAGE', true );
 		}

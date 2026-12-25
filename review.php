@@ -729,6 +729,7 @@ final class Spoko_Content_MCP_Review {
 					</td>
 				</tr>
 			<?php endif; ?>
+			<?php self::render_field_rows( $post, $record['fields'] ); ?>
 			<tr>
 				<th scope="row"><?php esc_html_e( 'Content', 'spoko-content-mcp' ); ?></th>
 				<td>
@@ -795,6 +796,32 @@ final class Spoko_Content_MCP_Review {
 			</p>
 		</form>
 		<?php
+	}
+
+	/**
+	 * A row for every title, excerpt or SEO field the held edit changes: what is published and what is proposed.
+	 *
+	 * @param WP_Post               $post   The post as it is published.
+	 * @param array<string, string> $fields The held fields (fields.php).
+	 */
+	private static function render_field_rows( $post, array $fields ): void {
+		$published = Spoko_Content_MCP_Fields::stored( $post, array_keys( $fields ) );
+		foreach ( $fields as $name => $value ) {
+			?>
+			<tr>
+				<th scope="row">
+					<?php
+					/* translators: %s: field name, e.g. "SEO title" */
+					echo esc_html( sprintf( __( 'New: %s', 'spoko-content-mcp' ), Spoko_Content_MCP_Fields::label( $name ) ) );
+					?>
+				</th>
+				<td>
+					<p><?php esc_html_e( 'Published:', 'spoko-content-mcp' ); ?> <?php echo esc_html( '' === $published[ $name ] ? __( '(empty)', 'spoko-content-mcp' ) : $published[ $name ] ); ?></p>
+					<p><?php esc_html_e( 'Proposed:', 'spoko-content-mcp' ); ?> <strong><?php echo esc_html( '' === $value ? __( '(empty)', 'spoko-content-mcp' ) : $value ); ?></strong></p>
+				</td>
+			</tr>
+			<?php
+		}
 	}
 
 	/**
