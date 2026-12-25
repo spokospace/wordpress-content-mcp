@@ -936,12 +936,13 @@ Passed on MariaDB 11.8 and MySQL 9.4 for 2.6.0. All exit 0 when everything passe
 
 ## Changelog
 
-- **Unreleased**: New tool `update-live-fields` proposes a title, excerpt and SEO fields for a published post; a
+- **2.11.0**: New tool `update-live-fields` proposes a title, excerpt and SEO fields for a published post; a
   person approves them together with the content edit (only while edits to published posts are held). New `seo`
   object (Rank Math title, description, focus keyword) in `get-outline`, `create-draft` and `update-draft`, with the
   filter `spoko_content_mcp_seo_meta`; `get-outline` also returns the `excerpt`. Fixed: an edit by an account without
   `unfiltered_html` emptied PDF previews from another host and removed iframes elsewhere in the post. Embeds the post
-  already has are now kept; new addresses are filtered as before. A dry run on a held post now reports
+  already has are now kept; new addresses are filtered as before. Approving SEO fields is refused while the SEO
+  plugin is off, and the edit stays held. A dry run on a held post now reports
   `content_filtered_on_save` for the whole post. Restart the MCP client to see the new tool.
 - **2.10.0**: While an agent's request waits for your decision, the wp-admin toolbar shows **Agent requests** with the
   count. It opens Posts → Agent requests, and its submenu opens each request: posts to publish and edits to published
